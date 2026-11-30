@@ -114,6 +114,31 @@ else:
             问题.append("「%s」勾选态与实际主题不符" % a.text())
 菜单.deleteLater()
 应用.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+print()
+print("== 菜单每次弹出都按真实状态回填勾选态 ==")
+# 菜单是常驻对象，「显示行号」等开关可以被快捷键/设置窗口改掉，
+# 而菜单里的勾不会自己变。aboutToShow 里必须重填。
+菜单2 = 窗._建主菜单()
+视图2 = {m.title(): m for m in 菜单2.findChildren(type(菜单2)) if m.title()}.get("视图")
+行号项 = [a for a in 视图2.actions() if a.text() == "显示行号"] if 视图2 else []
+if not 行号项:
+    问题.append("视图里找不到「显示行号」")
+else:
+    窗.设行号(not 窗.显示行号)      # 绕开菜单改状态
+    菜单2.aboutToShow.emit()          # 模拟弹出
+    if 行号项[0].isChecked() != bool(窗.显示行号):
+        问题.append("「显示行号」的勾选态没跟着真实状态走")
+    窗.设行号(not 窗.显示行号)
+    窗.换主题("浅色" if 窗.主题名 == "深色" else "深色")
+    菜单2.aboutToShow.emit()
+    主题项2 = [a for a in 视图2.actions() if a.text().endswith("主题")]
+    for a in 主题项2:
+        if a.isChecked() != (a.text() == 窗.主题名 + "主题"):
+            问题.append("换主题后「%s」的勾选态没回填" % a.text())
+菜单2.deleteLater()
+应用.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
 for 说明 in 问题:
     print("  !!   %s" % 说明)
 if not 问题:

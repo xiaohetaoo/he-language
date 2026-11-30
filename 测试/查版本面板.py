@@ -193,30 +193,79 @@ else:
     检("换一行后 diff 内容变了", 内容2 != 内容, repr(内容2[:60]))
 
     print("== 四、上色与换主题 ==")
-    # 数一数不同颜色的增/删行
-    文档 = 窗.差异.document()
-    色集 = set()
-    块 = 文档.firstBlock()
-    while 块.isValid():
-        文本 = 块.text()
-        if 文本.startswith(("+", "-")):
-            片段 = 块.begin()
-            色集.add(片段.fragment().charFormat().foreground().color().name())
-        块 = 块.next()
+    from PySide6.QtGui import QTextFormat
+
+    # 文件头必须有空格才算头：`---flag` 是「被删掉的一行以 -- 开头」，
+    # 不是文件头。旧判据只看前缀三个字符，会把它染成头色、丢掉删除底色。
+    窗.差异.setPlainText(
+        "--- a/x\n+++ b/x\n@@ -1 +1 @@\n---flag\n++extra\n"
+    )
+    窗._上色()
+
+    def 取格式(行文本):
+        """返回 (是否有底色, 前景色名)，格式对象本身出了循环就失效。"""
+        for 选 in 窗.差异.extraSelections():
+            if 选.cursor.block().text() == 行文本:
+                return (
+                    bool(选.format.hasProperty(QTextFormat.BackgroundBrush)),
+                    选.format.foreground().color().name(),
+                )
+        return None
+
+    删行 = 取格式("---flag")
+    检(
+        "内容以 -- 开头的删除行仍带删除底色",
+        删行 is not None and 删行[0],
+        repr(删行),
+    )
+    头行 = 取格式("--- a/x")
+    检(
+        "文件头不带内容底色",
+        头行 is not None and not 头行[0],
+        repr(头行),
+    )
+    # 后续断言依赖真实 diff，重新选一次把它填回来
+    窗.树.setCurrentItem(窗.树.topLevelItem(0))
+    _等到(窗)
+
+    # 底色/字色挂在 **extraSelections** 上（FullWidthSelection，整行铺满），
+    # 不再是逐块的字符格式 —— 所以要按 extraSelections 取色。
+    def 行色(视图):
+        集 = set()
+        for 选 in 视图.extraSelections():
+            块文本 = 选.cursor.block().text()
+            if 块文本.startswith(("+", "-")):
+                集.add(选.format.foreground().color().name())
+        return 集
+
+    色集 = 行色(窗.差异)
     检("增/删行有两种以上颜色", len(色集) >= 2, "颜色=%r" % (色集,))
+    # 底色要铺满整行：格式里必须带 FullWidthSelection
+    铺满 = [
+        选 for 选 in 窗.差异.extraSelections()
+        if 选.format.hasProperty(QTextFormat.BackgroundBrush)
+    ]
+    检(
+        "有底色的行都带 FullWidthSelection（整行铺满，不是一截短横条）",
+        bool(铺满) and all(选.format.property(QTextFormat.FullWidthSelection) for 选 in 铺满),
+        "带底色行数=%d" % len(铺满),
+    )
+
+    # 切到一个「没有 diff」的文件（不存在 / 未跟踪的二进制）时，不能把
+    # 上一次的红绿 extraSelections 留在提示文字上。
+    窗._待看 = "根本不存在.xht"
+    窗._显示差异()
+    检(
+        "没有差异的文件不残留上一次的染色",
+        not 窗.差异.extraSelections(),
+        "仍有 %d 条 extraSelections" % len(窗.差异.extraSelections()),
+    )
 
     主.换主题("浅色")
     应用.processEvents()
     窗.树.setCurrentItem(窗.树.topLevelItem(0))
     _等到(窗)
-    新集 = set()
-    块 = 窗.差异.document().firstBlock()
-    while 块.isValid():
-        文本 = 块.text()
-        if 文本.startswith(("+", "-")):
-            片段 = 块.begin()
-            新集.add(片段.fragment().charFormat().foreground().color().name())
-        块 = 块.next()
+    新集 = 行色(窗.差异)
     检("换主题后 diff 行颜色跟着变", 新集 != 色集, "深色=%r 浅色=%r" % (色集, 新集))
     主.换主题("深色")
     应用.processEvents()
@@ -249,6 +298,41 @@ else:
         "已截断" in 文本6 and 行数6 <= 版本控制.diff行数上限 + 10,
         "行数=%d 说明=%r" % (行数6, 说明6),
     )
+
+print("== 五·五、带空格的重命名路径不带引号 ==")
+if not 有git():
+    print("  --  跳过：这台机器上没有 git")
+else:
+    改目录 = tempfile.mkdtemp(prefix="核工坊改名仓库_")
+
+    def 改git(*参数):
+        subprocess.run(
+            [版本控制.找git(), "-C", 改目录] + list(参数),
+            capture_output=True,
+            timeout=30,
+            creationflags=版本控制.无窗口标志(),
+        )
+
+    with open(os.path.join(改目录, "a b.xht"), "w", encoding="utf-8") as f:
+        f.write("核说(1)\n")
+    改git("init")
+    改git("config", "user.email", "测试@example.com")
+    改git("config", "user.name", "测试")
+    改git("add", ".")
+    改git("commit", "-m", "初始")
+    os.rename(
+        os.path.join(改目录, "a b.xht"),
+        os.path.join(改目录, "c d.xht"),
+    )
+    改git("add", "-A")
+    状态 = 版本控制.状态(改目录)
+    改名 = [路径 for 码位, 路径 in 状态.get("改动", []) if "R" in 码位]
+    检(
+        "带空格的重命名只留新名、不带引号",
+        改名 == ["c d.xht"],
+        "改名项=%r" % (改名,),
+    )
+    shutil.rmtree(改目录, ignore_errors=True)
 
 print("== 六、没有 git / 不是仓库时降级 ==")
 空目录 = tempfile.mkdtemp(prefix="核工坊空目录_")

@@ -80,14 +80,27 @@ def 已归档版本(额外=None):
             信息 = os.path.join(路径, "版本信息.txt")
             if os.path.isfile(信息):
                 try:
-                    with open(信息, encoding="utf-8") as f:
-                        for 行 in f:
-                            if 行.startswith("归档时间："):
-                                时间 = 行.strip().split("：", 1)[1]
-                                break
-                except OSError:
+                    # 版本信息.txt 一般是 归档版本.py 写的 UTF-8；但用户
+                    # 完全可能用记事本另存成「UTF-8 带 BOM」或 ANSI(GBK)。
+                    # 以前严格 utf-8 读，遇到这类文件抛 UnicodeDecodeError
+                    # （外面只 catch OSError），版本历史对话框直接打不开。
+                    # 走内核 读源码 的同一套探测（UTF-8-sig → UTF-8 → GBK）。
+                    import 核 as 内核
+                    文本 = 内核.读源码(信息)
+                except (OSError, UnicodeDecodeError):
                     pass
-            文件数 = sum(len(fs) for _, _, fs in os.walk(路径))
+                else:
+                    for 行 in 文本.splitlines():
+                        if 行.startswith("归档时间："):
+                            时间 = 行.strip().split("：", 1)[1]
+                            break
+            文件数 = 0
+            try:
+                for _根, _子目录, 子文件 in os.walk(路径):
+                    文件数 += len(子文件)
+            except OSError:
+                # 某个归档目录权限异常/读不了，不能让整个版本历史打不开。
+                文件数 = 0
             收集[名] = (名, 时间, 文件数)
     return sorted(收集.values(), key=lambda x: 版本排序键(x[0]))
 
@@ -183,10 +196,25 @@ class 版本历史对话框(QDialog):
 
     def _打开目录(self):
         实际 = None
+        备用 = None
         for 根 in 找版本根(self.额外目录):
-            if os.path.isdir(根):
+            if not os.path.isdir(根):
+                continue
+            备用 = 备用 or 根
+            # 优先打开**真的含有版本快照**的那个 版本/：源码目录里可能
+            # 留着空 版本/，而项目目录里才有归档，先遇到哪个就开哪个
+            # 会让用户点进一个空文件夹。
+            try:
+                有快照 = any(
+                    d.startswith("v") and os.path.isdir(os.path.join(根, d))
+                    for d in os.listdir(根)
+                )
+            except OSError:
+                有快照 = False
+            if 有快照:
                 实际 = 根
                 break
+        实际 = 实际 or 备用
         if 实际 is None:
             self.主窗.状态("还没有 版本 目录")
             return

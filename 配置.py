@@ -93,7 +93,7 @@ def _清洗配置(原):
             else:
                 值 = 数
 
-        elif 键 in ("缩进线", "行号", "自动高亮"):
+        elif 键 in ("缩进线", "行号", "自动高亮", "窗口最大化", "项目树", "对照表", "运行前清空"):
             if not isinstance(值, bool):
                 坏 = "不是 true/false"
 
@@ -134,7 +134,11 @@ def 读配置():
     global 上次问题
     上次问题 = []
     try:
-        with open(配置路径(), encoding="utf-8") as f:
+        # 用 utf-8-sig 读：记事本/某些同步工具会把 JSON 存成「UTF-8 带 BOM」。
+        # 用纯 utf-8 读时 json 会把 BOM 当成正文，直接报 Unexpected UTF-8 BOM，
+        # 整份配置被当成坏文件重置 —— 用户只是用记事本看了一眼设置。
+        # utf-8-sig 对没有 BOM 的普通 UTF-8 也完全兼容。
+        with open(配置路径(), encoding="utf-8-sig") as f:
             原 = json.load(f)
     except FileNotFoundError:
         return {}

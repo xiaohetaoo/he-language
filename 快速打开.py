@@ -112,17 +112,26 @@ class 快速打开(QDialog):
         return super().eventFilter(对象, 事件)
 
     def _收集(self, 根):
+        """项目目录下可打开的文件列表；目录不存在（含 None）时返回空表。
+
+        os.walk(None) 直接抛 TypeError —— 配置里项目目录被清空、U 盘拔掉
+        后点「快速打开」，对话框还没显示就崩了。这里先兜住。
+        """
         结果 = []
+        if not 根 or not os.path.isdir(根):
+            return 结果
         for 目录, 子目录, 文件 in os.walk(根):
             子目录[:] = [d for d in 子目录 if d not in 跳过目录 and not d.startswith(".")]
             for 名 in 文件:
-                if 名.startswith(".") or 名.endswith(跳过后缀):
+                # 后缀比较按小写：Windows 上 A.PYC 与 a.pyc 是同一个文件，
+                # 只按小写模式匹配会让大写后缀的编译产物混进可打开列表。
+                if 名.startswith(".") or 名.lower().endswith(跳过后缀):
                     continue
                 # 下划线开头的是内部文件（_启动Qt.py、_忽略.py 之类），
                 # 不是给用户打开的入口，列出来只会干扰（P2-18）。
                 if 名.startswith("_"):
                     continue
-                if not 名.endswith((".xht", ".py", ".md", ".txt", ".json")):
+                if not 名.lower().endswith((".xht", ".py", ".md", ".txt", ".json")):
                     continue
                 全 = os.path.join(目录, 名)
                 结果.append((os.path.relpath(全, 根), 全))
@@ -144,7 +153,9 @@ class 快速打开(QDialog):
                 if 分 is not None:
                     命中.append((-分, 0, 相对, 全))
                     continue
-                分 = _子序列得分(词, 相对.lower())
+                # 反斜杠/斜杠都认：用户可能敲 `src/main`，也可能敲
+                # Windows 习惯的 `src\main`，两种都归一到斜杠再比。
+                分 = _子序列得分(词.replace("\\", "/"), 相对.lower().replace("\\", "/"))
                 if 分 is not None:
                     命中.append((-分, 1, 相对, 全))
             命中.sort()
@@ -177,7 +188,18 @@ class 快速打开(QDialog):
         相对 = 项.text()
         for 相对路径, 全 in self.候选:
             if 相对路径 == 相对:
-                self.主窗.打开(全)
+                # 对话框开着的时候文件可能已被删除/改名（外部工具、同步盘）。
+                # 以前直接 close()，用户只看到主窗状态栏一句「文件不存在」，
+                # 对话框已经没了、还得重新按 Ctrl+P。留在原地并说明原因。
+                if not os.path.isfile(全):
+                    self.提示.setText("文件不存在：%s（可能已被删除或改名）" % 相对)
+                    return
+                编 = self.主窗.打开(全)
+                if 编 is None:
+                    # 二进制、被独占锁定、编码读不出来 —— 打开() 已在状态栏
+                    # 说了原因，这里保留对话框，别顺手关掉。
+                    self.提示.setText("打不开：%s（不是文本文件或读不了）" % 相对)
+                    return
                 # close() 让 exec() 正常返回，再交给事件循环回收。
                 # 直接 destroy() 在模态循环里可能卡住。
                 self.close()

@@ -39,7 +39,8 @@ class 设置对话框(QDialog):
             "缩进线": 主窗.显示缩进线,
             "行号": 主窗.显示行号,
             "自动高亮": 主窗.自动高亮,
-            # 项目目录也要记：_选目录 会立刻换项目树并写盘，
+            "运行前清空": 主窗.运行前清空,
+            # 项目目录也要记：_选目录 会立刻换项目树，
             # 不还原的话按「取消」等于没取消。
             "项目目录": 主窗.项目目录,
         }
@@ -52,8 +53,6 @@ class 设置对话框(QDialog):
             主题.生成样式(主窗.主题, 主窗.字号, 主窗.等宽字体名())
         )
         if os.path.exists(os.path.join(这里, "素材", "核图标.ico")):
-            from PySide6.QtGui import QIcon
-
             self.setWindowIcon(QIcon(os.path.join(这里, "素材", "核图标.ico")))
 
         self._建界面()
@@ -270,6 +269,11 @@ class 设置对话框(QDialog):
         self.勾高亮.stateChanged.connect(self._换高亮)
         布局.addWidget(self.勾高亮)
 
+        self.勾清空 = QCheckBox("每次运行前清空输出窗口")
+        self.勾清空.setChecked(getattr(self.主窗, "运行前清空", True))
+        self.勾清空.stateChanged.connect(self._换清空)
+        布局.addWidget(self.勾清空)
+
         布局.addStretch(1)
         return 页
 
@@ -448,15 +452,22 @@ class 设置对话框(QDialog):
     def _换高亮(self, _状态):
         self.主窗.设自动高亮(self.勾高亮.isChecked())
 
+    def _换清空(self, _状态):
+        self.主窗.设运行前清空(self.勾清空.isChecked())
+
     def _选目录(self):
         from PySide6.QtWidgets import QFileDialog
 
-        目录 = QFileDialog.getExistingDirectory(self, "选择项目文件夹", self.主窗.项目目录)
+        起点 = self.主窗.项目目录
+        if not os.path.isdir(起点 or ""):
+            起点 = os.path.expanduser("~")
+        目录 = QFileDialog.getExistingDirectory(self, "选择项目文件夹", 起点)
         if 目录:
             self.目录框.setText(目录)
-            # 立刻换项目树，而不是等下一次启动
+            # 立刻换项目树，而不是等下一次启动。**这里不要写盘**：
+            # 设置窗口仍处于预览模式，用户可能随后按「取消」；提前
+            # 应用设置会把字号、主题等所有预览值一并落到磁盘上。
             self.主窗.装载项目树(目录)
-            self.主窗.应用设置(保存=True)
             self.主窗.状态("项目：%s" % 目录)
 
     def _打开发布页(self):
@@ -503,6 +514,7 @@ class 设置对话框(QDialog):
             "缩进线": bool(主窗.显示缩进线),
             "行号": bool(主窗.显示行号),
             "自动高亮": bool(主窗.自动高亮),
+            "运行前清空": bool(主窗.运行前清空),
             "项目目录": 主窗.项目目录,
         }
 
@@ -546,7 +558,8 @@ class 设置对话框(QDialog):
         主窗.设缩进线(self.原始["缩进线"])
         主窗.设行号(self.原始["行号"])
         主窗.设自动高亮(self.原始["自动高亮"])
-        # 项目目录也要还原：_选目录 已经换了树并写盘了，
+        主窗.设运行前清空(self.原始["运行前清空"])
+        # 项目目录也要还原：_选目录 已经换了树，
         # 不还原的话按「取消」等于把项目目录也改了。
         if 主窗.项目目录 != self.原始["项目目录"]:
             主窗.装载项目树(self.原始["项目目录"])

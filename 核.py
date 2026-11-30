@@ -558,7 +558,13 @@ def _建库成员反查():
     for 模块英 in 模块表.values():
         if 模块英 in 模块实例:
             continue
-        模块实例[模块英] = importlib.import_module(模块英)
+        # 任何一个标准库模块在当前环境里缺失（精简版 Python、被裁剪的
+        # PyInstaller 包、某些平台的 ssl 缺失）都不该让整个内核**导入失败** ——
+        # 那等于「少一个提示」把整个语言废掉。缺了就跳过，反查表少几条而已。
+        try:
+            模块实例[模块英] = importlib.import_module(模块英)
+        except Exception:  # noqa: BLE001 - 导入失败只影响提示，不影响功能
+            模块实例[模块英] = None
     归属 = {}
     for 模块中, 模块英 in 模块表.items():
         # 只认带「核」的全称，省写（数学库 / 随机库）不重复记一遍
@@ -635,6 +641,88 @@ def 规范化单字(c):
     return n if len(n) == 1 else c
 
 
+def _是收尾符(s, k, 收尾集, 开引号):
+    """s[k] 这个符号算「字符串收尾」，还是算内容里重复的中文引号？
+
+    中文输入法下 `核说（“他说“你好””）` 很常见：内外两层用的是同一对
+    “ ”。从左到右扫时第一个 ” 可能是内层的收尾，也可能是外层的收尾，
+    语法上无法区分。按中文排版的习惯判：右引号**紧跟着又一个右引号**
+    时，前一个是内容（内层收尾），后一个才是外层收尾。
+
+    `“甲“乙”` 里第一个 ” 后面是 乙，照旧当收尾 —— 与原行为一致，
+    不让新规则把旧写法带偏。ASCII 引号不参与这条判断：
+    `""` 是空串，不能把第一个 " 当内容。
+    """
+    if s[k] not in 收尾集:
+        return False
+    if 开引号 in "\"'":
+        return True
+    后 = s[k + 1] if k + 1 < len(s) else ""
+    return 后 not in 收尾集
+
+
+def _转义折引号内容(内容, 引号, 是f串):
+    """把中文引号折成 ASCII 引号时，内容里同款引号要转义。
+
+    有两个坑：
+
+    ① **f-string 字段里不能乱转义**。字段 `{…}` 里的 `"abc"` 是内层
+       字符串的定界符，给它们加反斜杠会得到 `{len(\\"abc\\")}` —— 表达式坏了。
+       所以字段整段原样搬过去，只转义字段外面的字符。
+    ② **以反斜杠结尾的内容**。`核说（「目录 D:\\」）` 折成 `"目录 D:\"`
+       之后，尾部的反斜杠会把收尾引号吃掉，报「字符串未闭合」。
+       补一个反斜杠变 `"目录 D:\\"`，运行时仍是「目录 D:\」一个字符。
+    """
+    结果 = []
+    i, n = 0, len(内容)
+    while i < n:
+        c = 内容[i]
+        if 是f串 and c == "{":
+            if 内容.startswith("{{", i):
+                结果.append("{{")
+                i += 2
+                continue
+            止 = _找字段结束(内容, i)
+            if 止 >= 0:
+                结果.append(内容[i:止 + 1])
+                i = 止 + 1
+                continue
+            结果.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            结果.append(内容[i:i + 2])
+            i += 2
+            continue
+        if c == 引号:
+            结果.append("\\" + c)
+        else:
+            结果.append(c)
+        i += 1
+    文本 = "".join(结果)
+    run = len(文本) - len(文本.rstrip("\\"))
+    if run % 2 == 1:
+        文本 += "\\"
+    return 文本
+
+
+def _选raw引号(内容):
+    """raw 串被折成 ASCII 引号时，挑一个内容里没出现过的定界符。
+
+    raw 串不能转义（`\\"` 在 raw 里是两个字面字符），所以内容里若有
+    与定界符相同的引号，就只能换一种定界符：先单引号，再双引号，
+    最后三引号。都躲不开时返回 `"`，让编译期如实报错，不悄悄改语义。
+    """
+    for 候选 in ("'", '"', "'''", '"""'):
+        if 候选 in 内容:
+            continue
+        if len(候选) == 3 and 内容.endswith(候选[0]):
+            # 三引号串不能以同款引号结尾（收尾会吃掉它）
+            continue
+        return 候选
+    return '"'
+
+
 def _转义引号(内容, 引号):
     """把内容里**未转义**的 引号 加上反斜杠。
 
@@ -701,6 +789,25 @@ def 词左界(s, i):
 
 def 词右界(s, i):
     return i >= len(s) or not 是标识符字符(s[i])
+
+
+def _词界位置(行文, 词, 起=0):
+    """词 在 行文[起:] 里作为**独立词**出现的最后一个位置；没有返回 -1。
+
+    以前判断「这一处是不是 import 行 / 异常类型位」直接用 rfind，
+    于是 `核导入仪 = 1` 会被当成 import 行、`核异常处理` 会被当成
+    异常引导词。中文没有空格分词，这类误判只能靠词边界来挡：
+    引导词前后都不能紧挨标识符字符。
+    """
+    位置 = -1
+    处 = 起
+    while True:
+        处 = 行文.find(词, 处)
+        if 处 < 0:
+            return 位置
+        if 词左界(行文, 处) and 词右界(行文, 处 + len(词)):
+            位置 = 处
+        处 += 1
 
 
 #: 紧跟在名字后面、说明「这个名字处在表达式里」的字符。
@@ -846,7 +953,6 @@ def 规范化源码(s):
             # 反过来，只写了右引号当开头（“ 用 ” 收尾、」用 」收尾）的情形
             # 仍然放宽，因为那多半是「只打了一边」的手误，能容就容。
             收尾集 = 引号收尾.get(c, {c})
-            结果.append(引号)
             k = i + len(引号)
             内容起 = k
             # 这个字符串是不是 f-string（前缀里有 f，或者中文的 核"…"）。
@@ -875,7 +981,11 @@ def 规范化源码(s):
             找到收尾 = False
             上限 = 行末 if len(引号) == 1 else n
             while k < 上限:
-                if s[k] == "\\":
+                # 中文引号折叠之后，反斜杠只在产物里才有转义意义；扫描阶段
+                # 若也把反斜杠当转义符，`「目录 D:\」` 这种结尾反斜杠会把
+                # 收尾引号一起吃掉，报「字符串未闭合」。所以中文引号里
+                # 反斜杠按普通字符处理。
+                if s[k] == "\\" and c not in 引号别名:
                     k += 2
                     continue
                 if 是f串 and s[k] == "{":
@@ -887,7 +997,7 @@ def 规范化源码(s):
                         k = 字段止 + 1
                         continue
                 if len(引号) == 1:
-                    if s[k] in 收尾集:
+                    if _是收尾符(s, k, 收尾集, c):
                         找到收尾 = True
                         break
                 elif (
@@ -905,18 +1015,23 @@ def 规范化源码(s):
                     k = B
                     找到收尾 = True
             内容 = s[内容起:k]
-            if 引号 != c and len(引号) == 1 and not _是raw前缀(s, i):
-                # 「…」/“…”/‘…’ 被折成 ASCII 引号时，内容里原本完全合法的
-                # 同种 ASCII 引号必须转义，否则产物不是合法 Python：
-                #   核说（「他说"你好"」） → print("他说"你好"")
-                # 内容本身「保持原样」的承诺仍然成立 —— 运行时拿到的字符
-                # 一个没变，变的只是源码里的写法。
-                #
-                # 但 **raw 字符串（r"…" / r「…」）绝对不能转义**：
-                # raw 串里反斜杠是字面字符，加了 \" 运行时拿到的就是 \" 两个
-                # 字符而不是 "。实测 r「他说"你好"」 曾译成 r"他说\"你好\""，
-                # 运行输出多了两个反斜杠。转义只对会处理转义的普通串有意义。
-                内容 = _转义引号(内容, 引号)
+            # 中文引号折成 ASCII 时的收尾处理（2026-11-26 修）：
+            #
+            # ① 普通串：内容里同款 ASCII 引号必须转义，否则产物不合法
+            #    （核说（「他说"你好"」） → print("他说"你好"")）；
+            #    同时字段 {…} 整段跳过、结尾反斜杠补一个。
+            # ② raw 串：**不能转义**（raw 里反斜杠是字面字符），只能换
+            #    定界符；内容里两种引号都占着时退回三引号。
+            #    r「他说"你好"」以前译成 r"他说"你好"" —— 直接编译失败。
+            折引号 = 引号 != c and len(引号) == 1
+            是raw = _是raw前缀(s, i)
+            出引号 = 引号
+            if 折引号:
+                if 是raw:
+                    出引号 = _选raw引号(内容)
+                else:
+                    内容 = _转义折引号内容(内容, 引号, 是f串)
+            结果.append(出引号)
             结果.append(内容)
             # **只有真的找到收尾才补收尾引号**。
             #
@@ -936,7 +1051,7 @@ def 规范化源码(s):
             # 现在未闭合时原样保留、不吞换行，让 Python 报
             # unterminated string literal，行号指向原始行。
             if 找到收尾 and k < n:
-                结果.append(引号)
+                结果.append(出引号)
                 k += len(引号)
             i = k
             continue
@@ -975,10 +1090,16 @@ class 未定义报告:
         if not self.路径 or not os.path.exists(self.路径):
             return
         try:
-            with open(self.路径, "r", encoding="utf-8") as f:
-                行集 = f.readlines()
-        except OSError:
+            # 这份清单是**给用户手工编辑**的。记事本在中文 Windows 上
+            # 另存为「ANSI」时就是 GBK；以前写死 encoding="utf-8"，
+            # 一读就抛 UnicodeDecodeError（外面只 catch OSError），
+            # 用户按 F9/运行都会崩在打开清单这一步。
+            # 走内核自己的 读源码：UTF-8-sig → UTF-8 → GBK → gb18030
+            # 与打开 .xht 是同一套探测口径。
+            文本 = 读源码(self.路径)
+        except (OSError, UnicodeDecodeError):
             return
+        行集 = 文本.splitlines()
         for 行 in 行集:
             行 = 行.rstrip("\r\n")
             if not 行 or 行.startswith("#"):
@@ -1092,13 +1213,17 @@ class 未定义报告:
         # 文件 mtime 一直在动 —— 版本控制里看着像「这份清单又改了」，
         # 实际上一个字的记录都没变。
         try:
-            with open(self.路径, "r", encoding="utf-8") as f:
-                旧数据行 = [
-                    行.rstrip("\r\n") for 行 in f
-                    if 行.strip() and not 行.startswith("#")
-                ]
-        except OSError:
+            # 与 读取 同口径：这份文件可能是 GBK（记事本 ANSI）。
+            # 这里以前写死 utf-8，读取 能容忍 GBK 之后，保存 反而会
+            # 在「内容有没有变」的比较这一步抛 UnicodeDecodeError。
+            旧文本 = 读源码(self.路径)
+        except (OSError, UnicodeDecodeError):
             旧数据行 = None
+        else:
+            旧数据行 = [
+                行.rstrip("\r\n") for 行 in 旧文本.splitlines()
+                if 行.strip() and not 行.startswith("#")
+            ]
         if 旧数据行 == 数据行:
             self._已见签名 = self._磁盘签名()
             return
@@ -1278,7 +1403,7 @@ def _自收位置(s, j, 开引号, 行末=None):
     n = 行末 if 行末 is not None else len(s)
     k = j
     while k < n:
-        if s[k] == "\\":
+        if s[k] == "\\" and 开引号 not in 引号别名:
             k += 2
             continue
         if s[k] == 开引号:
@@ -1325,11 +1450,13 @@ def _找引号结束(s, j, 引号):
         行末 = n
     A = -1
     k = j
+    中文引号 = 引号[0] in 引号别名
     while k < 行末:
-        if s[k] == "\\":
+        # 与 规范化源码 同一口径：中文引号里的反斜杠是普通字符
+        if s[k] == "\\" and not 中文引号:
             k += 2
             continue
-        if s[k] in 收尾:
+        if s[k] in 收尾 and _是收尾符(s, k, 收尾, 引号[0]):
             A = k
             break
         k += 1
@@ -1419,10 +1546,11 @@ def _找f串结束(s, j, 引号, 层=0):
     n = len(s)
     三 = len(引号) == 3
     收尾 = 引号收尾.get(引号[0], {引号[0]})
+    中文 = 引号[0] in 引号别名
     k = j
     while k < n:
         c = s[k]
-        if c == "\\":
+        if c == "\\" and not 中文:
             k += 2
             continue
         if c == "{":
@@ -1439,7 +1567,7 @@ def _找f串结束(s, j, 引号, 层=0):
         if 三:
             if s.startswith(引号, k):
                 return k
-        elif c in 收尾:
+        elif c in 收尾 and _是收尾符(s, k, 收尾, 引号[0]):
             return k
         k += 1
     return n
@@ -1587,6 +1715,10 @@ class 转译器:
         self.上一个是点 = False
         self.已记 = set()
         self._新位置 = 0
+        # 缓存 import 别名集：_点前是模块 每遇到一个「已定义名字当属性段」
+        # 都会调一次，旧实现每次都拿正则把整份源码重扫一遍。
+        # 一个大文件里 `甲().核取()` 重复几十次就是几十趟全文扫描。
+        self._别名集 = None
 
     # —— 输出与位置 ——
 
@@ -1791,7 +1923,7 @@ class 转译器:
         """
         行首 = s.rfind("\n", 0, i) + 1
         前缀 = s[行首:i]
-        定 = max(前缀.rfind("核定义"), 前缀.rfind("核匿名"))
+        定 = max(_词界位置(前缀, "核定义"), _词界位置(前缀, "核匿名"))
         if 定 < 0:
             return False
         头 = 前缀[定:]
@@ -1822,7 +1954,7 @@ class 转译器:
         引导位置 = -1
         引导词 = ""
         for 引导 in ("核异常", "核抛出"):
-            位置 = 前缀.rfind(引导)
+            位置 = _词界位置(前缀, 引导)
             if 位置 > 引导位置:
                 引导位置 = 位置
                 引导词 = 引导
@@ -1849,7 +1981,7 @@ class 转译器:
         """
         行首 = s.rfind("\n", 0, i) + 1
         前缀 = s[行首:i]
-        处 = 前缀.rfind("核类")
+        处 = _词界位置(前缀, "核类")
         if 处 < 0:
             return False
         起 = 前缀.find("(", 处)
@@ -1875,8 +2007,8 @@ class 转译器:
             return True
         行首 = s.rfind("\n", 0, i) + 1
         前缀 = s[行首:i]
-        导入处 = 前缀.rfind("核导入")
-        从处 = 前缀.rfind("核从")
+        导入处 = _词界位置(前缀, "核导入")
+        从处 = _词界位置(前缀, "核从")
         if 从处 > 导入处:
             # `核从 <模块> …`：当前这个名字就是模块名
             return True
@@ -1908,10 +2040,13 @@ class 转译器:
             return False
         if 名 in 模块表 or 名 in _模块英文名:
             return True
-        for 匹 in _导入别名.finditer(s):
-            if 名 == 匹.group(1) or 名 == 匹.group(2):
-                return True
-        return False
+        if self._别名集 is None:
+            self._别名集 = set()
+            for 匹 in _导入别名.finditer(s):
+                self._别名集.add(匹.group(1))
+                if 匹.group(2):
+                    self._别名集.add(匹.group(2))
+        return 名 in self._别名集
 
     def _在导入位置(self, s, i):
         """当前名字是不是跟在 `核导入` / `核从` 之后（import 语句的一部分）。
@@ -1922,7 +2057,7 @@ class 转译器:
         """
         行首 = s.rfind("\n", 0, i) + 1
         前缀 = s[行首:i]
-        return 前缀.rfind("核导入") >= 0 or 前缀.rfind("核从") >= 0
+        return _词界位置(前缀, "核导入") >= 0 or _词界位置(前缀, "核从") >= 0
 
     # —— 标识符 ——
 
@@ -2302,6 +2437,132 @@ def _取参数段(行文, 起点, 受保护):
     return 段们
 
 
+def _括号层次(行文, 受保护=None, 止=None):
+    """返回每个位置处的方括号深度列表（字符串/注释里的括号默认排除）。
+
+    只给 扫绑定名 判「这个名字是不是在括号里」用，不追求通用。
+    受保护(位置) 为真时该位置的括号不计数 —— 否则字符串里的 `(` 会把
+    后面整行的深度都抬高，绑定判定跟着错。
+    """
+    深 = 0
+    表 = []
+    for k, c in enumerate(行文):
+        if 止 is not None and k >= 止:
+            break
+        表.append(深)
+        if 受保护 is not None and 受保护(k):
+            continue
+        if c in "([{":
+            深 += 1
+        elif c in ")]}":
+            深 = max(0, 深 - 1)
+    return 表
+
+
+def _找顶层赋值(行文, 受保护, 起=0, 止=None):
+    """从 起 到 止，找本语句第一个**真正的赋值**算符位置。
+
+    排除比较类：`==` `<=` `>=` `!=` `=>`；复合赋值（`+=` 等）不在这里
+    算「新名字绑定」，它们的目标本来就已经存在（`甲 += 1` 会由旧路径接住）。
+    括号里的 `=`（关键字实参、函数默认值）一律不算 —— 那不是绑定。
+    """
+    n = len(行文) if 止 is None else 止
+    深 = 0
+    i = 起
+    while i < n:
+        if 受保护(i):
+            i += 1
+            continue
+        c = 行文[i]
+        if c in "([{":
+            深 += 1
+        elif c in ")]}":
+            深 = max(0, 深 - 1)
+        elif c == "=" and 深 == 0:
+            前 = 行文[i - 1] if i > 0 else ""
+            后 = 行文[i + 1] if i + 1 < n else ""
+            if 后 in ("=", ">"):
+                i += 2
+                continue
+            if 前 in "<>!+-*/%&|^=":
+                i += 1
+                continue
+            return i
+        i += 1
+    return -1
+
+
+def _是左值目标(行文, i, j, 止):
+    """名字（行文[i:j]）是不是一个可以直接绑定的赋值目标。
+
+    排掉三类「看起来在等号左边、其实不是新名字」的写法：
+
+        甲[0] = 1        下标赋值：甲 是已有对象，0 里面也不是名字
+        甲.属性 = 1      属性赋值：同上
+        f(甲) = 1        非法写法，但不必替用户猜
+
+    判据是：名字后面不能紧跟 `[` `(` `.`；并且从名字往回看，包住它的
+    每一层括号都必须是**目标容器**（元组/列表字面量那种），而不能再是
+    某个名字后面的下标或调用。
+    """
+    k = j
+    while k < 止 and 行文[k] in " \t":
+        k += 1
+    if k < 止 and 行文[k] in "[(.":
+        return False
+    深 = 0
+    for k in range(i - 1, -1, -1):
+        c = 行文[k]
+        if c in ")]}":
+            深 += 1
+            continue
+        if c in "([{":
+            if 深:
+                深 -= 1
+                continue
+            # 开括号前面若紧挨着名字或右括号，说明这是下标/调用/属性链
+            p = k - 1
+            while p >= 0 and 行文[p] in " \t":
+                p -= 1
+            if p >= 0 and (是标识符字符(行文[p]) or 行文[p] in ")]}"):
+                return False
+            continue
+        if c in ",;" and 深 == 0:
+            break
+        # 名字前面紧挨着点：`甲.属性 = 1` 里的 属性 是属性名，不是变量。
+        # 不排掉的话它会被收进绑定集，之后源码里裸写 属性 就不再翻译，
+        # 运行时报中文名 NameError（而且报错位置离真正写错的地方很远）。
+        if c == "." and 深 == 0:
+            return False
+    return True
+
+
+def _左值目标名字(行文, 起, 止, 受保护):
+    """收集一段左值（`核正弦, 乙` / `(甲, 乙)`）里的绑定名。"""
+    名字 = []
+    i = 起
+    while i < 止:
+        c = 行文[i]
+        if c == "_" or c.isalnum() or c.isidentifier():
+            j = i
+            while j < 止 and (
+                行文[j] == "_" or 行文[j].isalnum() or 行文[j].isidentifier()
+            ):
+                j += 1
+            if not 受保护(i) and _是左值目标(行文, i, j, 止):
+                名字.append(行文[i:j])
+            i = j
+            continue
+        i += 1
+    return 名字
+
+
+_块引导词 = (
+    "核若", "又核若", "核否则", "核用", "核循环若", "核定义",
+    "核类", "核试", "核异常", "核最终", "核带", "核异步",
+)
+
+
 def 扫绑定名(s):
     """先扫一遍，收集全文件的「绑定名」。
 
@@ -2377,34 +2638,97 @@ def 扫绑定名(s):
                         if 段 and 段.isidentifier() and 位 >= 0 and not 受保护(位):
                             绑定.add(段)
 
-        # —— 语句开头紧跟 `=` 或复合赋值 ——
-        i = 0
-        while i < len(行文):
-            c = 行文[i]
-            if c == "_" or c.isalnum() or c.isidentifier():
-                j = i
-                while j < len(行文) and (
-                    行文[j] == "_" or 行文[j].isalnum() or 行文[j].isidentifier()
-                ):
-                    j += 1
-                前缀 = 行文[:i]
-                # 「语句开头」的判据要放宽到链式与解包赋值：
-                #   `甲 = 核正弦 = 1`  里 核正弦 的前缀是 `甲 = `，
-                #  既不是空串也不是单个标识符 —— 旧判据直接漏掉它，
-                #  于是 核正弦 被译成 sin，而 甲 拿到的是 math.sin 这个
-                #  函数对象，语义全错（实测 print(甲) 打出函数）。
-                #  现在只要前缀由「名字 / = / 逗号 / 括号 / *」构成，
-                #  就认为还在赋值左边。
-                _前 = 前缀.strip()
-                if (
-                    not 受保护(i)
-                    and (not _前 or 只由左值字符组成(_前))
-                    and 转译器._后面是等号(行文, j)
-                ):
-                    绑定.add(行文[i:j])
-                i = j
-                continue
-            i += 1
+        # —— 赋值左边：单个名字、链式、逗号并列、括号解包 ——
+        #
+        # 判据从「名字后面紧跟等号」改成「名字落在本语句顶层等号的左边」。
+        # 旧判据有两个洞（0.2.9 实测）：
+        #   ① `核正弦, 乙 = 1, 2` 里 核正弦 后面是逗号不是等号，漏收
+        #      → 绑定处译成 sin，引用处也译成 sin，用户写的中文名消失了；
+        #   ② 反过来，`f(核正弦=5)` 这种关键字实参**在括号里**，旧判据
+        #      只看前缀字符集、不看括号层次，把实参名也收进绑定集 →
+        #      之后所有裸名 核正弦 都不再译成 sin，报中文名 NameError。
+        # 现在按「语句」找顶层等号：等号左边全是目标名字，括号只允许
+        # 目标容器（`(甲, 乙)`），下标/调用/属性一律不算。
+        深表 = _括号层次(行文, 受保护)
+        语句起 = 0
+        while 语句起 <= len(行文):
+            语句止 = len(行文)
+            k = 语句起
+            while k < len(行文):
+                if 受保护(k):
+                    k += 1
+                    continue
+                if 行文[k] == ";":
+                    语句止 = k
+                    break
+                k += 1
+            赋处 = _找顶层赋值(行文, 受保护, 语句起, 语句止)
+            if 赋处 >= 0:
+                # 冒号分两种，作用完全相反，不能一概把整段等号左边都当目标：
+                #   · 块冒号（`核若 甲： 乙 = 1`）—— 冒号**前**是条件，
+                #     只有冒号后才是赋值目标；以前把条件里的 甲 也收进
+                #     绑定集，`核若 核正弦： 乙 = 1` 会让后面的裸名
+                #     核正弦 不再译成 sin，运行时报中文名 NameError。
+                #   · 注解冒号（`甲: 整数 = 5`）—— 冒号前是目标，
+                #     冒号后是类型注解；以前把注解里的 整数 也收成了绑定名。
+                左值起, 左值止 = 语句起, 赋处
+                冒处 = -1
+                for k in range(语句起, 赋处):
+                    if 受保护(k) or 深表[k] != 0:
+                        continue
+                    if 行文[k] in ":：":
+                        冒处 = k
+                        break
+                if 冒处 >= 0:
+                    头 = 行文[语句起:冒处].strip()
+                    引导 = 头.split()[0] if 头 else ""
+                    if 引导 in _块引导词:
+                        左值起 = 冒处 + 1
+                    else:
+                        左值止 = 冒处
+                for 名 in _左值目标名字(行文, 左值起, 左值止, 受保护):
+                    绑定.add(名)
+            i = 语句起
+            while i < min(语句止, len(行文)):
+                c = 行文[i]
+                if c == "_" or c.isalnum() or c.isidentifier():
+                    j = i
+                    while j < 语句止 and (
+                        行文[j] == "_" or 行文[j].isalnum() or 行文[j].isidentifier()
+                    ):
+                        j += 1
+                    前缀 = 行文[语句起:i].strip()
+                    前缀是块头 = False
+                    if 前缀.endswith(":") or 前缀.endswith("："):
+                        引导 = 前缀.split()[0] if 前缀 else ""
+                        前缀是块头 = 引导 in _块引导词
+                    # 顶层（不在任何括号里）且紧跟赋值算符的名字也算绑定：
+                    # 这条覆盖 `核若 甲： 乙 = 1`（一行写完整块）与
+                    # `甲 += 1` 这类复合赋值。括号里的 `名字=` 是关键字实参/
+                    # 默认值，绝不能收（见上面的 ②）。
+                    # 海象 `(名字 := 值)` 无论在哪一层都是**新绑定**，
+                    # 所以单独放行：`(核正弦 := 5)` 译成 sin 之后，
+                    # 后面裸名 核正弦 若还译 sin 就与绑定处口径不一致。
+                    是海象 = False
+                    k = j
+                    while k < 语句止 and 行文[k] in " \t":
+                        k += 1
+                    if 行文[k:k + 2] == ":=":
+                        是海象 = True
+                    if (
+                        not 受保护(i)
+                        and 是海象
+                    ) or (
+                        not 受保护(i)
+                        and 深表[i] == 0
+                        and (not 前缀 or 只由左值字符组成(前缀) or 前缀是块头 or 前缀.endswith("="))
+                        and 转译器._后面是等号(行文, j)
+                    ):
+                        绑定.add(行文[i:j])
+                    i = j
+                    continue
+                i += 1
+            语句起 = 语句止 + 1
     return 绑定
 
 
@@ -2600,13 +2924,86 @@ def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=No
 
 #: 读源码时会依次尝试的编码。顺序有意义：UTF-8-sig 必须排在 UTF-8 前面，
 #: 否则 BOM 会被当成正文留在第一行（`x = 1` 前面多一个不可见字符）。
-读编码顺序 = ("utf-8-sig", "utf-8", "gbk")
+#: gb18030 排在 gbk 之后：它是 GBK 的超集，能解出 gbk 解不了的
+#: 四字节中文（如 𠀀 这类扩展区汉字）。gbk 能解的先按 gbk 标，
+#: 保存时仍按原编码写回，不会把普通 GBK 文件悄悄标成 gb18030。
+读编码顺序 = ("utf-8-sig", "utf-8", "gbk", "gb18030")
+
+
+def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
+    """原子写一份源码/文本文件，按指定编码与行尾。
+
+    返回 (成功, 实际编码, 被换掉的编码, 错误消息)：
+      · 成功时后两项分别是 "" 与 ""（"被换掉的编码" 非空表示原编码存不下）；
+      · 失败时 成功=False，错误消息是一句中文。
+
+    为什么收拢到内核这一处：
+      · 核工坊（Qt/Tk）两处「保存」各自抄了一遍原子写 + 编码回退，
+        改一处漏一处（Tk 漏掉另存为的编码还原就是这么来的）；
+      · **UTF-16/32 的字节序**：`open(encoding="utf-16")` 永远写 LE + LE BOM，
+        于是一个「Unicode big endian」的文件存一次就变成 LE（字节序被翻转，
+        别的工具再读就是乱码）。这里按 BOM 判断出的具体字节序写，
+        并补回同样的 BOM。
+
+    `行尾` 只影响换行符：编辑器内部一律 LF，写盘前转换。
+    """
+    出文 = (文本 or "").replace("\r\n", "\n").replace("\r", "\n")
+    if 行尾 and 行尾 != "\n":
+        出文 = 出文.replace("\n", 行尾)
+    # 目标被外部换成了文件夹（或用户把文件夹当文件名传进来）：
+    # 继续走 open(临时)/os.replace 只会得到 PermissionError / IsADirectoryError
+    # 这种英文消息，界面上就是一句语焉不详的「保存失败」。
+    if os.path.isdir(路径):
+        return False, 编码 or "utf-8", "", "保存失败：「%s」是文件夹，不能当文件名用。" % 路径
+
+    #: utf-16/32 的具体字节序 → 该补的 BOM
+    BOM表 = {
+        "utf-16-le": b"\xff\xfe",
+        "utf-16-be": b"\xfe\xff",
+        "utf-32-le": b"\xff\xfe\x00\x00",
+        "utf-32-be": b"\x00\x00\xfe\xff",
+    }
+
+    def _编码(用="utf-8"):
+        try:
+            return 出文.encode(用), 用, ""
+        except LookupError:
+            # 编码名不认识（配置/旧文件里塞了怪名字）：退回 UTF-8，
+            # 别让「保存」在最后一步崩在 LookupError 上。
+            return 出文.encode("utf-8"), "utf-8", 用
+        except UnicodeEncodeError:
+            return 出文.encode("utf-8"), "utf-8", 用
+
+    数据, 实编码, 换编码 = _编码(编码 or "utf-8")
+    if 实编码 in BOM表:
+        # utf-16-le 这类「无 BOM 的显式字节序」编解码器不会自己写 BOM，
+        # 而原文件是带 BOM 的 —— 少了 BOM，记事本就不认它是 Unicode 了。
+        数据 = BOM表[实编码] + 数据
+
+    临时 = 路径 + ".核工坊.tmp"
+    try:
+        目录 = os.path.dirname(os.path.abspath(路径))
+        if 目录 and not os.path.isdir(目录):
+            os.makedirs(目录, exist_ok=True)
+        with open(临时, "wb") as f:
+            f.write(数据)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(临时, 路径)
+        return True, 实编码, 换编码, ""
+    except (OSError, ValueError) as e:
+        try:
+            if os.path.exists(临时):
+                os.remove(临时)
+        except OSError:
+            pass
+        return False, 实编码, 换编码, "保存失败：%s" % e
 
 
 def 读源码(路径, 返回编码=False, 严格=False):
     """读源码。`返回编码=True` 时返回 (文本, 实际用的编码)。
 
-    `严格=True`：三种编码都解不出来时**抛 UnicodeDecodeError**，
+    `严格=True`：几种候选编码都解不出来时**抛 UnicodeDecodeError**，
     而不是用替换符（U+FFFD）假装读到了。
     给「在项目中查找」这类需要「命中就是真命中」的场景用（P1-13）：
     带替换符的文本里搜「苹果」永远搜不到，还会让人以为文件里没有。
@@ -2621,7 +3018,11 @@ def 读源码(路径, 返回编码=False, 严格=False):
     返回的编码名可直接传给 `open(..., encoding=…)`：
       · 有 BOM 的 UTF-8 → `utf-8-sig`（写回时会重新带上 BOM）
       · 无 BOM 的 UTF-8 → `utf-8`
-      · GBK 系        → `gbk`
+      · GBK 系        → `gbk` / `gb18030`
+      · 带 BOM 的 UTF-16/32 → 显式字节序（`utf-16-le` / `utf-16-be` /
+        `utf-32-le` / `utf-32-be`）。**保存时请走 写源码文件**：它按这个名字
+        补回同样的 BOM；直接 open(encoding=…) 会丢掉 BOM，或（旧的
+        `"utf-16"`）把 BE 文件写成 LE。
 
     注意不能直接用 `utf-8-sig` 试探无 BOM 文件：Python 的 utf-8-sig 解码器
     对**没有** BOM 的字节序列也能成功解码（BOM 是可选的），于是所有
@@ -2638,21 +3039,24 @@ def 读源码(路径, 返回编码=False, 严格=False):
     # 用户完全不知道是「编码选错了」。
     # UTF-32 的 BOM 以 FF FE 开头，必须排在 UTF-16 前面判。
     for BOM, 编码 in (
-        (b"\xff\xfe\x00\x00", "utf-32"),
-        (b"\x00\x00\xfe\xff", "utf-32"),
-        (b"\xff\xfe", "utf-16"),
-        (b"\xfe\xff", "utf-16"),
+        (b"\xff\xfe\x00\x00", "utf-32-le"),
+        (b"\x00\x00\xfe\xff", "utf-32-be"),
+        (b"\xff\xfe", "utf-16-le"),
+        (b"\xfe\xff", "utf-16-be"),
     ):
         if 数据.startswith(BOM):
             try:
-                文本 = 数据.decode(编码)
+                文本 = 数据[len(BOM):].decode(编码)
             except UnicodeDecodeError:
                 # 别 break：FF FE 既是 UTF-32LE 的 BOM 也是 UTF-16LE 的，
                 # 按 UTF-32 解不开时还要让下面的 UTF-16 再试一次。
                 continue
+            # 返回**带字节序**的名字：保存时 写源码文件 会按它补回同样的 BOM。
+            # 以前一律返回 "utf-16"，写盘永远变成 LE —— 一个「Unicode
+            # big endian」的文件存一次字节序就被翻转了。
             return (文本, 编码) if 返回编码 else 文本
     有BOM = 数据.startswith(b"\xef\xbb\xbf")
-    顺序 = ("utf-8-sig",) if 有BOM else ("utf-8", "gbk")
+    顺序 = ("utf-8-sig",) if 有BOM else ("utf-8", "gbk", "gb18030")
     for 编码 in 顺序:
         try:
             文本 = 数据.decode(编码)
@@ -2906,7 +3310,6 @@ def _装xht导入器():
     """
     import importlib.abc
     import importlib.util
-    import types
 
     if getattr(_装xht导入器, "_已装", False):
         return
@@ -3004,7 +3407,11 @@ def 运行文件(路径, 参数=None, 报告路径=None):
         return 2
     准备输出()
     准备输入()
-    源码 = 读源码(路径)
+    try:
+        源码 = 读源码(路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        return 2
     报告 = 取报告(报告路径 or 默认报告路径(路径))
     try:
         代码, _ = 编译源码(源码, 路径, 报告)
@@ -3020,7 +3427,11 @@ def 检查文件(路径):
     if 问题:
         print(问题, file=sys.stderr)
         return 2
-    源码 = 读源码(路径)
+    try:
+        源码 = 读源码(路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        return 2
     报告 = 取报告(默认报告路径(路径))
     try:
         代码, _ = 编译源码(源码, 路径, 报告)
@@ -3037,7 +3448,11 @@ def 转译文件(路径, 输出路径=None):
     if 问题:
         print(问题, file=sys.stderr)
         return 2
-    源码 = 读源码(路径)
+    try:
+        源码 = 读源码(路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        return 2
     报告 = 取报告(默认报告路径(路径))
     try:
         译 = 转译(源码, 路径, 报告)
@@ -3102,8 +3517,15 @@ def 查看报告(路径=None):
                   file=sys.stderr)
         return 0
     print("未定义清单：%s\n" % 报告路径)
-    with open(报告路径, "r", encoding="utf-8") as f:
-        sys.stdout.write(f.read())
+    # 这份清单是给用户手工编辑的：记事本可能存成带 BOM 的 UTF-8 或 ANSI(GBK)。
+    # 以前写死 utf-8 直接 open，读这种文件抛 UnicodeDecodeError，
+    # 「核 报告」在终端里甩一段英文 traceback。走读源码的同一套编码探测。
+    try:
+        内容 = 读源码(报告路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了未定义清单：%s（%s）" % (报告路径, e), file=sys.stderr)
+        return 2
+    sys.stdout.write(内容)
     return 0
 
 
@@ -3120,6 +3542,11 @@ def 交互模式():
     全局 = {"__name__": "__main__"}
     编译命令 = codeop.CommandCompiler()
     缓冲 = []
+    # 交互会话里之前已经执行过的源码行。翻译当前这一行时，绑定名必须
+    # 连历史一起扫：否则第一行写 `核正弦 = 5`、第二行写 `核说(核正弦)`，
+    # 第二行单独扫不到赋值，会把 核正弦 译回 sin，运行时报中文名 NameError。
+    # 只累计**真正执行过**的行；语法错误/还没写完的缓冲不算。
+    历史 = []
     # 缓冲每次重译都要重算一遍，不能直接往 报告 里累加 —— 见 并入快照
     已计 = {}
     print("%s %s" % (程序名, 版本))
@@ -3140,7 +3567,15 @@ def 交互模式():
         临时 = 未定义报告(None)
         译 = 源
         try:
-            译 = 转译(源, "<交互>", 临时)
+            # 绑定名要连「本会话之前执行过的行」一起扫，见 历史 的说明。
+            # 只把当前缓冲传给 转译 的话，跨行覆盖内置名（第一行赋值、
+            # 第二行使用）仍会被译错。
+            历史文本 = "\n".join(历史 + 缓冲)
+            译 = 转译(
+                源, "<交互>", 临时,
+                绑定名=扫绑定名(历史文本),
+                定义名=扫定义名(历史文本),
+            )
             # 用 "single" 而不是 "exec"：交互模式里敲一个表达式就该看到它的值。
             # exec 模式只执行不回显 —— 用户在 核> 后面写 `1 + 1`、`甲`、
             # `核长度("abc")` 全都没有任何输出，看着像解释器卡住了。
@@ -3168,6 +3603,9 @@ def 交互模式():
             break
         except BaseException as e:  # noqa: BLE001
             显示运行错误(e, 源, "<交互>")
+        # 这段源码已经真的执行过（哪怕运行到一半抛错），其中的赋值/
+        # 定义要留给下一行做绑定判断；语法错误和未完成的缓冲不算。
+        历史.extend(缓冲)
         缓冲 = []
         已计 = {}
     报告.保存()
@@ -3196,7 +3634,8 @@ def 交互模式():
 说明：
   · 中英文符号视同，全角括号、冒号、逗号可以直接写；方头括号【】当方括号 [] 用。
   · 源码里出现、但对照表没有定义的英文写法，会原样交给 Python 执行，
-    并记入当前目录的 未定义.txt，方便以后补进语言。
+    并记入源文件所在目录的 未定义.txt（交互模式记在当前目录），
+    方便以后补进语言。
   · 完整的中英对照见仓库里的 对照表.md；界面里按 帮助 → 语法速查 也能看到。
 """
 
@@ -3266,7 +3705,7 @@ def 命令行(argv):
         # 用户会把旧版的缺陷当成新版的缺陷报回来。旧版保留成 工坊旧。
         try:
             import 核工坊Qt
-        except ImportError as e:
+        except Exception as e:  # noqa: BLE001 - 缺 Qt/缺 DLL 都要能退回旧界面
             return _开旧工坊(argv[1:], "Qt 界面打不开（%s）" % e)
         return 核工坊Qt.启动(argv[1:])
 
@@ -3312,7 +3751,7 @@ def 命令行(argv):
     if 首 in ("报告", "report"):
         return 查看报告(argv[1] if len(argv) > 1 else None)
 
-    if 首.endswith(扩展名) or os.path.isfile(首):
+    if 首.lower().endswith(扩展名) or os.path.isfile(首):
         return 运行文件(首, argv[1:])
 
     if os.path.isdir(首):
@@ -3334,7 +3773,7 @@ def _开旧工坊(参数, 原因):
         print("        py -3 -m pip install PySide6-Essentials", file=sys.stderr)
     try:
         import 核工坊
-    except ImportError as e:
+    except Exception as e:  # noqa: BLE001 - 缺 tkinter/DLL 也要给中文提示
         print("打不开图形界面：%s" % e, file=sys.stderr)
         print(
             "请确认 核工坊Qt.py / 核工坊.py 与 核.py 在同一个文件夹。",

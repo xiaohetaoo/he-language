@@ -340,8 +340,9 @@ def 主():
     # 这里锁住「每个按钮都有图，且两两不同」。
     图们 = {}
     for 键, 钮 in 窗.竖条.钮们.items():
-        pm = 钮.pixmap()
-        检查(not pm.isNull(), "%s 按钮有图标" % 键)
+        检查(not 钮.icon().isNull(), "%s 按钮有图标" % 键)
+        pm = 钮.icon().pixmap(18, 18)
+        检查(not pm.isNull(), "%s 按钮图标能取到像素" % 键)
         图们[键] = pm.toImage()
     键们 = sorted(图们)
     相同对 = []
@@ -350,6 +351,19 @@ def 主():
             if 图们[键们[i]] == 图们[键们[j]]:
                 相同对.append((键们[i], 键们[j]))
     检查(not 相同对, "竖条图标两两不同" + ("（重复：%s）" % 相同对 if 相同对 else ""))
+
+    print("[竖条开关状态]")
+    # 这三个按钮以前是 QLabel，QSS 的 :checked 永远不生效，面板开着还是关着
+    # 在竖条上完全看不出来。现在必须是可勾选按钮，且按下态跟面板可见性同步。
+    for 键 in ("项目", "结构", "运行"):
+        检查(窗.竖条.钮们[键].isCheckable(), "%s 按钮可勾选" % 键)
+    检查(窗.竖条.钮们["结构"].isChecked(), "对照表默认可见，按钮默认按下")
+    窗.切换对照表()
+    应用.processEvents()
+    检查(not 窗.竖条.钮们["结构"].isChecked(), "对照表关掉后按钮弹起")
+    窗.切换对照表()
+    应用.processEvents()
+    检查(窗.竖条.钮们["结构"].isChecked(), "对照表再开回来按钮按下")
 
     print("[设置入口唯一]")
     from PySide6.QtWidgets import QLabel as _QL

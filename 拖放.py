@@ -129,17 +129,32 @@ def 启用拖放(根窗口, 回调, 失败提示=None):
     )
 
     def _过程(hwnd, msg, wparam, lparam):
-        try:
-            if msg == WM_DROPFILES:
-                路径集 = 取拖入路径(wparam)
-                shell32.DragFinish(wparam)
+        if msg == WM_DROPFILES:
+            try:
+                try:
+                    路径集 = 取拖入路径(wparam)
+                finally:
+                    # 不管解析成不成功都必须 DragFinish 释放 HDROP：
+                    # 放在取路径之后单独一句，解析中途抛异常时这块
+                    # 系统内存就永远漏掉了（一次拖放一个）。
+                    shell32.DragFinish(wparam)
                 if 路径集:
                     根窗口.after(0, lambda: 回调(路径集))
-                return 0
-        except Exception as e:  # noqa: BLE001
-            _记录("处理拖放失败：%s" % e)
+            except Exception as e:  # noqa: BLE001
+                _记录("处理拖放失败：%s" % e)
+            # WM_DROPFILES 已经由我们消费（HDROP 也已释放），
+            # 不能再转发给原窗口过程 —— 原过程若也处理，会去碰一个
+            # 已经 DragFinish 掉的句柄。
+            return 0
         try:
-            return user32.CallWindowProcW(_原过程.get(句柄), hwnd, msg, wparam, lparam)
+            # 用消息自带的 hwnd 去查原过程，别用闭包里那个 句柄 ——
+            # 子类化的是顶层窗口，但同一条窗口过程也可能收到子窗口的消息；
+            # 拿错原过程去转发，等于让别的窗口按我们的规则处理消息，
+            # 轻则行为怪异，重则递归/崩溃。查不到（理论上不会）才退回 句柄。
+            原 = _原过程.get(hwnd)
+            if 原 is None:
+                原 = _原过程.get(句柄)
+            return user32.CallWindowProcW(原, hwnd, msg, wparam, lparam)
         except Exception as e:  # noqa: BLE001
             _记录("转发消息失败：%s" % e)
             return 0
@@ -172,14 +187,31 @@ def _撤掉(句柄, shell32=None, 设过程=None):
 
     顺序很重要：**先还原窗口过程，后丢回调引用**。反过来的话，
     窗口过程还指着我们刚释放掉的函数，下一条消息就是野指针。
+    还原失败时同样**不能**丢引用：窗口过程仍然指向我们的回调，
+    丢了它下一次消息就会打到已释放的函数上。
     """
-    原 = _原过程.pop(句柄, None)
-    _已启用.discard(句柄)
-    if 原 is not None and 设过程 is not None:
+    原 = _原过程.get(句柄)
+    if 原 is None:
+        # 测试与老状态里可能把「原过程」记成 None（没有可还原的指针）。
+        # 这时没有窗口过程需要恢复，照旧清掉状态即可；真正的还原失败
+        # （下面 设过程 抛异常）才必须保留引用，见那个分支。
+        _原过程.pop(句柄, None)
+        _已启用.discard(句柄)
+        if shell32 is not None:
+            try:
+                shell32.DragAcceptFiles(句柄, False)
+            except Exception as e:  # noqa: BLE001
+                _记录("关闭拖放失败：%s" % e)
+        _回调引用.pop(句柄, None)
+        return True
+    if 设过程 is not None:
         try:
             设过程(句柄, GWL_WNDPROC, 原)
         except Exception as e:  # noqa: BLE001
             _记录("还原窗口过程失败：%s" % e)
+            return False
+    _原过程.pop(句柄, None)
+    _已启用.discard(句柄)
     if shell32 is not None:
         try:
             shell32.DragAcceptFiles(句柄, False)
@@ -187,6 +219,7 @@ def _撤掉(句柄, shell32=None, 设过程=None):
             _记录("关闭拖放失败：%s" % e)
     # 到这里窗口已经不再指向我们的回调，丢掉它才是安全的
     _回调引用.pop(句柄, None)
+    return True
 
 
 def 释放拖放(根窗口=None, 全部=False):
@@ -196,13 +229,20 @@ def 释放拖放(根窗口=None, 全部=False):
     if 全部:
         try:
             _ctypes, _wintypes, _user32, shell32, 设过程 = _准备()
-        except Exception:  # noqa: BLE001
-            shell32 = 设过程 = None
+        except Exception as e:  # noqa: BLE001
+            # 拿不到 SetWindowLongPtr 就**不能**清空引用：窗口过程还指着我
+            # 们的回调，一清引用回调就被回收，下一条消息直接打到野指针上。
+            # 宁可让容器留到进程结束，也不能制造崩溃。
+            _记录("释放拖放失败：%s" % e)
+            return
         for 句柄 in list(_已启用):
             _撤掉(句柄, shell32, 设过程)
-        _原过程.clear()
-        _已启用.clear()
-        _回调引用.clear()
+        # 只有确认每个句柄都真的还原成功，才能清空容器。
+        # 还有句柄没还原时（_撤掉 已把它留在 _已启用/_回调引用 里），
+        # 清空会直接把仍在使用的回调函数释放掉，下一条窗口消息就是野指针。
+        if not _已启用:
+            _原过程.clear()
+            _回调引用.clear()
         return
     if 根窗口 is None:
         return

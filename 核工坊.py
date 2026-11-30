@@ -9,7 +9,6 @@
 """
 
 import codecs
-import json
 import os
 import queue
 import shutil
@@ -41,6 +40,12 @@ import 配置  # noqa: E402   # 与 Qt 版共用：配置目录 / schema 清洗 
 
 标题 = "核工坊"
 副标题 = "核语言 集成开发环境"
+
+#: 编辑器字号范围 —— 与 Qt 版 主题.py 的 字号最小/最大 同一口径。
+#: 以前 Tk 这里写 8~28、设置窗口又写 9~22，三处各说各话；用户配置里
+#: 从 Qt 版带过来一个 30，Tk 一按「+」反而被压回 28。
+字号最小 = 8
+字号最大 = 40
 
 # ---------------------------------------------------------------------------
 # 主题
@@ -78,6 +83,9 @@ import 配置  # noqa: E402   # 与 Qt 版共用：配置目录 / schema 清洗 
     "按钮": "#393B40",
     "按钮热": "#43454A",
     "选中行": "#2E436E",
+    # Treeview 选中行的文字色。深色底用亮字；浅色底必须用深字，
+    # 不能和 QSS 以前那样写死白色（浅蓝 #d5e5ff 上白字几乎看不见）。
+    "选中行字": "#DFE1E5",
     "标签未选": "#2B2D30",
     "强调": "#3574F0",
     "标题栏": "#2B2D30",
@@ -125,6 +133,7 @@ import 配置  # noqa: E402   # 与 Qt 版共用：配置目录 / schema 清洗 
     "按钮": "#e6e9ed",
     "按钮热": "#d8dce2",
     "选中行": "#d5e5ff",
+    "选中行字": "#1f2329",
     "标签未选": "#f2f4f6",
     "强调": "#3574f0",
     "标题栏": "#f7f8fa",
@@ -557,7 +566,10 @@ class 编辑器(tk.Frame):
             insertbackground=主窗.主题["光标"],
             insertwidth=2,
             selectbackground=主窗.主题["选区"],
-            selectforeground="#ffffff" if 主窗.主题 is 深色 else "#1f1f1f",
+            # 选中文字用主题正文色：以前按「深色主题就白、浅色主题就黑」写死，
+            # 且只在创建时设一次。启动时深色、之后切到浅色，选区里的字仍是
+            # 白的，压在 #cfe2ff 上几乎看不见。_配置标签 换主题时会重新设。
+            selectforeground=主窗.主题["文本"],
             font=主窗.等宽字体,
             padx=8,
             pady=6,
@@ -604,7 +616,9 @@ class 编辑器(tk.Frame):
         文本.tag_configure("函数名", foreground=主题["函数名"], font=self.主窗.粗体)
         文本.tag_configure("当前行", background=主题["当前行"])
         文本.tag_configure(
-            "查找结果", background=主题["选中行"], foreground="#ffffff"
+            "查找结果", background=主题["选中行"],
+            # 浅色主题的“选中行”是淡蓝底，白字几乎看不见；用正文色两套都够。
+            foreground=主题["文本"],
         )
         文本.tag_configure(
             "缩进线",
@@ -618,6 +632,7 @@ class 编辑器(tk.Frame):
             fg=主题["文本"],
             insertbackground=主题["光标"],
             selectbackground=主题["选区"],
+            selectforeground=主题["文本"],
         )
         self.行号画布.configure(bg=主题["行号底"])
 
@@ -667,12 +682,19 @@ class 编辑器(tk.Frame):
         if self.文本.edit_modified():
             self.已改 = True
             self.主窗.刷新标签(self)
-            self.主窗.高亮延时(self)
+            if getattr(self.主窗, "自动高亮", True):
+                self.主窗.高亮延时(self)
+            else:
+                # 高亮关掉时，高亮入口会直接 return，缩进参考线原先跟着
+                # 高亮一起被挡掉了 —— 打字后竖线还停在旧位置。缩进线和
+                # 语法着色是两件事，这里单独补画。
+                self.主窗._画缩进线(self)
             self.文本.edit_modified(False)
 
     def _键松开(self, _e=None):
         self.主窗.更新状态栏()
-        self.主窗.高亮延时(self)
+        if getattr(self.主窗, "自动高亮", True):
+            self.主窗.高亮延时(self)
         self._当前行()
         self._画行号()
 
@@ -907,12 +929,20 @@ class 查找框(tk.Toplevel):
         self.bind("<Return>", lambda e: self.查找下一个())
         self.bind("<Escape>", lambda e: self.destroy())
         self.查找框.focus_set()
-        try:
-            选中 = 主窗.当前编辑器().文本.get("sel.first", "sel.last")
-            if 选中:
-                self.属性["查找"].set(选中.split("\n")[0])
-        except tk.TclError:
-            pass
+        # 所有标签都关掉后 当前编辑器() 是 None；以前直接 .文本.get，
+        # 抛 AttributeError（只 catch TclError 接不住），Ctrl+F 直接报错。
+        编 = 主窗.当前编辑器()
+        if 编 is not None:
+            try:
+                选中 = 编.文本.get("sel.first", "sel.last")
+                if 选中:
+                    # 和 Qt 版一样只取单行、且别把整段长文塞进输入框；
+                    # 预填后全选，用户直接打字就替换搜索词。
+                    self.属性["查找"].set(选中.split("\n")[0][:500])
+                    self.查找框.selection_range(0, "end")
+                    self.查找框.icursor("end")
+            except tk.TclError:
+                pass
 
     def _编辑器(self):
         return self.主窗.当前编辑器()
@@ -925,7 +955,16 @@ class 查找框(tk.Toplevel):
         词 = self.属性["查找"].get()
         if not 词:
             return
-        开始 = text_index = 文本.index("insert")
+        开始 = 文本.index("insert")
+        # 上一次命中会留下 sel 选区，insert 仍停在命中**开头**。
+        # 若还从 insert 开始搜，Text.search 会原样再命中同一处 —— 连按
+        # 「查找下一个」永远不动。有选区时从选区末尾往后找。
+        try:
+            选区 = 文本.tag_ranges("sel")
+        except tk.TclError:
+            选区 = ()
+        if 选区:
+            开始 = 文本.index("sel.last")
         位置 = 文本.search(词, 开始, stopindex="end", nocase=not self.属性["区分"].get())
         if not 位置:
             位置 = 文本.search(词, "1.0", stopindex="end", nocase=not self.属性["区分"].get())
@@ -992,14 +1031,22 @@ class 主窗口:
         self.配置 = 读配置()
         self.主题 = 主题集.get(self.配置.get("主题", "深色"), 深色)
         self.字号 = int(self.配置.get("字号", 12))
-        self.制表宽 = 4
-        self.显示行号 = bool(self.配置.get("行号", True))
-        self.显示项目树 = bool(self.配置.get("项目树", True))
-        self.显示对照表 = bool(self.配置.get("对照表", False))
-        self.显示缩进线 = bool(self.配置.get("缩进线", True))
+        # 配置里可能存着旧版/手改的越界字号；和 Qt 版一样在入口夹一次，
+        # 否则 100px 字体会把标签栏、行号、项目树全部撑坏。
+        self.字号 = max(字号最小, min(字号最大, self.字号))
+        self.制表宽 = self._安全制表宽(self.配置.get("制表宽", 4))
+        self.显示行号 = self.配置.get("行号", True) is not False
+        self.显示项目树 = self.配置.get("项目树", True) is not False
+        self.显示对照表 = self.配置.get("对照表", False) is not False
+        self.显示缩进线 = self.配置.get("缩进线", True) is not False
+        self.自动高亮 = self.配置.get("自动高亮", True) is not False
+        self.运行前清空 = self.配置.get("运行前清空", True) is not False
         # 双击 exe 时工作目录是 dist（exe 所在处），拿它当项目目录只会看到 dist。
         # 打包版默认落到 exe 所在目录，源码版仍用工作目录。
         self.项目目录 = self.配置.get("项目目录") or 默认项目目录()
+        # 拖文件夹进来只切「本次会话」的项目：退出/存配置时写回这里记的
+        # 原项目，下次启动仍回到用户主动选择的那一个（与 Qt 版 P1-14 同规则）。
+        self._持久项目目录 = self.项目目录
         self.最近 = self.配置.get("最近", [])
         self.文档集 = []
         self.当前 = None
@@ -1079,7 +1126,7 @@ class 主窗口:
         结果 = 拖放.启用拖放(self.根, self._处理拖入)
         self._拖放就绪 = bool(结果)
         if 结果:
-            self.状态("提示：可以把 .xht 文件直接拖进窗口打开")
+            self.状态("提示：可以把 .xht 等文本文件或项目文件夹拖进窗口")
 
     def _处理拖入(self, 路径集):
         """处理拖入的路径：目录→设为项目，.xht→打开，其它→提示。"""
@@ -1100,15 +1147,21 @@ class 主窗口:
             if os.path.isdir(路径):
                 self.项目目录 = 规范化路径(路径)
                 self._装载项目树(self.项目目录)
-                self.状态("项目已切换为 %s" % self.项目目录)
-                self.存配置()
-            elif 路径.lower().endswith(内核.扩展名):
+                self.状态("项目已切换为 %s（仅本次会话，下次启动回到原项目）"
+                          % self.项目目录)
+            elif 路径.lower().endswith((".xht", ".py", ".txt", ".md", ".json")):
+                # 和 Qt 版同一份后缀表（项目树、拖放、快速打开共用一个口径）：
+                # 说明.md、核.py 这类文本在「打开文件」里本来就选得开，
+                # 拖进来却被判「不是源文件」而拒绝，同一个动作两套规则。
                 if self.打开(路径):
                     已开 += 1
                 else:
                     首个错误 = 首个错误 or os.path.basename(路径)
             else:
-                self.状态("只能打开 %s 文件，已忽略：%s" % (内核.扩展名, os.path.basename(路径)))
+                self.状态(
+                    "只能打开 .xht / .py / .txt / .md / .json，已忽略：%s"
+                    % os.path.basename(路径)
+                )
         if 已开:
             self.状态("已打开 %d 个文件" % 已开)
         elif 首个错误:
@@ -1266,6 +1319,11 @@ class 主窗口:
         屏高 = self.根.winfo_screenheight()
         宽 = max(min(宽, 屏宽 - 80), 900)
         高 = max(min(高, 屏高 - 100), 620)
+        # 小屏（1024x600 上网本、150% 缩放后的 1280x720）上，上面的
+        # 900/620 下限会把窗口撑出可用区：底边状态栏/运行输入行落到
+        # 屏幕外，鼠标点不到。和 Qt 版一样，最后再按屏幕尺寸收一次。
+        宽 = min(宽, 屏宽)
+        高 = min(高, 屏高)
         x = max(0, (屏宽 - 宽) // 2)
         y = max(0, (屏高 - 高) // 2 - 20)
         self.根.geometry("%dx%d+%d+%d" % (宽, 高, x, y))
@@ -1282,6 +1340,17 @@ class 主窗口:
         return "%dx%d+%d+%d" % (宽, 高, self.根.winfo_rootx(), self.根.winfo_rooty())
 
     # —— 字体与尺寸 ——
+
+    @staticmethod
+    def _安全制表宽(宽):
+        """配置/设置窗口给的制表宽统一夹到 1–16，坏值回退 4。"""
+        if isinstance(宽, bool):
+            return 4
+        try:
+            n = int(宽)
+        except (TypeError, ValueError):
+            return 4
+        return n if 1 <= n <= 16 else 4
 
     def _构建字体(self):
         根 = self.根
@@ -1306,13 +1375,19 @@ class 主窗口:
         self.品牌高 = int(round(26 * 倍))
 
     def 改字号(self, 差, 存配置=True):
-        self.字号 = max(8, min(28, self.字号 + 差))
+        self.字号 = max(字号最小, min(字号最大, self.字号 + 差))
         self._构建字体()
         for 文档 in self.文档集:
-            文档.文本.configure(font=self.等宽字体)
+            文档.文本.configure(
+                font=self.等宽字体,
+                # 字号一变，字符宽度就变；tabs 存的是像素数，不跟着重算的话
+                # 同一个制表宽在界面上会比缩进参考线宽/窄一截。
+                tabs=("%d" % (self.制表宽 * self.字宽,)),
+            )
             文档.行号字体 = self.行号字体
             文档.加粗()
             文档._画行号()
+            文档.画缩进参考线(self.显示缩进线, self.制表宽, self.主题)
             self.高亮(文档)
         控制台 = getattr(self, "控制台", None)
         if 控制台 is not None:
@@ -1635,7 +1710,6 @@ class 主窗口:
         )
         self.项目路径标签.pack(side="right", padx=4)
 
-        样式 = ttk.Style()
         self.树样式名 = "项目树.Treeview"
         self.树 = ttk.Treeview(
             self.项目框,
@@ -1648,6 +1722,9 @@ class 主窗口:
         self.树.bind("<<TreeviewOpen>>", self._展开节点)
         self.树.bind("<Double-1>", self._双击树)
         self.树.bind("<Return>", self._双击树)
+        # 空目录 / 读不了的目录要有一句灰色说明，和 Qt 版保持同一种收尾。
+        # Tk 的主题字典里没有 Qt 那个「禁用文本」键，用同一层的「次要文本」。
+        self.树.tag_configure("提示", foreground=主题["次要文本"])
         滚动 = tk.Scrollbar(
             self.项目框,
             orient="vertical",
@@ -1982,12 +2059,12 @@ class 主窗口:
         菜单栏.add_cascade(label="文件", menu=文件)
 
         编辑 = tk.Menu(菜单栏, tearoff=0, font=界面字体)
-        编辑.add_command(label="撤销", accelerator="Ctrl+Z", command=lambda: self.当前编辑器()._撤销())
-        编辑.add_command(label="重做", accelerator="Ctrl+Y", command=lambda: self.当前编辑器()._重做())
+        编辑.add_command(label="撤销", accelerator="Ctrl+Z", command=self.撤销)
+        编辑.add_command(label="重做", accelerator="Ctrl+Y", command=self.重做)
         编辑.add_separator()
-        编辑.add_command(label="剪切", accelerator="Ctrl+X", command=lambda: self.当前编辑器().文本.event_generate("<<Cut>>"))
-        编辑.add_command(label="复制", accelerator="Ctrl+C", command=lambda: self.当前编辑器().文本.event_generate("<<Copy>>"))
-        编辑.add_command(label="粘贴", accelerator="Ctrl+V", command=lambda: self.当前编辑器().文本.event_generate("<<Paste>>"))
+        编辑.add_command(label="剪切", accelerator="Ctrl+X", command=self.剪切)
+        编辑.add_command(label="复制", accelerator="Ctrl+C", command=self.复制)
+        编辑.add_command(label="粘贴", accelerator="Ctrl+V", command=self.粘贴)
         编辑.add_command(label="全选", accelerator="Ctrl+A", command=self.全选)
         编辑.add_separator()
         编辑.add_command(label="查找 / 替换…", accelerator="Ctrl+F", command=self.查找替换)
@@ -2054,8 +2131,15 @@ class 主窗口:
             窗.lift()
             窗.focus_force()
             return
-        self._设置窗 = 设置窗口.设置窗口(self)
-        self.wait_window(self._设置窗)
+        try:
+            self._设置窗 = 设置窗口.设置窗口(self)
+            self.wait_window(self._设置窗)
+        except Exception as e:  # noqa: BLE001
+            # 主题/字体初始化或 Tk 控件创建失败时，异常不能从菜单回调
+            # 直接甩到控制台（用户只会看到「设置点不开」）。
+            self.状态("设置窗口打开失败：%s" % e)
+            self._设置窗 = None
+            return
         if getattr(self._设置窗, "结果", False):
             self.状态("设置已保存")
 
@@ -2093,7 +2177,8 @@ class 主窗口:
         样式.map(
             self.树样式名,
             background=[("selected", 主题["选中行"])],
-            foreground=[("selected", "#ffffff")],
+            # 不能写死 #ffffff：浅色主题的选中行是 #D5E5FF，白字几乎看不见。
+            foreground=[("selected", 主题["选中行字"])],
         )
         样式.configure(
             "TScrollbar",
@@ -2264,6 +2349,14 @@ class 主窗口:
         self._刷新标签外观()
         self.输出标题.configure(bg=主题["面板"])
         self.运行状态.configure(bg=主题["面板"], fg=主题["次要文本"])
+        树 = getattr(self, "树", None)
+        if 树 is not None:
+            try:
+                # 项目树里的「（文件夹读不了）」「（空目录）」提示项用的是
+                # Treeview tag 颜色，换主题时不会自动跟着变，浅色主题下会糊成浅灰。
+                树.tag_configure("提示", foreground=主题["次要文本"])
+            except tk.TclError:
+                pass
 
     def 换主题(self, 名):
         self.主题 = 主题集.get(名, 深色)
@@ -2412,6 +2505,9 @@ class 主窗口:
         self._刷新标签外观()
         self.高亮(文档)
         文档._画行号()
+        # 高亮关掉时 高亮() 会直接返回，缩进参考线需要在这里单独补一次；
+        # 否则「关了自动高亮再切标签」，新标签上一条缩进线都没有。
+        self._画缩进线(文档)
         self.更新状态栏()
 
     def _显示欢迎(self):
@@ -2442,7 +2538,11 @@ class 主窗口:
             if 答案 is None:
                 return False
             if 答案:
-                self.保存(文档)
+                # 保存失败（只读目录、盘满、路径失效）时不能继续关 ——
+                # 否则刚弹完「保存失败」，标签却照样消失，改动彻底没了。
+                # Qt 版一直是这么挡的（关闭文档 → 保存失败 → return False）。
+                if not self.保存(文档, 弹窗=True):
+                    return False
         # 关掉的正是正在运行的那个文件：先停掉，别留下没人管的子进程
         if (
             self.进程 is not None
@@ -2490,15 +2590,20 @@ class 主窗口:
         if not self.显示对照表:
             self._藏对照表()
         self._装载项目树(self.项目目录)
-        参数 = sys.argv[1:]
-        目标 = None
-        for a in 参数:
-            if os.path.isfile(a):
-                目标 = a
-                break
-        if 目标:
-            self.打开(目标)
-        elif self.最近:
+        参数 = [a for a in sys.argv[1:] if a and os.path.exists(a)]
+        打开过 = False
+        # 和 Qt 版一样处理「打开方式」传进来的所有路径：多个文件逐个开，
+        # 文件夹则切项目。旧版只认第一个文件，其余参数被无声丢掉。
+        for 路径 in 参数:
+            if os.path.isdir(路径):
+                目录 = 规范化路径(路径)
+                self.项目目录 = 目录
+                self._持久项目目录 = 目录
+                self._装载项目树(目录)
+            elif os.path.isfile(路径):
+                if self.打开(路径) is not None:
+                    打开过 = True
+        if not 打开过 and not 参数 and self.最近:
             候选 = self.最近[0]
             if os.path.isfile(候选):
                 self.打开(候选)
@@ -2506,7 +2611,45 @@ class 主窗口:
     def 打开(self, 路径):
         路径 = 规范化路径(路径)
         for 文档 in self.文档集:
-            if 文档.文件路径 and 规范化路径(文档.文件路径) == 路径:
+            if (
+                文档.文件路径
+                and os.path.normcase(规范化路径(文档.文件路径)) == os.path.normcase(路径)
+            ):
+                # 和 Qt 版一致：标签已经开着，但磁盘文件可能被别的程序改过。
+                # 以前这里直接切标签，编辑区还是旧内容，用户以为看到的是最新文件。
+                记录 = getattr(文档, "_磁盘签名", None)
+                现在 = self._取磁盘签名(文档.文件路径)
+                if 记录 is not None and 现在 is None:
+                    self.状态("文件已不存在，标签里仍是打开时的内容：%s"
+                              % os.path.basename(文档.文件路径))
+                elif 记录 is not None and 现在 != 记录:
+                    答 = messagebox.askyesnocancel(
+                        "磁盘上的文件已修改",
+                        "“%s”在打开期间被其他程序改过。\n\n"
+                        "是：重新加载磁盘内容（会丢掉编辑器里未保存的修改）\n"
+                        "否：保留当前编辑器内容\n取消：不切换"
+                        % os.path.basename(文档.文件路径),
+                        parent=self.根, default=messagebox.NO,
+                    )
+                    if 答 is None:
+                        return None
+                    if 答:
+                        try:
+                            新内容, 新编码 = 内核.读源码(文档.文件路径, 返回编码=True)
+                        except OSError as e:
+                            self.状态("重新加载失败：%s" % e)
+                        else:
+                            if "\x00" in 新内容:
+                                self.状态("重新加载失败：磁盘上已不是文本文件")
+                            else:
+                                文档.编码 = 新编码
+                                文档.行尾 = "\r\n" if "\r\n" in 新内容 else "\n"
+                                文档.置文本(新内容.replace("\r\n", "\n").replace("\r", "\n"))
+                                文档.已改 = False
+                                文档.文本.edit_modified(False)
+                                文档._磁盘签名 = 现在
+                                self.刷新标签(文档)
+                                self.状态("已重新加载 %s" % os.path.basename(文档.文件路径))
                 self.显示文档(文档)
                 self._加最近(路径)
                 return 文档
@@ -2530,6 +2673,7 @@ class 主窗口:
         # 打开 CRLF 文件改一个字保存 → 整份行尾变 LF，git 里「每行都改了」。
         文档.编码 = 编码
         文档.行尾 = "\r\n" if "\r\n" in 内容 else "\n"
+        文档._磁盘签名 = self._取磁盘签名(路径)
         self.文档集.append(文档)
         文档.grid(row=0, column=0, sticky="nsew")
         文档.grid_remove()
@@ -2541,7 +2685,8 @@ class 主窗口:
         return 文档
 
     def 打开文件(self):
-        初始 = self.项目目录
+        # 项目目录被删/改名时不要把对话框的 initialdir 指向一个不存在的路径。
+        初始 = self.项目目录 if os.path.isdir(self.项目目录 or "") else os.path.expanduser("~")
         路径 = filedialog.askopenfilename(
             parent=self.根,
             title="打开核语言文件",
@@ -2552,12 +2697,23 @@ class 主窗口:
             self.打开(路径)
 
     def 打开文件夹(self):
-        目录 = filedialog.askdirectory(parent=self.根, title="选择项目文件夹", initialdir=self.项目目录)
+        起点 = self.项目目录 if os.path.isdir(self.项目目录 or "") else os.path.expanduser("~")
+        目录 = filedialog.askdirectory(parent=self.根, title="选择项目文件夹", initialdir=起点)
         if 目录:
             self.项目目录 = 规范化路径(目录)
+            self._持久项目目录 = self.项目目录
             self._装载项目树(self.项目目录)
             self.状态("项目：%s" % self.项目目录)
             self.存配置()
+
+    @staticmethod
+    def _取磁盘签名(路径):
+        """(mtime_ns, size)；不存在/无权限返回 None。"""
+        try:
+            状 = os.stat(路径)
+        except (OSError, TypeError, ValueError):
+            return None
+        return (状.st_mtime_ns, 状.st_size)
 
     def 保存(self, 文档=None, 弹窗=False):
         """保存文档。
@@ -2571,65 +2727,87 @@ class 主窗口:
             return False
         if not 文档.文件路径:
             return self.另存为(文档, 弹窗=弹窗)
-        try:
-            目录 = os.path.dirname(文档.文件路径)
-            if 目录 and not os.path.isdir(目录):
-                os.makedirs(目录, exist_ok=True)
-            # 原子写：先写临时文件再 os.replace。
-            # 直接 open(路径, "w") 是先把原文件清空再写 —— 写到一半崩了
-            # （磁盘满、断电、杀进程），用户的代码就没了。
-            # Qt 版（0.1.4）已经这么改了，这个旧版保留可回退，不能留同一个洞。
-            文本 = 文档.取文本()
-            路径 = 文档.文件路径
-            临时 = 路径 + ".核工坊.tmp"
-            # 按**原编码 + 原行尾**写回。以前固定 utf-8 + newline="\n"：
-            # GBK 文件被悄悄转码、CRLF 文件被整份改成 LF。
-            编码 = getattr(文档, "编码", "utf-8") or "utf-8"
-            行尾 = getattr(文档, "行尾", "\n") or "\n"
-            出文 = 文本.replace("\r\n", "\n").replace("\r", "\n")
-            if 行尾 != "\n":
-                出文 = 出文.replace("\n", 行尾)
-            try:
-                with open(临时, "w", encoding=编码, newline="") as f:
-                    f.write(出文)
-                    f.flush()
-                    os.fsync(f.fileno())
-            except UnicodeEncodeError:
-                # 原编码存不下新内容（往 GBK 里贴了 emoji 之类）。
-                # 不能默默换编码，要明说 —— 与 Qt 版同一口径。
-                with open(临时, "w", encoding="utf-8", newline="") as f:
-                    f.write(出文)
-                    f.flush()
-                    os.fsync(f.fileno())
-                文档.编码 = "utf-8"
-                self.状态("原编码 %s 存不下这些字符，已改用 UTF-8" % 编码)
-            os.replace(临时, 路径)
-        except OSError as e:
-            try:
-                if os.path.exists(文档.文件路径 + ".核工坊.tmp"):
-                    os.remove(文档.文件路径 + ".核工坊.tmp")
-            except OSError:
-                pass
-            self.状态("保存失败：%s" % e)
-            self.控制台追加("保存失败：%s\n" % e, "错误")
+        路径 = 文档.文件路径
+        # 和 Qt 版同一条保护：保存前先看磁盘有没有被别人改过。
+        # 以前 Tk 版完全没有这一层，在别的编辑器里改过同一个文件，回来
+        # Ctrl+S 就无声覆盖，没有任何提示。
+        磁盘记录 = getattr(文档, "_磁盘签名", None)
+        现在签名 = self._取磁盘签名(路径)
+        if 弹窗 and 磁盘记录 is not None:
+            if 现在签名 is None:
+                答 = messagebox.askyesnocancel(
+                    "原文件已不存在",
+                    "“%s”已经被删除、改名或移动。\n\n"
+                    "是：在原路径重新创建\n否：另存为别的文件\n取消：不保存"
+                    % os.path.basename(路径),
+                    parent=self.根, default=messagebox.NO,
+                )
+                if 答 is None:
+                    self.状态("保存已取消（原文件已不存在）")
+                    return False
+                if 答 is False:
+                    return self.另存为(文档, 弹窗=True)
+            elif 现在签名 != 磁盘记录:
+                答 = messagebox.askyesnocancel(
+                    "磁盘上的文件已修改",
+                    "“%s”在编辑期间被其他程序改过。\n\n"
+                    "是：用当前内容覆盖磁盘\n否：另存为别的文件\n取消：不保存"
+                    % os.path.basename(路径),
+                    parent=self.根, default=messagebox.NO,
+                )
+                if 答 is None:
+                    self.状态("保存已取消（磁盘上的文件已被外部修改）")
+                    return False
+                if 答 is False:
+                    return self.另存为(文档, 弹窗=True)
+        # 写盘统一走 内核.写源码文件（原子写 / 原编码 / 原行尾 /
+        # UTF-16·UTF-32 的字节序与 BOM）—— 与 Qt 版同一份实现。
+        编码 = getattr(文档, "编码", "utf-8") or "utf-8"
+        行尾 = getattr(文档, "行尾", "\n") or "\n"
+        成功, 实编码, 换编码, 错误 = 内核.写源码文件(
+            路径, 文档.取文本(), 编码=编码, 行尾=行尾
+        )
+        if not 成功:
+            self.状态(错误 or "保存失败")
+            self.控制台追加((错误 or "保存失败") + "\n", "错误")
             if 弹窗:
-                messagebox.showerror("保存失败", str(e), parent=self.根)
+                messagebox.showerror("保存失败", 错误 or "写入失败", parent=self.根)
             return False
+        if 换编码:
+            # 只有**写成功之后**才把文档编码改成实际写下去的编码。
+            # 以前放在失败判断之前：写盘失败（只读、磁盘满、路径变文件夹）
+            # 时文档已经悄悄记成 UTF-8，用户重试一次就把原 GBK 文件改成了
+            # UTF-8 —— 文件没保存成功，编码却已经变了。Qt 版同样只在这时改。
+            文档.编码 = 实编码
         文档.已改 = False
         文档.文本.edit_modified(False)
+        文档._磁盘签名 = self._取磁盘签名(路径)
         self.刷新标签(文档)
-        self.状态("已保存 %s" % os.path.basename(文档.文件路径))
+        if 换编码:
+            # 和 Qt 版同一个理由：两条提示落同一个状态栏，后一条会把
+            # 「编码已改」盖掉，用户永远看不到编码变了这件事。
+            self.状态(
+                "已保存 %s（原编码 %s 存不下这些字符，已改写为 UTF-8）"
+                % (os.path.basename(文档.文件路径), 换编码)
+            )
+        else:
+            self.状态("已保存 %s" % os.path.basename(文档.文件路径))
         return True
 
-    def 另存为(self, 文档=None, 弹窗=False):
+    def 另存为(self, 文档=None, 弹窗=True):
         文档 = 文档 or self.当前
         if 文档 is None:
             return False
         初名 = os.path.basename(文档.文件路径) if 文档.文件路径 else "未命名.xht"
+        # 同 Qt 版：项目目录不存在时退回文档原目录，再退回用户主目录。
+        默认目录 = self.项目目录
+        if not os.path.isdir(默认目录 or ""):
+            原目录 = os.path.dirname(文档.文件路径) if 文档.文件路径 else ""
+            默认目录 = 原目录 if 原目录 and os.path.isdir(原目录) else os.path.expanduser("~")
         路径 = filedialog.asksaveasfilename(
             parent=self.根,
             title="另存为",
-            initialdir=self.项目目录,
+            initialdir=默认目录,
             initialfile=初名,
             defaultextension=".xht",
             filetypes=[("核语言源文件", "*.xht"), ("所有文件", "*.*")],
@@ -2637,6 +2815,35 @@ class 主窗口:
         if not 路径:
             return False
         路径 = 规范化路径(路径)
+        # 目标其实是文件夹时先拦掉：继续走会先弹「要覆盖吗」，用户点「是」
+        # 之后写盘必然失败，只得到一句含糊的「保存失败」。Qt 版同样先拦。
+        if os.path.isdir(路径):
+            messagebox.showerror(
+                "保存失败", "「%s」是一个文件夹，不能当文件名用。" % 路径,
+                parent=self.根,
+            )
+            self.状态("保存失败：目标是文件夹")
+            return False
+        # 目标是另一个标签已经打开的文件 → 拒绝（Qt P1-4 同规则）：
+        # 覆盖后磁盘是这份内容，另一个标签还显示旧内容，接下来谁保存谁覆盖，
+        # 磁盘和标签从此对不上。这里不替用户做选择，直接提示换名/关标签。
+        占了 = None
+        for 别的 in self.文档集:
+            if 别的 is 文档 or not 别的.文件路径:
+                continue
+            if os.path.normcase(os.path.abspath(别的.文件路径)) == os.path.normcase(路径):
+                占了 = 别的
+                break
+        if 占了 is not None:
+            messagebox.showwarning(
+                "保存失败",
+                "「%s」已经在另一个标签里打开了。\n\n"
+                "同时写同一个文件会让磁盘和标签对不上 ——\n"
+                "请先关掉那个标签，或换一个文件名。" % os.path.basename(路径),
+                parent=self.根,
+            )
+            self.状态("保存失败：目标文件已在另一个标签打开")
+            return False
         # 目标已存在时再确认一次 —— 覆盖是破坏性的。
         # asksaveasfilename 一般会自己问，但那是系统对话框的实现细节，
         # 不能只靠它。Qt 版（0.1.4）加了同样的防护，这里跟上。
@@ -2662,13 +2869,24 @@ class 主窗口:
         # 而用户以为「另存为没成功，还在原文件上」。Qt 版已修，这里跟上。
         旧路径 = 文档.文件路径
         旧已改 = 文档.已改
+        # 磁盘签名也一起记：换了路径后旧签名不再对应任何文件；若「另存为」
+        # 选的就是原路径（只是大小写/写法不同），保留签名，保存前的外部
+        # 修改询问才不会被绕过。
+        旧签名 = getattr(文档, "_磁盘签名", None)
+        # 编码也要一起记：保存里遇到「原编码存不下」会把 文档.编码 改成
+        # utf-8，随后如果 os.replace 失败，编码状态就残留成 utf-8 ——
+        # 用户以为还在原文件、原编码上，下一次保存却按新编码写。
+        旧编码 = getattr(文档, "编码", "utf-8")
         文档.文件路径 = 路径
+        文档._磁盘签名 = 旧签名 if 同一文件 else None
         ok = self.保存(文档, 弹窗=弹窗)
         if ok:
             self._加最近(文档.文件路径)
         else:
             文档.文件路径 = 旧路径
             文档.已改 = 旧已改
+            文档.编码 = 旧编码
+            文档._磁盘签名 = 旧签名
             self.刷新标签(文档)
         return ok
 
@@ -2678,7 +2896,12 @@ class 主窗口:
 
     def _加最近(self, 路径):
         路径 = 规范化路径(路径)
-        self.最近 = [p for p in self.最近 if p != 路径]
+        # Windows 文件系统不区分大小写：D:\a.XHT 与 d:\A.xht 是同一份文件，
+        # 只按字符串去重会在「最近打开」里留两条一模一样的记录。
+        self.最近 = [
+            p for p in self.最近
+            if os.path.normcase(p) != os.path.normcase(路径)
+        ]
         self.最近.insert(0, 路径)
         self.最近 = self.最近[:12]
         self._填最近菜单()
@@ -2695,7 +2918,14 @@ class 主窗口:
         for p in self.最近:
             if os.path.isfile(p):
                 菜单.add_command(label=p, command=lambda p=p: self.打开(p))
-        if not 菜单.index("end"):
+        # index("end") 在空菜单返回 None（某些 Tk 版本是 -1），只有一个
+        # 条目时返回 0；用 `not` 判断会把唯一一个真实条目误判成空菜单。
+        末 = 菜单.index("end")
+        try:
+            空菜单 = 末 is None or int(末) < 0
+        except (TypeError, ValueError):
+            空菜单 = True
+        if 空菜单:
             菜单.add_command(label="（空）", state="disabled")
 
     def 退出(self):
@@ -2717,8 +2947,11 @@ class 主窗口:
                 "项目树": self.显示项目树,
                 "对照表": self.显示对照表,
                 "缩进线": self.显示缩进线,
+                "制表宽": self.制表宽,
+                "自动高亮": self.自动高亮,
+                "运行前清空": self.运行前清空,
                 "最近": self.最近,
-                "项目目录": self.项目目录,
+                "项目目录": self._持久项目目录,
                 "窗口尺寸": self._当前尺寸(),
             }
         )
@@ -2736,47 +2969,141 @@ class 主窗口:
         self.树.item(self.树根, image=self.图标["文件夹"])
         self._填目录(self.树根, 目录)
         self.项目目录 = 目录
-        if not self.显示项目树:
-            self.显示项目树 = True
-            self.项目变量.set(True)
-            self.项目框.grid()
+        # **不要在这里把项目树强行显示出来**：启动时先按配置调 _藏项目树()，
+        # 紧接着 _装载项目树()，以前这里无条件 grid + 把配置改成 True，
+        # 用户明明关掉了项目树，一启动又被撑回来。显隐是独立设置，
+        # 装载目录只负责填内容。
 
     def _填目录(self, 节点, 目录):
+        def 目录项键(条):
+            # 断掉的符号链接/权限异常的条目，is_dir() 可能抛 OSError。
+            # 排序键里抛异常会让整棵目录一个能显示的都不剩，按「文件」排在后面。
+            try:
+                是目录 = 条.is_dir()
+            except OSError:
+                是目录 = False
+            return (not 是目录, 条.name.lower())
+
         try:
-            项 = sorted(os.scandir(目录), key=lambda e: (not e.is_dir(), e.name.lower()))
-        except OSError:
+            # scandir 返回的是**要关闭的迭代器**：sorted(os.scandir(...)) 用完
+            # 不关，Windows 上会一直握着这个目录的句柄 —— 用户随后删/改名
+            # 这个文件夹会报「正在被占用」，Python 也会在 GC 时抛
+            # ResourceWarning。Qt 版已经改成 with，这里跟上。
+            with os.scandir(目录) as 迭代:
+                项 = sorted(迭代, key=目录项键)
+        except OSError as e:
+            # 和 Qt 版一样：读不了的目录不能只剩一个空节点，
+            # 否则和「空项目」看起来一模一样。
+            原因 = getattr(e, "strerror", None) or str(e)
+            self.树.insert(
+                节点, "end",
+                text="  （文件夹不存在或读不了：%s）" % 原因,
+                values=[""], tags=("提示",),
+            )
             return
+        已填 = False
         for 条 in 项:
             if 条.name.startswith(".") or 条.name in ("__pycache__",):
                 continue
-            if 条.is_dir():
+            try:
+                是目录 = 条.is_dir()
+            except OSError:
+                # 单个损坏条目不能拖垮整个目录树：当普通文件处理，
+                 # 后缀不符就自然跳过。
+                是目录 = False
+            if 是目录:
                 子 = self.树.insert(节点, "end", text="  " + 条.name, values=[条.path])
                 self.树.item(子, image=self.图标["文件夹"])
                 self.树.insert(子, "end", text="…")
-            elif 条.name.endswith((".xht", ".py", ".txt", ".md")):
+                已填 = True
+            elif 条.name.lower().endswith((".xht", ".py", ".txt", ".md", ".json")):
                 子 = self.树.insert(节点, "end", text="  " + 条.name, values=[条.path])
-                self.树.item(子, image=self.图标["核"] if 条.name.endswith(".xht") else None)
+                self.树.item(子, image=self.图标["核"] if 条.name.lower().endswith(".xht") else None)
+                已填 = True
+        if not 已填:
+            self.树.insert(
+                节点, "end",
+                text="  （这个文件夹里没有可显示的文件）",
+                values=[""], tags=("提示",),
+            )
 
-    def _展开节点(self, _e=None):
-        节点 = self.树.focus()
+    def _展开节点(self, _e=None, 节点=None):
+        节点 = 节点 or self.树.focus()
         if not 节点:
             return
         子们 = self.树.get_children(节点)
         if len(子们) == 1 and self.树.item(子们[0], "text") == "…":
             self.树.delete(子们[0])
-            self._填目录(节点, self.树.item(节点, "values")[0])
+            值 = self.树.item(节点, "values") or ("",)
+            self._填目录(节点, 值[0] if 值 else "")
 
     def _双击树(self, _e=None):
         节点 = self.树.focus()
         if not 节点:
             return
-        路径 = self.树.item(节点, "values")[0]
+        # 「…」占位项和提示项没有 values，直接取 [0] 会 IndexError
+        # （Tk 回调里的异常只会打到控制台，表现成双击永远没反应）。
+        值 = self.树.item(节点, "values") or ("",)
+        路径 = 值[0] if 值 else ""
         if os.path.isfile(路径):
             self.打开(路径)
+        elif os.path.isdir(路径):
+            # 双击文件夹＝展开/收起。Tk 的 Treeview 自己不保证会展开
+            # （只有点左边小三角才走 <<TreeviewOpen>>），以前双击一个
+            # 没展开过的目录毫无反应，用户只能去点那个很小的三角。
+            if self.树.item(节点, "open"):
+                self.树.item(节点, open=False)
+            else:
+                self.树.item(节点, open=True)
+                # 不靠 focus()：双击/回车时焦点可能已经换到别的节点，
+                # 明确把当前这一项传进去，才展开的是用户点的文件夹。
+                self._展开节点(节点=节点)
+            return "break"
+        elif 路径 and not os.path.exists(路径):
+            # 文件夹在展开前被删/改名：把「…」换成「读不了」说明，
+            # 别让用户双击一个永远没反应的空节点。
+            self._展开节点(节点=节点)
+            self.状态("已不存在：%s" % os.path.basename(路径))
 
     # —— 编辑辅助 ——
 
+    def 撤销(self):
+        编 = self.当前编辑器()
+        if 编:
+            编._撤销()
+
+    def 重做(self):
+        编 = self.当前编辑器()
+        if 编:
+            编._重做()
+
+    def 剪切(self):
+        编 = self.当前编辑器()
+        if 编:
+            编.文本.event_generate("<<Cut>>")
+
+    def 复制(self):
+        编 = self.当前编辑器()
+        if 编:
+            编.文本.event_generate("<<Copy>>")
+
+    def 粘贴(self):
+        编 = self.当前编辑器()
+        if 编:
+            编.文本.event_generate("<<Paste>>")
+
     def 全选(self):
+        # Ctrl+A 用 bind_all 绑在根窗口上，连控制台输入框、查找框这种
+        # Entry 里也会触发。以前不管焦点在哪都去全选编辑器：用户在输入框
+        # 里按 Ctrl+A，选中的却是代码区。焦点在 Entry 时先服务那个 Entry。
+        焦点 = self.根.focus_get()
+        if 焦点 is not None:
+            try:
+                if 焦点.winfo_class() in ("Entry", "TEntry"):
+                    焦点.selection_range(0, "end")
+                    return "break"
+            except (tk.TclError, AttributeError):
+                pass
         编 = self.当前编辑器()
         if 编:
             编.文本.tag_add("sel", "1.0", "end-1c")
@@ -2821,10 +3148,18 @@ class 主窗口:
         有内容 = [s for s in 行集 if s.strip()]
         if not 有内容:
             return
-        全注释 = all(s.lstrip().startswith("核核 ") for s in 有内容)
+        # 用内核的判定，而不是只认「核核 + 空格」：`核核这是一条注释`
+        # 同样是注释，以前 Tk 版切注释时既不认它、也不会去掉它。
+        全注释 = all(
+            内核.是核核注释(s, len(s) - len(s.lstrip()))
+            for s in 有内容
+        )
         for i, s in zip(range(起, 止 + 1), 行集):
             if 全注释:
-                新 = s.replace("核核 ", "", 1)
+                缩进 = len(s) - len(s.lstrip())
+                余下 = s[缩进:]
+                删 = "核核 " if 余下.startswith("核核 ") else ("核核" if 余下.startswith("核核") else "")
+                新 = s[:缩进] + 余下[len(删):] if 删 else s
             else:
                 if not s.strip():
                     continue
@@ -2843,9 +3178,17 @@ class 主窗口:
         if 文本.tag_ranges("sel"):
             起 = int(文本.index("sel.first").split(".")[0])
             止 = int(文本.index("sel.last").split(".")[0])
+            # 和 Qt 版一致：选区停在「下一行行首」时，那一行其实没被选中，
+            # 不能跟着一起缩进（Shift+↓ 选两行后 Tab 会多缩一行）。
+            if 文本.index("sel.last").split(".")[1] == "0" and 止 > 起:
+                止 -= 1
         else:
             起 = 止 = int(文本.index("insert").split(".")[0])
         宽 = " " * self.制表宽
+        try:
+            文本.edit_separator()
+        except tk.TclError:
+            pass
         for i in range(起, 止 + 1):
             行文 = 文本.get("%d.0" % i, "%d.end" % i)
             if 方向 > 0:
@@ -2858,10 +3201,17 @@ class 主窗口:
                 elif 行文.startswith(" "):
                     数 = min(self.制表宽, len(行文) - len(行文.lstrip(" ")))
                     文本.delete("%d.0" % i, "%d.0+%dc" % (i, 数))
+        try:
+            文本.edit_separator()
+        except tk.TclError:
+            pass
 
     # —— 高亮 ——
 
     def 高亮延时(self, 文档):
+        # 自动高亮关掉后，已经排在 after 里的任务不该再跑一次。
+        if not getattr(self, "自动高亮", True):
+            return
         if self._高亮任务 is not None:
             try:
                 self.根.after_cancel(self._高亮任务)
@@ -2873,6 +3223,10 @@ class 主窗口:
     def 高亮(self, 文档=None):
         文档 = 文档 or self.当前
         if 文档 is None:
+            return
+        # 自动高亮关着时，改字号/换主题/打开文档这些路径也不该偷偷把颜色
+        # 又涂回去 —— 统一在入口挡住，比在每个调用点各判断一次可靠。
+        if not getattr(self, "自动高亮", True):
             return
         self._高亮任务 = None
         文本 = 文档.文本
@@ -2949,7 +3303,11 @@ class 主窗口:
                 continue
             根 = os.path.join(基, "Programs", "Python")
             if os.path.isdir(根):
-                for 子 in sorted(os.listdir(根), reverse=True):
+                try:
+                    子目录 = sorted(os.listdir(根), reverse=True)
+                except OSError:
+                    continue
+                for 子 in 子目录:
                     候选 = os.path.join(根, 子, "python.exe")
                     if os.path.isfile(候选):
                         return 候选
@@ -2963,9 +3321,17 @@ class 主窗口:
         return None
 
     def 运行(self):
-        if self.进程 and self.进程.poll() is None:
-            self.状态("程序还在运行，先停止它")
-            return
+        if self.进程:
+            if self.进程.poll() is None:
+                # 和 Qt 版同一个口径：再按一次运行 = 结束上一轮、马上跑新的。
+                # 以前这里只回一句「程序还在运行，先停止它」，同一个 F5
+                # 在两个界面里行为不同；用户从 Qt 版切回旧版会觉得按键失灵。
+                self.停止()
+            else:
+                # 进程其实已经退出、只是 60ms 的轮询还没收尸：也要先把
+                # 旧管道和读线程收干净，否则下面直接覆盖 self.进程 会把
+                # 旧对象连同句柄一起丢掉。
+                self._终止子进程()
         编 = self.当前编辑器()
         if 编 is None:
             self.新建()
@@ -2976,8 +3342,16 @@ class 主窗口:
                 return
             路径 = 编.文件路径
         if 编.已改:
-            self.保存(编)
-        self.清空控制台()
+            # 保存失败就别运行：磁盘上还是旧内容，跑出来的结果和编辑区
+            # 对不上，用户却以为「跑的是我刚改的」。Qt 版走同一条保护
+            # （保存未完成 → 取消运行），这里对齐。
+            if not self.保存(编, 弹窗=True):
+                self.状态("保存未完成，已取消运行")
+                return
+        # 设置里「运行前清空输出窗口」终于接上了：以前这个勾选框只写
+        # 主窗.运行前清空，运行() 照样无条件 清空控制台()，勾了取消也不管用。
+        if getattr(self, "运行前清空", True):
+            self.清空控制台()
         if 宿主EXE and os.path.isfile(宿主EXE):
             self._执行(self._运行命令(路径), 路径)
             return
@@ -2997,25 +3371,45 @@ class 主窗口:
 
     def 检查语法(self):
         编 = self.当前编辑器()
-        if 编 is None or not 编.文件路径:
-            self.状态("先保存文件，再检查语法")
+        if 编 is None:
+            self.状态("没有打开的文档")
             return
-        if 编.已改:
-            self.保存(编)
-        源码 = 内核.读源码(编.文件路径)
-        报告 = 内核.取报告(内核.默认报告路径(编.文件路径))
+        # 和 Qt 版同一个口径：检查的是**编辑区里的当前文本**，不要求先保存。
+        # 以前这里强制「先保存文件」，未命名标签按 F9 直接被挡住；
+        # 就算保存了，检查的也是磁盘旧内容，用户刚敲的错别字查不出来。
+        路径 = 编.文件路径 or os.path.join(self.项目目录, "未命名.xht")
+        # 未命名文档 + 项目目录不存在时不要落盘报告：未定义报告.保存
+        # 会为了写清单把整个目录 makedirs 出来，把用户刚删掉的项目复活。
+        写在哪里 = (
+            os.path.dirname(os.path.abspath(编.文件路径))
+            if 编.文件路径
+            else (self.项目目录 or "")
+        )
+        有处可写 = os.path.isdir(写在哪里)
+        报告 = 内核.取报告(内核.默认报告路径(路径) if 有处可写 else None)
+        # 把编译错误也接进缓冲区：GUI 里 sys.stderr 没有去处，
+        # 只写状态栏「语法检查未通过」等于什么细节都没告诉用户。
+        import io
+
+        缓冲 = io.StringIO()
         try:
-            代码, _ = 内核.编译源码(源码, 编.文件路径, 报告)
+            代码, _ = 内核.编译源码(编.取文本(), 路径, 报告, 缓冲)
         finally:
             报告.保存()
+        详情 = 缓冲.getvalue()
         self.输出标题.configure(text="运行")
         self.清空控制台()
         if 代码 is None:
-            self.控制台追加("语法检查未通过，见上方提示。\n", "错误")
+            self.控制台追加(
+                (详情.rstrip("\n") if 详情 else "语法检查未通过") + "\n", "错误"
+            )
             self.状态("语法检查未通过")
         else:
+            if 详情.strip():
+                self.控制台追加(详情.rstrip("\n") + "\n", "提示")
             self.控制台追加(
-                "语法检查通过：%s\n" % os.path.basename(编.文件路径), "提示"
+                "语法检查通过：%s\n" % (os.path.basename(编.文件路径) if 编.文件路径
+                                       else "未命名"), "提示"
             )
             if 报告.条数():
                 self.控制台追加(
@@ -3028,7 +3422,13 @@ class 主窗口:
         环境["PYTHONIOENCODING"] = "utf-8"
         环境["PYTHONUNBUFFERED"] = "1"
         环境["PYTHONUTF8"] = "1"
-        工作目录 = self.项目目录 if os.path.isdir(self.项目目录) else os.path.dirname(文件路径)
+        # 工作目录跟 Qt 版同一个口径：**源文件所在目录**，拿不到才退回程序目录。
+        # 以前固定用 项目目录 —— 文件在 项目/子目录/ 里时，用户程序里
+        # 写 open("数据.txt") 在 Qt 版能找到（同目录那份），在旧版却找不到，
+        # 同一个文件在两个界面里行为不一样，谁也不知道该信哪个。
+        工作目录 = os.path.dirname(文件路径) or 这里
+        if not os.path.isdir(工作目录):
+            工作目录 = self.项目目录 if os.path.isdir(self.项目目录) else 这里
         self.控制台追加(
             "> %s\n" % " ".join('"%s"' % c if " " in c else c for c in 命令[1:]), "命令"
         )
@@ -3046,6 +3446,11 @@ class 主窗口:
             )
         except OSError as e:
             self.控制台追加("启动失败：%s\n" % e, "错误")
+            # 和 Qt 版对齐：旧一轮已经停掉，新进程没起来时状态不能
+            # 永远停在「运行中…」，否则停止按钮按下去只会说「没在运行」。
+            self.进程 = None
+            self.运行状态.configure(text="就绪", fg=self.主题["次要文本"])
+            self.状态("启动失败：%s" % e)
             return
         self.运行状态.configure(text="运行中…", fg=self.主题["强调"])
         self.状态("运行 %s" % os.path.basename(文件路径))
@@ -3129,7 +3534,9 @@ class 主窗口:
                 if 块 is None:
                     数量 += 1
                     continue
-                if 标记 != self.运行标记:
+                if 标记 != self.运行标记 or self.进程 is None:
+                    # 停止过之后读线程可能还塞进最后一块：进程已经是 None，
+                    # 这块属于上一轮，不能再追加到「已停止」后面。
                     continue
                 self.控制台追加(self._输出解码.decode(块))
                 数量 += 1
@@ -3196,8 +3603,30 @@ class 主窗口:
         except (OSError, ValueError):
             pass
 
+    def _未定义路径(self):
+        """当前该看哪份 未定义.txt（和 Qt 版同一口径）。
+
+        运行/F9 生成清单时，内核按**源文件所在目录**落盘
+        （核.默认报告路径）。以前这里固定读 项目目录：
+        文件在 项目/子目录/ 里时，运行完提示「未定义清单里有 N 条」，
+        点「查看未定义清单」打开的却是项目根下那份（不存在/是旧的），
+        用户找不到刚刚提示的那些记录。先看当前文件目录，没有再退回项目目录。
+        """
+        文档 = self.当前
+        候选 = []
+        if 文档 is not None and 文档.文件路径:
+            候选.append(os.path.join(
+                os.path.dirname(os.path.abspath(文档.文件路径)),
+                内核.未定义文件名,
+            ))
+        候选.append(os.path.join(self.项目目录, 内核.未定义文件名))
+        for 路径 in 候选:
+            if os.path.exists(路径):
+                return 路径
+        return 候选[-1] if 候选 else os.path.join(self.项目目录, 内核.未定义文件名)
+
     def _刷新未定义提示(self):
-        路径 = os.path.join(self.项目目录, 内核.未定义文件名)
+        路径 = self._未定义路径()
         if os.path.exists(路径):
             try:
                 报告 = 内核.未定义报告(路径)
@@ -3232,7 +3661,7 @@ class 主窗口:
         if self.进程 is None or self.进程.poll() is not None:
             self.状态("程序没有在等待输入")
             self.控制台追加("（程序已结束，这句不会发给任何程序）\n", "错误")
-            self.输入框.delete(0, "end")
+            # 没发出去就不要清空：用户还要把这行复制出来重跑。
             return
         try:
             self.进程.stdin.write((内容 + "\n").encode("utf-8"))
@@ -3240,7 +3669,6 @@ class 主窗口:
         except Exception as e:  # noqa: BLE001
             self.控制台追加("发送输入失败：%s\n" % e, "错误")
             self.状态("发送失败，程序可能已经结束")
-            self.输入框.delete(0, "end")
             return
         self.控制台追加(内容 + "\n", "输入")
         self.输入框.delete(0, "end")
@@ -3249,12 +3677,27 @@ class 主窗口:
 
     def 控制台追加(self, 文本, 标签=None):
         控制台 = self.控制台
+        # 和 Qt 版同一口径：用户已经把输出往上翻着看时，不要每来一行
+        # 就把视图拽回底部；只有本来就贴着底部才自动跟随。
+        try:
+            贴底 = 控制台.yview()[1] >= 0.999
+        except tk.TclError:
+            贴底 = True
         控制台.configure(state="normal")
         if 标签:
             控制台.insert("end", 文本, 标签)
         else:
             控制台.insert("end", 文本)
-        控制台.see("end")
+        # 和 Qt 版 6000 行上限同一口径：无限打印的程序在 Tk 里会把 Text
+        # 撑到几十万行，之后每次插字/滚动都越来越慢，最后卡死整个界面。
+        try:
+            行数 = int(控制台.index("end-1c").split(".")[0])
+        except (tk.TclError, ValueError):
+            行数 = 0
+        if 行数 > 7000:
+            控制台.delete("1.0", "%d.0" % (行数 - 6000 + 1))
+        if 贴底:
+            控制台.see("end")
         控制台.configure(state="disabled")
 
     def 清空控制台(self):
@@ -3263,18 +3706,24 @@ class 主窗口:
         self.控制台.configure(state="disabled")
 
     def 打开未定义清单(self):
-        路径 = os.path.join(self.项目目录, 内核.未定义文件名)
+        路径 = self._未定义路径()
         if os.path.exists(路径):
             self.打开(路径)
         else:
             self.状态("还没有未定义记录：%s" % 路径)
 
     def 打开说明(self):
-        路径 = os.path.join(这里, "说明.md")
-        if os.path.exists(路径):
-            os.startfile(路径)
-        else:
-            self.状态("找不到说明.md")
+        # 打包后 这里 是解包临时目录，说明.md 未必打进去；
+        # 用户的 exe 往往放在项目根，文档就在旁边。两个位置都找。
+        for 基 in (这里, self.项目目录):
+            路径 = os.path.join(基, "说明.md") if 基 else ""
+            if 路径 and os.path.exists(路径):
+                try:
+                    os.startfile(路径)
+                except OSError as e:
+                    self.状态("打不开说明.md：%s" % e)
+                return
+        self.状态("找不到说明.md")
 
     def 显示速查(self):
         if self.显示对照表:
@@ -3287,14 +3736,40 @@ class 主窗口:
     def 版本历史(self):
         """列出 版本/ 下已归档的所有版本。"""
         根目录 = os.path.dirname(os.path.abspath(__file__))
-        版本根 = os.path.join(根目录, "版本")
+        候选根 = [os.path.join(根目录, "版本")]
+        if getattr(self, "项目目录", None):
+            候选根.append(os.path.join(self.项目目录, "版本"))
+        # 打包成 exe 后 根目录 是解包临时目录，版本/ 通常没打进去；
+        # 用户的 exe 放在项目文件夹里时，版本/ 就在旁边。和 Qt 版同样先找再回退。
+        # 优先选**真正含 v* 快照**的目录：打包目录里可能有个空的 版本/，
+        # 直接按「目录存在」取会把用户项目里真正有记录的 版本/ 盖掉，
+        # 版本历史变成「还没有归档任何版本」。两边都没有快照才退回第一个存在的。
+        def _有快照(路径):
+            try:
+                return any(
+                    d.startswith("v") and os.path.isdir(os.path.join(路径, d))
+                    for d in os.listdir(路径)
+                )
+            except OSError:
+                return False
+        版本根 = next(
+            (p for p in 候选根 if _有快照(p)),
+            next((p for p in 候选根 if os.path.isdir(p)), 候选根[0]),
+        )
         if not os.path.isdir(版本根):
             messagebox.showinfo("版本历史", "还没有归档任何版本。", parent=self.根)
             return
-        版本们 = sorted(
-            (d for d in os.listdir(版本根) if d.startswith("v")),
-            key=lambda x: [int(n) for n in x[1:].split(".") if n.isdigit()],
-        )
+        try:
+            版本们 = sorted(
+                (
+                    d for d in os.listdir(版本根)
+                    if d.startswith("v") and os.path.isdir(os.path.join(版本根, d))
+                ),
+                key=lambda x: [int(n) for n in x[1:].split(".") if n.isdigit()],
+            )
+        except OSError as e:
+            messagebox.showinfo("版本历史", "读不了版本目录：%s" % e, parent=self.根)
+            return
         if not 版本们:
             messagebox.showinfo("版本历史", "还没有归档任何版本。", parent=self.根)
             return
@@ -3304,13 +3779,18 @@ class 主窗口:
             时间 = ""
             if os.path.exists(信息):
                 try:
-                    with open(信息, encoding="utf-8") as f:
-                        for 文 in f:
-                            if 文.startswith("归档时间："):
-                                时间 = 文.strip().split("：", 1)[1]
-                                break
-                except OSError:
+                    # 同 Qt 版：记事本可能把 版本信息.txt 存成带 BOM 的
+                    # UTF-8 或 ANSI(GBK)。严格 utf-8 会抛 UnicodeDecodeError
+                    # （这里只 catch OSError），整个版本历史弹窗打不开。
+                    # 走内核 读源码 的同一套探测（UTF-8-sig → UTF-8 → GBK）。
+                    文本 = 内核.读源码(信息)
+                except (OSError, UnicodeDecodeError):
                     pass
+                else:
+                    for 文 in 文本.splitlines():
+                        if 文.startswith("归档时间："):
+                            时间 = 文.strip().split("：", 1)[1]
+                            break
             标记 = " ← 当前" if 名 == "v%s" % 内核.版本 else ""
             行.append("  %s%s" % (名, 标记))
             if 时间:
@@ -3333,6 +3813,24 @@ class 主窗口:
             文档.行号画布.configure(width=56 if self.显示行号 else 0)
             文档._画行号()
             文档._当前行()
+        self.存配置()
+
+    def 设自动高亮(self, 开):
+        """开关语法高亮：关掉时把已经染上的颜色也洗掉。
+
+        Tk 版的高亮是 tag 涂上去的，只改一个布尔值不会清旧颜色 ——
+        用户勾掉「输入时自动语法高亮」后满屏还是彩的，看起来像没生效。
+        """
+        self.自动高亮 = bool(开)
+        for 文档 in self.文档集:
+            if self.自动高亮:
+                self.高亮(文档)
+                continue
+            for 标签 in ("关键字", "内置", "方法", "字符串", "数字", "注释", "函数名"):
+                try:
+                    文档.文本.tag_remove(标签, "1.0", "end")
+                except tk.TclError:
+                    pass
         self.存配置()
 
     def 切换项目树(self):
@@ -3487,8 +3985,11 @@ class 主窗口:
                 "项目树": self.显示项目树,
                 "对照表": self.显示对照表,
                 "缩进线": self.显示缩进线,
+                "制表宽": self.制表宽,
+                "自动高亮": self.自动高亮,
+                "运行前清空": self.运行前清空,
                 "最近": self.最近,
-                "项目目录": self.项目目录,
+                "项目目录": self._持久项目目录,
                 "窗口尺寸": self._当前尺寸(),
             }
         )
@@ -3588,8 +4089,12 @@ def 启动(参数=None):
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
-    要打开 = [a for a in (参数 or []) if os.path.isfile(a)]
-    # 主窗口启动时会扫描 sys.argv；这里换成显式传入的文件，避免误开别的参数
+    要打开 = [
+        a for a in (sys.argv[1:] if 参数 is None else 参数) if os.path.exists(a)
+    ]
+    # 主窗口启动时会扫描 sys.argv；这里换成显式传入的路径，避免误开别的参数。
+    # 文件和文件夹都收：双击文件夹「打开方式 → 核工坊」时 Qt 版会切项目，
+    # Tk 版以前在这里就把文件夹过滤掉了，只剩一句什么都没有。
     sys.argv = [sys.argv[0]] + 要打开
     窗口 = 主窗口()
     窗口.启动()

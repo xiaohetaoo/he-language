@@ -489,7 +489,10 @@ class 编辑器(QPlainTextEdit):
         self.编码 = "utf-8"
         # 制表宽从主窗读：设置里改缩进要作用于**已打开**的文档，
         # 以前写死 4，只有新建的文档才拿到新值。
-        self.制表宽 = int(getattr(主窗, "制表宽", 4))
+        try:
+            self.制表宽 = min(16, max(1, int(getattr(主窗, "制表宽", 4))))
+        except (TypeError, ValueError):
+            self.制表宽 = 4
         # 输入法组字状态（由 inputMethodEvent 维护）
         self._组字中 = False
         # 当前折起来的块数。0 表示没有折叠 —— 文本变化时据此跳过全文重算。
@@ -593,9 +596,15 @@ class 编辑器(QPlainTextEdit):
         """
         主窗 = self.主窗
         self.设置字体(getattr(主窗, "字号", None))
-        self.制表宽 = max(1, int(getattr(主窗, "制表宽", self.制表宽)))
+        try:
+            self.制表宽 = min(16, max(1, int(getattr(主窗, "制表宽", self.制表宽))))
+        except (TypeError, ValueError):
+            pass
         self.setTabStopDistance(
-            QFontMetrics(self.font()).horizontalAdvance(" ") * self.制表宽
+            # 必须和 设置字体() 用同一份「实际生效的字体度量」：
+            # QSS 里的 font-size 优先级高于 setFont()，QFontMetrics(self.font())
+            # 算出来的是 setFont 的旧字号，字号一大 tab 位置又会错开。
+            self.fontMetrics().horizontalAdvance(" ") * self.制表宽
         )
         self.设行号(getattr(主窗, "显示行号", True))
         self.设自动高亮(getattr(主窗, "自动高亮", True))
@@ -614,7 +623,10 @@ class 编辑器(QPlainTextEdit):
         self.重设行号边距()
 
     def 设制表宽(self, 宽):
-        self.制表宽 = max(1, int(宽))
+        try:
+            self.制表宽 = min(16, max(1, int(宽)))
+        except (TypeError, ValueError):
+            return
         self.设置字体(self.字号)
         self._当前行变化()
 
@@ -801,9 +813,27 @@ class 编辑器(QPlainTextEdit):
 
     @staticmethod
     def 缩进数(文本):
-        """这一行开头的空白宽度（制表符按 1 个字符算，不做制表宽换算）。"""
-        剥 = 文本.lstrip(" \t\u3000")
-        return len(文本) - len(剥)
+        """这一行开头的空白**显示宽度**（全角空格算 2，制表符按 1 算）。
+
+        以前直接数字符：全角空格（U+3000，中文输入法下很容易打出来）
+        的显示宽度是半角的两倍，所以「4 个半角空格父行 + 3 个全角空格子行」
+        在屏幕上子行明显更深，字符数却是 3 < 4 —— 折叠判定认为子行没缩进，
+        整块折不起来，或者折到一半提前截断（块尾被切在中间，剩下的行裸露）。
+        改成按显示宽度比，和用户眼睛看到的一致。
+
+        制表符仍然按 1 算：真要换算得知道 制表宽，而折叠判定是静态方法，
+        用户改设置后同一份文档的折叠范围会漂移 —— 宁可保持「制表符=1」
+        这种稳定口径（同一行里前后一致，不会误判深浅）。
+        """
+        宽 = 0
+        for 字 in 文本:
+            if 字 == "\u3000":
+                宽 += 2
+            elif 字 == " " or 字 == "\t":
+                宽 += 1
+            else:
+                break
+        return 宽
 
     @staticmethod
     def 是块开头(文本, 起始引号=None):
@@ -1405,9 +1435,23 @@ class 编辑器(QPlainTextEdit):
         #   · 自动保存流程还会把这些没动过的文件重新写一遍。
         # QTextDocument 自己分得清「内容变了」和「只是重新排版」——
         # 用它的 isModified() 当依据。
-        if not self.已改 and self.document().isModified():
+        #
+        # **两边都要跟**（0.2.9 补）：以前只处理「变脏」，不管「变干净」。
+        # 用户按 Ctrl+Z 撤销回保存时的样子，document 的 modified 位会被
+        # Qt 复位成 False，可标签上的 ● 和关闭时的「要保存吗」还在 ——
+        # 明明回到了存盘状态，程序却坚称有未保存改动。
+        # 保存/打开都会 setModified(False)，所以这里的双向同步不会打架。
+        脏 = self.document().isModified()
+        if 脏 and not self.已改:
             self.已改 = True
             self.主窗.刷新标签(self)
+        elif not 脏 and self.已改:
+            self.已改 = False
+            self.主窗.刷新标签(self)
+            # 标题栏（● / 无 ●）**不在这里同步改**：setWindowTitle 会取消
+            # Windows 输入法的组字，这里是 contentsChanged 的最内层回调。
+            # 下面那句 任务.start(30) 会把 _补记已改 排到事件循环之后，
+            # 由它统一刷标题与状态栏（见 _补记已改 的说明）。
         # 去抖调度（_排重界面刷新 由编辑器构造时创建）
         任务 = getattr(self, "_界面刷新任务", None)
         if 任务 is not None:
@@ -1726,8 +1770,11 @@ class 编辑器(QPlainTextEdit):
 
     def wheelEvent(self, 事件):
         """Ctrl+滚轮 缩放字号（编辑器通用操作）。"""
-        if 事件.modifiers() & Qt.ControlModifier:
-            差 = 1 if 事件.angleDelta().y() > 0 else -1
+        # 只认**纵向**滚动：横向滚轮 / 触控板的纯横向手势 angleDelta().y()
+        # 为 0，若按「非正即负」处理会被当成放大缩小，一横划字号就变了。
+        纵 = 事件.angleDelta().y() or 事件.pixelDelta().y()
+        if 纵 and (事件.modifiers() & Qt.ControlModifier):
+            差 = 1 if 纵 > 0 else -1
             self.主窗.改字号(差)
             事件.accept()
             return
@@ -1873,17 +1920,16 @@ class 编辑器(QPlainTextEdit):
     def _取注释前缀(cls, 文):
         """这一行的注释前缀（去掉缩进后看）；不是注释行则返回 None。
 
-        「核核」后必须不是标识符字符 —— 和 核.py 翻译器的判定一致，
-        否则「核核紧贴」会被误当成注释。
+        「核核」到底算不算注释，**直接问内核**（核.是核核注释），不再
+        自己写一套「后面必须不是标识符字符」的近似判据：
+        两套判据必然漂移 —— `核核这是一条注释`（中文注释常不带空格）
+        内核按注释处理，编辑器却认不出来，于是切换注释时给它**再套一层**
+        `核核 核核这是…`；反过来 `核核甲 = 1` 内核当变量，编辑器早就不该
+        当注释。同一个文件两种说法，用户来回切注释就看到越套越深。
         """
         剥 = 文.lstrip()
         if 剥.startswith("核核"):
-            后面 = 剥[2:]
-            if not 后面 or not (
-                后面[0] == "_"
-                or 后面[0].isalnum()
-                or (ord(后面[0]) > 127 and 后面[0].isidentifier())
-            ):
+            if 核.是核核注释(剥, 0):
                 return "核核"
         if 剥.startswith("#"):
             return "#"
@@ -1911,7 +1957,14 @@ class 编辑器(QPlainTextEdit):
         """
         光标 = self.textCursor()
         起 = self.document().findBlock(光标.selectionStart()).blockNumber()
-        止 = self.document().findBlock(光标.selectionEnd()).blockNumber()
+        止位 = 光标.selectionEnd()
+        止块 = self.document().findBlock(止位)
+        止 = 止块.blockNumber()
+        # 和 _缩进选中行 同一条规矩：选区正好停在下一行行首时，那一行
+        # 一个字都没被选中。Shift+↓ 选中一整行就是这个形状，以前会把
+        # 下一行也一起注释掉 —— 用户只选了一行，却看到两行变了。
+        if 光标.hasSelection() and 止 > 起 and 止位 == 止块.position():
+            止 -= 1
         块们 = [self.document().findBlockByNumber(i) for i in range(起, 止 + 1)]
         有内容 = [b for b in 块们 if b.text().strip()]
         if not 有内容:
@@ -2003,7 +2056,6 @@ class 编辑器(QPlainTextEdit):
             if 串区:
                 # 这一行有字符串，但只有**字符串之外**的部分才能加注释。
                 # 单行字符串独占一行时（整行就是字符串）也不能动。
-                体 = 文本.lstrip()
                 if 注释起 >= 0:
                     # 有注释：注释之前有字符串吗？
                     前面的串 = [区 for 区 in 串区 if 区[1] <= 注释起]
@@ -2117,6 +2169,13 @@ class 编辑器(QPlainTextEdit):
         # 0 和负数不是合法行号。以前 max(0, 号-1) 把它们一律当成第 1 行，
         # 用户输 0 也「跳成功」了，等于悄悄改了用户的要求。
         if 号 < 1:
+            return False
+        # 先和总行数比：用户粘贴一个几十位的数字时，直接把 号-1 传给
+        # QTextDocument.findBlockByNumber 会溢出 C++ 的 int（PySide 抛
+        # OverflowError），而调用方只处理 False —— 「转到行」直接崩。
+        # 超出末行的行号本来也返回 False，提前挡掉不影响语义。
+        总 = self.document().blockCount()
+        if 号 > 总:
             return False
         块 = self.document().findBlockByNumber(号 - 1)
         if not 块.isValid():

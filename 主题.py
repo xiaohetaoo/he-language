@@ -222,7 +222,7 @@ def 夹字号(字号):
     """把任意字号夹到允许范围内（并取整）。"""
     try:
         n = int(round(float(字号)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 12
     return max(字号最小, min(字号最大, n))
 
@@ -538,9 +538,12 @@ QPlainTextEdit#refTable QScrollBar:horizontal { background: __面板__; }
 }
 #railBtn {
     color: __次要文本__; background: transparent;
-    font-size: 16px; border-radius: 8px;
+    font-size: 16px; border: 0; border-radius: 8px;
 }
 #railBtn:hover { background: __悬停__; color: __文本__; }
+#railBtn:pressed { background: __边框__; }
+/* 三个开关按钮（QToolButton，可勾选）：开着的那个留底色。
+   以前这三条是「写了但不可能生效」——按钮那时是 QLabel，没有 :checked。 */
 #railBtn:checked { background: __悬停__; color: __强调__; }
 
 /* 顶部单行（新 UI 合并式） */
@@ -719,7 +722,7 @@ def 生成样式(主题=None, 字号=12, 等宽=None):
     主题 = 主题 or 深色
     数据 = dict(主题)
     数据["界面字体"] = 界面字体
-    数据["字号"] = str(int(字号))
+    数据["字号"] = str(夹字号(字号))
     数据["等宽字体"] = 等宽 or 等宽候选[0]
     # 内嵌 SVG 里的颜色要写成 URL 转义（# → %23），否则 data: URI 里的
     # `#` 会被当成片段分隔符，整张图解析失败、图标消失。

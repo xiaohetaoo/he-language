@@ -10,6 +10,28 @@ from PySide6.QtWidgets import (
 import 主题
 
 
+def _还活着(对象):
+    """PySide6 包装对象底下的 C++ 对象还在不在。
+
+    查找框是**非模态**的：开着的期间用户完全可以去关掉那个标签
+    （`关闭文档` 会 setParent(None) + deleteLater）。之后 Python 这边
+    仍攥着旧的 编辑器 引用，读任何属性都会抛
+    RuntimeError: Internal C++ object (编辑器) already deleted ——
+    而且抛在 Qt 的槽里，界面上什么都不显示，只往 stderr 打一行，
+    用户看到的就是「按了查找下一个，没反应」。
+    """
+    if 对象 is None:
+        return False
+    try:
+        from shiboken6 import isValid
+    except ImportError:       # 理论上不会发生，PySide6 一定带 shiboken6
+        return True
+    try:
+        return bool(isValid(对象))
+    except RuntimeError:
+        return False
+
+
 class 查找对话框(QDialog):
     """非模态的查找替换框，像 PyCharm 那样停在编辑器上方。"""
 
@@ -28,7 +50,14 @@ class 查找对话框(QDialog):
         if 编辑器 is not None:
             游 = 编辑器.textCursor()
             if 游.hasSelection():
-                self._初选 = 游.selectedText()
+                # 只预填**单行**选区：QTextCursor.selectedText() 用 U+2029
+                # 当换行符，多行选区塞进单行 QLineEdit 后显示成一条长串，
+                # 按「查找下一个」永远匹配不到（编辑器里的换行是 \n）。
+                # 用户选中两三行再 Ctrl+F 很常见，以前搜索框里会出现
+                # 一个看着像空格、实际是 U+2029 的怪字符。
+                初 = 游.selectedText()
+                if "\u2029" not in 初 and "\n" not in 初 and len(初) <= 500:
+                    self._初选 = 初
 
         self._建界面()
 
@@ -93,12 +122,20 @@ class 查找对话框(QDialog):
     def _当前编辑器(self):
         if self.主窗.当前 is not None:
             self.编辑器 = self.主窗.当前
+        # 主窗已经没有当前文档（标签被关光了）时，不能退回那个旧引用 ——
+        # 它可能已经被 deleteLater 销毁。这里判一次活，死了就当没有编辑器。
+        if not _还活着(self.编辑器):
+            self.编辑器 = None
         return self.编辑器
+
+    def _没编辑器(self):
+        self.计数.setText("没有打开的文档")
+        return None
 
     def 查找下一个(self):
         编 = self._当前编辑器()
         if 编 is None:
-            return
+            return self._没编辑器()
         词 = self.查找框.text()
         if not 词:
             return
@@ -110,7 +147,7 @@ class 查找对话框(QDialog):
     def 替换当前(self):
         编 = self._当前编辑器()
         if 编 is None:
-            return
+            return self._没编辑器()
         词 = self.查找框.text()
         if not 词:
             return
@@ -126,7 +163,7 @@ class 查找对话框(QDialog):
     def 全部替换(self):
         编 = self._当前编辑器()
         if 编 is None:
-            return
+            return self._没编辑器()
         词 = self.查找框.text()
         if not 词:
             return
@@ -175,6 +212,8 @@ class 跳转对话框(QDialog):
         except ValueError:
             行 = 0
         编 = self.编辑器
+        if 编 is not None and not _还活着(编):
+            编 = None
         if 编 is not None and 行 >= 1 and 编.跳到行(行):
             # close() 结束模态循环；deleteLater() 交给事件循环回收。
             # 直接 destroy() 在 exec() 里可能让循环拿不到返回值而卡住。

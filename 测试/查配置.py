@@ -139,6 +139,12 @@ with open(路径, "w", encoding="utf-8") as f:
 配置.读配置()
 检("坏 JSON 也留痕", bool(配置.上次问题), repr(配置.上次问题))
 
+# 记事本保存的「UTF-8 带 BOM」配置也要能读，不能当成坏 JSON 重置
+with open(路径, "w", encoding="utf-8-sig") as f:
+    json.dump({"主题": "浅色", "行号": False}, f)
+读回 = 配置.读配置()
+检("带 BOM 的配置能正常读", 读回 == {"主题": "浅色", "行号": False}, repr(读回))
+
 # 最近列表里的非字符串项要被摘掉，字符串项保留
 with open(路径, "w", encoding="utf-8") as f:
     json.dump({"最近": ["a.xht", 5, None, "b.xht"]}, f)

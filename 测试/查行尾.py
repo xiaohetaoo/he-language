@@ -89,6 +89,60 @@ with open(r, "wb") as f:
 窗.保存(编3, 弹窗=False)
 检(字节(r) == '核说("中文文")\r\n'.encode("gbk"), "GBK 与 CRLF 都没变")
 
+print("== 六、原编码存不下新字符：改 UTF-8，并且要在状态栏说出来 ==")
+s = os.path.join(目录, "丁.xht")
+with open(s, "wb") as f:
+    f.write('核说("中文")\n'.encode("gbk"))
+编4 = 窗.打开(s)
+检(编4.编码.lower().startswith("gbk"), "开头认出 GBK")
+编4.置文本('核说("中文🎉")\n')   # emoji 在 GBK 里没有对应字节
+编4.已改 = True
+检(窗.保存(编4, 弹窗=False), "存不下时改 UTF-8 也保存成功")
+检(编4.编码 == "utf-8", "编辑器记下了新编码（实际 %r）" % 编4.编码)
+with open(s, "rb") as f:
+    新字节 = f.read()
+检("🎉".encode("utf-8") in 新字节, "文件真的按 UTF-8 写下了 emoji")
+提示 = 窗.状态左.全文() if hasattr(窗.状态左, "全文") else 窗.状态左.text()
+检("UTF-8" in 提示 and "GBK" in 提示.upper(), "状态栏说明了编码变化（实际 %r）" % 提示)
+
+print("== 七、UTF-16 两种字节序都要原样写回 ==")
+# 「Unicode big endian」是记事本给的选择之一。以前读的时候返回裸 "utf-16"，
+# 保存时 open(encoding="utf-16") 永远写 LE + LE BOM —— 一个 BE 文件存一次
+# 字节序就被翻转，别的工具再读就是乱码。
+for 名, 编码, BOM in (
+    ("le.xht", "utf-16-le", b"\xff\xfe"),
+    ("be.xht", "utf-16-be", b"\xfe\xff"),
+):
+    路 = os.path.join(目录, 名)
+    with open(路, "wb") as f:
+        f.write(BOM + '核说("甲")\n'.encode(编码))
+    编5 = 窗.打开(路)
+    检(编5.编码 == 编码, "认出 %s（实际 %r）" % (编码, 编5.编码))
+    编5.置文本('核说("乙")\n')
+    编5.已改 = True
+    检(窗.保存(编5, 弹窗=False), "保存 %s 成功" % 编码)
+    with open(路, "rb") as f:
+        新 = f.read()
+    检(新.startswith(BOM), "%s 的 BOM 没变（实际 %r）" % (编码, 新[:4]))
+    检("乙" in 新[len(BOM):].decode(编码), "%s 内容按原字节序写回" % 编码)
+
+print("== 八、写源码文件的编码回退（GBK 装不下 emoji）==")
+import 核  # noqa: E402
+
+p8 = os.path.join(目录, "回退.xht")
+ok, 实, 换, 错 = 核.写源码文件(p8, '核说("🎉")\n', 编码="gbk")
+检(ok, "回退写盘成功（错误=%r）" % 错)
+检(实 == "utf-8" and 换 == "gbk", "实际编码 utf-8、并报告换掉了 gbk（实际 %r/%r）" % (实, 换))
+with open(p8, "rb") as f:
+    检("🎉".encode("utf-8") in f.read(), "emoji 真的写下去了")
+
+# 目标被外部换成文件夹时，要给人话，而不是 IsADirectoryError/PermissionError
+p8目录 = os.path.join(目录, "目标是文件夹")
+os.makedirs(p8目录, exist_ok=True)
+ok, 实, 换, 错 = 核.写源码文件(p8目录, "核说(1)\n")
+检(not ok and "文件夹" in 错, "目标是文件夹时给中文提示（实际 %r）" % (错,))
+检(not os.path.exists(p8目录 + ".核工坊.tmp"), "失败后不留临时文件")
+
 print()
 print("行尾保真：%d 处问题" % len(坏))
 sys.exit(1 if 坏 else 0)

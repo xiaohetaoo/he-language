@@ -12,10 +12,10 @@
 import os
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
 import 主题
@@ -37,8 +37,6 @@ def 等宽字体():
     现在两者共用一份：编辑器挑到哪个，diff 就用哪个。
     字号则**固定 13px**（输出视图的统一口径，见 等宽字体对象）。
     """
-    import 主题
-
     from PySide6.QtGui import QFontDatabase
 
     候选 = 主题.等宽候选
@@ -59,8 +57,6 @@ def 等宽字体对象(主窗=None):
     代码写着「跟字号走」、屏幕上却是固定 13px，注释与行为对不上，
     重套样式时还白设一次。统一成像素字号，和 QSS 说同一件事。
     """
-    from PySide6.QtGui import QFont
-
     字体 = QFont(等宽字体())
     字体.setPixelSize(13)
     字体.setStyleHint(QFont.Monospace)
@@ -175,6 +171,10 @@ class 版本控制窗口(QDialog):
         self.树.clear()
         self.概要.setText("正在读取版本控制状态…")
         self.空提示.setText("")
+        # 刷新会清空文件列表，若上一次选中行的 0ms 延时任务还没跑，
+        # 它会把旧文件的 diff 在空列表右边重新画出来 —— 看起来像刷新
+        # 没生效、或者新状态里还有那个改动。把待看目标一起清掉。
+        self._待看 = None
         # 用 self.差异（控件本体）。这里以前写的是 getattr(self, "_差异", None)：
         # 全文件根本没有 `_差异` 这个属性，于是永远拿到 None、永远不清空 ——
         # 刷新之后下面那个差异框还留着上一次选中文件的旧差异，
@@ -182,6 +182,9 @@ class 版本控制窗口(QDialog):
         差异 = getattr(self, "差异", None)
         if 差异 is not None:
             差异.clear()
+            # clear() 只清文字，**不清上一次的 extraSelections** ——
+            # 上色是按行号挂的，刷新后同一批行号会带着旧底色。
+            差异.setExtraSelections([])
         查询器 = getattr(self.主窗, "_版本查询", None)
         if 同步 or 查询器 is None:
             # 没有查询器（单测里直接 new 面板、或面板先于主窗就绪）也走同步：
@@ -266,6 +269,9 @@ class 版本控制窗口(QDialog):
         self._待看 = 现在.data(0, Qt.UserRole) if 现在 is not None else None
         if 现在 is None:
             self.差异.clear()
+            # clear() 只清文字，不清 extraSelections；上一次 diff 的红绿
+            # 底色是按块挂的，不清掉会留在这片空白上，看着像还有改动。
+            self.差异.setExtraSelections([])
             return
         # 复用同一个定时器。
         # 以前每次换选都新建一个 QTimer(self)，把旧的 stop() 掉就不再管 ——
@@ -280,6 +286,10 @@ class 版本控制窗口(QDialog):
         任务.start(0)
 
     def _显示差异(self):
+        # 先把上一次的染色清掉：下面有两条「不产生文本」的早退分支
+        # （没有可显示的差异 / 文本为空），它们不会走到 _上色，
+        # 不在这里清的话，旧 diff 的红绿底色会挂在新提示文字上。
+        self.差异.setExtraSelections([])
         相对 = getattr(self, "_待看", None)
         if not 相对:
             self.差异.clear()
@@ -289,7 +299,10 @@ class 版本控制窗口(QDialog):
             self.差异.setPlainText(说明 or "没有可显示的差异")
             return
         if 说明:
-            self.差异.setPlainText("核核 %s\n%s" % (说明, 文本))
+            # 说明是给用户看的一句话（「内容过长，已截断」之类），
+            # 不该带「核核」这个源码注释前缀 —— 这里是 diff 预览，
+            # 不是 .xht 源文件，前缀只会让提示读起来莫名其妙。
+            self.差异.setPlainText("%s\n%s" % (说明, 文本))
         else:
             self.差异.setPlainText(文本)
         self._上色()
@@ -301,8 +314,8 @@ class 版本控制窗口(QDialog):
     def 重套样式(self):
         """主窗换主题时被调用：除了换样式表，还要按新色表重新给 diff 上色。
 
-        为什么必须重染：diff 的增/删底色是 逐行 QTextCharFormat ，
-        不是 QSS —— 换主题时 QSS 会自动跟着换，但已经写进字符格式的
+        为什么必须重染：diff 的增/删底色是 extraSelections 里的行底色，
+        不是 QSS —— 换主题时 QSS 会自动跟着换，但已经算好的 ExtraSelection
         颜色不会，于是浅色主题下 diff 还是深色主题的淡绿淡红。
 
         顺带把等宽字体重设一次：字体族要按当前机器上真实存在的那一个挑，
@@ -322,8 +335,14 @@ class 版本控制窗口(QDialog):
         色值一律从主题表取（换主题要跟着换），不写死 ——
         否则切到浅色主题后，深色主题的淡绿底会把浅色界面糊成一片。
 
-        用 QTextCursor 逐块设字符格式，不碰 QSS：
-        QSS 没法按「行首是什么字符」区分，只能整块一个前景色。
+        **底色必须铺满整行**（0.2.9 修）：以前逐块 mergeCharFormat，
+        底色只盖住「这一行有字的那些字符」，行尾到右边缘那一截仍是
+        编辑器底色 —— 深色主题下绿/红行看起来像一截截短横条，
+        和 PyCharm 里整行铺满的 diff 观感差得很远。
+        改走 extraSelections + FullWidthSelection：格式按块挂上去，
+        绘制时自动延伸到视口右缘（编辑器的当前行高亮用的是同一招）。
+        走 extraSelections 还顺带解决了另一件事：它不写进文档的
+        字符格式，所以「清空重填」不会留下上一次的染色。
         """
         表 = getattr(self.主窗, "主题", {}) or {}
         增底 = 表.get("diff增底")
@@ -333,10 +352,18 @@ class 版本控制窗口(QDialog):
         头字 = 表.get("diff头字")
         文档 = self.差异.document()
         块 = 文档.firstBlock()
+        选择 = []
         while 块.isValid():
             文本 = 块.text()
             底 = 字 = None
-            if 文本.startswith("+++") or 文本.startswith("---") or 文本.startswith("@@"):
+            # 文件头/hunk 头必须带空格：`+++`/`---` 后面紧跟内容时，
+            # 那是「内容本身以 ++/-- 开头」的增删行（例如删掉一行 `--flag`，
+            # diff 里显示为 `---flag`），不能误染成文件头颜色。
+            if (
+                文本.startswith("+++ ")
+                or 文本.startswith("--- ")
+                or 文本.startswith("@@")
+            ):
                 # 文件头与 hunk 头：用强调色，不给底色（它们不是增删内容）
                 字 = 头字
             elif 文本.startswith("+"):
@@ -344,15 +371,20 @@ class 版本控制窗口(QDialog):
             elif 文本.startswith("-"):
                 底, 字 = 删底, 删字
             if 字 or 底:
-                游 = QTextCursor(块)
-                游.select(QTextCursor.BlockUnderCursor)
                 格式 = QTextCharFormat()
                 if 字:
                     格式.setForeground(QColor(字))
                 if 底:
                     格式.setBackground(QColor(底))
-                游.mergeCharFormat(格式)
+                格式.setProperty(QTextFormat.FullWidthSelection, True)
+                选 = QTextEdit.ExtraSelection()
+                游 = QTextCursor(块)
+                游.clearSelection()      # 光标停在块首，配合 FullWidthSelection 铺满整行
+                选.cursor = 游
+                选.format = 格式
+                选择.append(选)
             块 = 块.next()
+        self.差异.setExtraSelections(选择)
 
     # —— 操作 ——
 

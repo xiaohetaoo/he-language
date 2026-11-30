@@ -27,7 +27,10 @@ def 主():
         sys.argv = ['核'] + 参数[1:]
         return 核.主入口()
     import 核工坊Qt
-    return 核工坊Qt.启动()
+    # 双击 .xht / 选中多个文件「打开方式 → 核工坊」时，系统把路径作为
+    # argv 传进来；以前这里直接 启动() 不带参数，参数被无声丢掉，
+    # 打包版只能先开窗口再手动打开文件（Tk 旧版一直是带参数启动的）。
+    return 核工坊Qt.启动(参数)
 
 def _自检(输出目录):
     import json, time
@@ -48,7 +51,10 @@ def _自检(输出目录):
         '界面版本': 核.版本,
         '顶行': 窗.顶行.项目名.text(),
         '竖条按钮': list(窗.竖条.钮们),
-        '竖条图标齐全': all(not b.pixmap().isNull() for b in 窗.竖条.钮们.values()),
+        # 栏钮 现在是 QToolButton（为了 :checked 生效），图标走 icon()，
+        # 不再有 QLabel.pixmap() —— 旧写法在打包自检里会直接 AttributeError。
+        '竖条图标齐全': all(not b.icon().isNull() for b in 窗.竖条.钮们.values()),
+        '竖条有设置': '设置' in 窗.竖条.钮们,
         '顶行有设置': any('设置' in c.toolTip() for c in 窗.顶行.findChildren(_QLabel)),
         '标签数': 窗.标签栏.count(),
         '图标存在': os.path.exists(os.path.join(基, '素材', '核图标.ico')),

@@ -39,13 +39,20 @@ def 准备路径():
 
 
 def 主():
-    基 = 准备路径()
+    准备路径()
     参数 = sys.argv[1:]
 
     if 参数 and 参数[0] == 内核参数:
         import 核
 
-        return 核.命令行(参数[1:])
+        # **走 主入口()，不是 命令行()**：主入口 会先做 准备输出()/准备输入()。
+        # 打包成 exe 后 stdin/stdout 跟随系统代码页（gbk），而核工坊是按
+        # UTF-8 读写管道的 —— 绕过那一步，用户在界面里输入的「小明」
+        # 会变成「灏忔槑」，程序打印的中文也会变成乱码。
+        # （Qt 入口 _启动Qt.py 一直是这么做的，这里与它对齐；
+        #  运行文件() 内部也会再调一次，那两步可重入，没有副作用。）
+        sys.argv = ["核"] + 参数[1:]
+        return 核.主入口()
 
     if 参数 and 参数[0] == "--自检":
         return _自检拖放()
@@ -181,10 +188,43 @@ def _截自己(窗口, 输出):
     根 = 窗口.根
     try:
         u = ctypes.windll.user32
+        # 64 位下 HWND 是指针宽度：不声明 restype 时 ctypes 按 c_int 返回，
+        # 高 32 位被截掉，后面的 SetWindowPos/PrintWindow 拿到的是个假句柄。
+        u.GetParent.argtypes = [wintypes.HWND]
+        u.GetParent.restype = wintypes.HWND
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.GetWindowDC.argtypes = [wintypes.HWND]
+        u.GetWindowDC.restype = ctypes.c_void_p
+        u.PrintWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.UINT]
+        u.PrintWindow.restype = wintypes.BOOL
+        u.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        u.ReleaseDC.restype = ctypes.c_int
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
         u.SetWindowPos.argtypes = [
             wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
             ctypes.c_int, ctypes.c_int, ctypes.c_uint,
         ]
+        # GDI 的 HDC/HBITMAP 也是指针宽度。不声明 argtypes/restype 时
+        # ctypes 按 c_int 处理，64 位下句柄可能被截断，PrintWindow 拿到的
+        # 是一个无效 DC —— 自检截图会随机变成黑图或直接失败。
+        g = ctypes.windll.gdi32
+        g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+        g.CreateCompatibleDC.restype = ctypes.c_void_p
+        g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        g.CreateCompatibleBitmap.restype = ctypes.c_void_p
+        g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        g.SelectObject.restype = ctypes.c_void_p
+        g.DeleteObject.argtypes = [ctypes.c_void_p]
+        g.DeleteObject.restype = wintypes.BOOL
+        g.DeleteDC.argtypes = [ctypes.c_void_p]
+        g.DeleteDC.restype = wintypes.BOOL
+        g.GetDIBits.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT,
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+        ]
+        g.GetDIBits.restype = ctypes.c_int
         根.attributes("-topmost", True)
         根.geometry("+0+0")
         根.update()
@@ -221,36 +261,46 @@ def _截自己(窗口, 输出):
         time.sleep(0.25)
 
         屏幕 = u.GetWindowDC(句柄)
-        内存 = ctypes.windll.gdi32.CreateCompatibleDC(屏幕)
-        位图 = ctypes.windll.gdi32.CreateCompatibleBitmap(屏幕, 宽, 高)
-        ctypes.windll.gdi32.SelectObject(内存, 位图)
-        u.PrintWindow(句柄, 内存, 2)  # PW_RENDERFULLCONTENT
+        内存 = g.CreateCompatibleDC(屏幕)
+        if not 屏幕 or not 内存:
+            raise OSError("拿不到窗口/内存 DC")
+        位图 = g.CreateCompatibleBitmap(屏幕, 宽, 高)
+        if not 位图:
+            raise OSError("创建兼容位图失败")
+        try:
+            g.SelectObject(内存, 位图)
+            u.PrintWindow(句柄, 内存, 2)  # PW_RENDERFULLCONTENT
 
-        class 头(ctypes.Structure):
-            _fields_ = [
-                ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
-                ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
-                ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
-                ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
-                ("biClrImportant", wintypes.DWORD),
-            ]
+            class 头(ctypes.Structure):
+                _fields_ = [
+                    ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
+                    ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
+                    ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                    ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD),
+                ]
 
-        信息 = 头()
-        信息.biSize = ctypes.sizeof(头)
-        信息.biWidth = 宽
-        信息.biHeight = -高
-        信息.biPlanes = 1
-        信息.biBitCount = 32
-        缓冲 = ctypes.create_string_buffer(宽 * 高 * 4)
-        ctypes.windll.gdi32.GetDIBits(内存, 位图, 0, 高, 缓冲, ctypes.byref(信息), 0)
-        Image.frombuffer(
-            "RGBA", (宽, 高), 缓冲, "raw", "BGRA", 0, 1
-        ).convert("RGB").save(输出)
-
-        ctypes.windll.gdi32.DeleteObject(位图)
-        ctypes.windll.gdi32.DeleteDC(内存)
-        u.ReleaseDC(句柄, 屏幕)
+            信息 = 头()
+            信息.biSize = ctypes.sizeof(头)
+            信息.biWidth = 宽
+            信息.biHeight = -高
+            信息.biPlanes = 1
+            信息.biBitCount = 32
+            缓冲 = ctypes.create_string_buffer(宽 * 高 * 4)
+            g.GetDIBits(
+                内存, 位图, 0, 高,
+                ctypes.cast(缓冲, ctypes.c_void_p),
+                ctypes.cast(ctypes.byref(信息), ctypes.c_void_p),
+                0,
+            )
+            Image.frombuffer(
+                "RGBA", (宽, 高), 缓冲, "raw", "BGRA", 0, 1
+            ).convert("RGB").save(输出)
+        finally:
+            g.DeleteObject(位图)
+            g.DeleteDC(内存)
+            u.ReleaseDC(句柄, 屏幕)
         根.attributes("-topmost", False)
         return {"路径": 输出, "宽": 宽, "高": 高}
     except Exception as e:  # noqa: BLE001
@@ -301,7 +351,11 @@ def _自检拖放():
 
     u = ctypes.WinDLL("user32")
     k = ctypes.WinDLL("kernel32")
+    # 同 _截自己：HWND 在 64 位下不能按默认 c_int 返回。
+    u.GetParent.argtypes = [wintypes.HWND]
+    u.GetParent.restype = wintypes.HWND
     u.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u.SendMessageW.restype = wintypes.LPARAM
     k.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
     k.GlobalAlloc.restype = ctypes.c_void_p
     k.GlobalLock.argtypes = [ctypes.c_void_p]

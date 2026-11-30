@@ -36,11 +36,9 @@ class 设置窗口(tk.Toplevel):
         self.resizable(False, False)
         self.configure(bg=self.主题["窗口"])
         self.结果 = False
-        # 打开时的原始值，用于「取消」还原
-        self.原始 = {
-            "主题": 主窗.主题["名"],
-            "字号": 主窗.字号,
-        }
+        # 打开时的原始值，用于「取消」还原。直接走 _记基线()，别在这里
+        # 只抄主题/字号：取消现在会还原行号、缩进线、制表宽、项目目录等。
+        self._记基线()
 
         # 待提交的设置副本
         self.值 = {
@@ -52,13 +50,15 @@ class 设置窗口(tk.Toplevel):
             "对照表": 主窗.显示对照表,
             "制表宽": 主窗.制表宽,
             "自动高亮": getattr(主窗, "自动高亮", True),
-            "运行后清空": getattr(主窗, "运行前清空", True),
+            "运行前清空": getattr(主窗, "运行前清空", True),
             "项目目录": 主窗.项目目录,
         }
         self._建界面()
         self._切分类("外观")
         self._居中()
-        self.bind("<Escape>", lambda e: self.destroy())
+        # Esc 也必须走 取消()：换主题/改字号是当场预览的，直接 destroy()
+        # 会把预览值留在主窗，而且不写回磁盘，用户看到的和下次启动的不一致。
+        self.bind("<Escape>", lambda e: self.取消())
         self.协议()
 
     # —— 结构 ——
@@ -169,6 +169,8 @@ class 设置窗口(tk.Toplevel):
             )
         for 子 in self.内容.winfo_children():
             子.destroy()
+        # 页面重建后旧控件已销毁；取消时若还拿着它写回路径框会 TclError。
+        self.路 = None
         getattr(self, "_页" + 名)()
 
     # —— 各分类页面 ——
@@ -242,6 +244,10 @@ class 设置窗口(tk.Toplevel):
 
         def 切换(_e=None):
             变量.set(not 变量.get())
+            # 每切一次分类，_切分类 会 destroy 整页控件、_页* 又把 _变量 清空。
+            # 若只改 BooleanVar 不落到 self.值，用户在「外观」关了行号、
+            # 切到「编辑器」再点确定，那一项就悄悄丢了（应用只收当前页变量）。
+            self.值[键] = bool(变量.get())
             重画()
 
         方.bind("<Button-1>", 切换)
@@ -291,7 +297,7 @@ class 设置窗口(tk.Toplevel):
         字号行.pack(fill="x", pady=2)
 
         def 步进(差):
-            n = max(9, min(22, self.值["字号"] + 差))
+            n = max(核工坊.字号最小, min(核工坊.字号最大, self.值["字号"] + 差))
             if n != self.值["字号"]:
                 self.值["字号"] = n
                 self.字号标.configure(text="%d pt" % n)
@@ -362,7 +368,7 @@ class 设置窗口(tk.Toplevel):
             cursor="hand2",
         )
         self.缩进值标.pack(side="right")
-        菜单 = tk.Menu(self, tearoff=0, bg=主题["面板"], fg=主题["文本"], font=界面字体)
+        菜单 = tk.Menu(self.内容, tearoff=0, bg=主题["面板"], fg=主题["文本"], font=界面字体)
 
         def 选(值):
             self.值["制表宽"] = int(值)
@@ -370,6 +376,14 @@ class 设置窗口(tk.Toplevel):
 
         for 值 in ("2", "3", "4", "8"):
             菜单.add_command(label="%s 空格" % 值, command=lambda v=值: 选(v))
+        # 配置里可能存着 1/5/7 这类不常见但合法的宽度（范围 1–16）。
+        # 菜单里没有当前值时，用户打开下拉只能改掉它，没法再选回来。
+        当前宽 = str(self.值["制表宽"])
+        if 当前宽 not in ("2", "3", "4", "8"):
+            菜单.insert_command(
+                "end", label="%s 空格（当前）" % 当前宽,
+                command=lambda v=当前宽: 选(v),
+            )
 
         def 弹出(_e=None):
             try:
@@ -384,7 +398,7 @@ class 设置窗口(tk.Toplevel):
 
         self._分组("行为")
         self._勾选("输入时自动语法高亮", "自动高亮")
-        self._勾选("运行前清空输出窗口", "运行后清空")
+        self._勾选("运行前清空输出窗口", "运行前清空")
 
     def _页运行(self):
         主题 = self.主题
@@ -402,9 +416,10 @@ class 设置窗口(tk.Toplevel):
             relief="flat",
             font=界面字体,
         )
-        路.insert(0, self.值["项目目录"])
+        路.insert(0, self.值["项目目录"] or "")
         路.configure(state="readonly", readonlybackground=主题["面板2"])
         路.pack(side="left", fill="x", expand=True, ipady=4)
+        self.路 = 路
         tk.Button(
             框,
             text="更改…",
@@ -432,8 +447,13 @@ class 设置窗口(tk.Toplevel):
     def _选目录(self):
         from tkinter import filedialog
 
+        # 项目目录被删/U 盘拔掉后，别把文件对话框的 initialdir 指向一个
+        # 不存在的路径（对话框会停在那儿或直接退回进程 cwd）。
+        起点 = self.值["项目目录"]
+        if not os.path.isdir(起点 or ""):
+            起点 = os.path.expanduser("~")
         目录 = filedialog.askdirectory(
-            parent=self, title="选择项目文件夹", initialdir=self.值["项目目录"]
+            parent=self, title="选择项目文件夹", initialdir=起点
         )
         if 目录:
             self.值["项目目录"] = os.path.normpath(目录)
@@ -581,14 +601,57 @@ class 设置窗口(tk.Toplevel):
         if self.值["对照表"] != 主窗.显示对照表:
             主窗.对照变量.set(self.值["对照表"])
             主窗.切换对照表()
-        主窗.制表宽 = max(1, int(self.值["制表宽"]))
-        主窗.自动高亮 = bool(self.值["自动高亮"])
-        主窗.运行前清空 = bool(self.值["运行后清空"])
+        主窗.制表宽 = max(1, min(16, int(self.值["制表宽"])))
+        # 只改主窗属性不够：每个编辑器的 Text 控件在创建时就把 tabs 定成了
+        # 「制表宽×字宽」像素，不改它的话设置里选了 8 空格，编辑区还是按 4
+        # 显示，直到重启才生效。缩进参考线也要按新宽度重画。
+        for 文档 in 主窗.文档集:
+            try:
+                文档.文本.configure(tabs=("%d" % (主窗.制表宽 * 主窗.字宽,)))
+                文档.画缩进参考线(主窗.显示缩进线, 主窗.制表宽, 主窗.主题)
+            except Exception:  # noqa: BLE001
+                pass
+        主窗.设自动高亮(bool(self.值["自动高亮"]))
+        主窗.运行前清空 = bool(self.值["运行前清空"])
         if self.值["项目目录"] and self.值["项目目录"] != 主窗.项目目录:
             主窗.项目目录 = self.值["项目目录"]
             主窗._装载项目树(主窗.项目目录)
+            # _装载项目树 只改「本次会话」的目录（拖放用它就是为了不落盘）；
+            # 用户在这里主动选的项目是长期选择，必须同步持久值，否则
+            # 下面 存配置() 仍写旧目录，下次启动又弹回去。
+            主窗._持久项目目录 = 主窗.项目目录
+            # 装载项目树只负责填内容，不再强行改变显隐；这里按设置值
+            # 再校正一次，覆盖「切换项目树」和换目录同时发生的情况。
+            if bool(主窗.显示项目树) != bool(self.值["项目树"]):
+                主窗.项目变量.set(bool(self.值["项目树"]))
+                主窗.切换项目树()
         主窗.存配置()
         主窗.状态("设置已应用")
+        # 「应用」不关窗口，用户可能接着改；之后按 Esc/取消 只该撤销
+        # 应用之后那一小段，不能把刚提交的设置整体退回去。把基线推到当前值。
+        self._记基线()
+        self.结果 = True
+
+    def _记基线(self):
+        """把「此刻已提交的全部界面状态」记成撤销基线。
+
+        只记主题/字号是不够的：用户在这里选了新的项目文件夹，
+        按「应用」会立刻把项目树切过去；如果随后按「取消」，旧实现只还原
+        主题/字号，项目目录（以及行号、缩进线、制表宽等）都留了下来，
+        再被 存配置() 写进磁盘 —— 「取消」反而把设置改了。
+        """
+        self.原始 = {
+            "主题": self.主窗.主题["名"],
+            "字号": self.主窗.字号,
+            "制表宽": self.主窗.制表宽,
+            "行号": bool(self.主窗.显示行号),
+            "缩进线": bool(self.主窗.显示缩进线),
+            "项目树": bool(self.主窗.显示项目树),
+            "对照表": bool(self.主窗.显示对照表),
+            "自动高亮": bool(self.主窗.自动高亮),
+            "运行前清空": bool(self.主窗.运行前清空),
+            "项目目录": self.主窗.项目目录,
+        }
 
     def 确定(self):
         self.应用()
@@ -596,7 +659,7 @@ class 设置窗口(tk.Toplevel):
         self.destroy()
 
     def 取消(self):
-        """主题与字号是即时预览的，取消时还原到打开设置前的状态。"""
+        """还原到最近一次「应用」时的主题/字号（没应用过就还原到打开时）。"""
         主窗 = self.主窗
         if self.主题["名"] != self.原始["主题"]:
             主窗.换主题(self.原始["主题"])
@@ -604,5 +667,47 @@ class 设置窗口(tk.Toplevel):
         差 = self.原始["字号"] - 主窗.字号
         if 差:
             主窗.改字号(差, 存配置=False)
-        self.结果 = False
+        if 主窗.制表宽 != self.原始["制表宽"]:
+            主窗.制表宽 = max(1, min(16, int(self.原始["制表宽"])))
+            for 文档 in 主窗.文档集:
+                try:
+                    文档.文本.configure(tabs=("%d" % (主窗.制表宽 * 主窗.字宽,)))
+                    文档.画缩进参考线(主窗.显示缩进线, 主窗.制表宽, 主窗.主题)
+                except Exception:  # noqa: BLE001
+                    pass
+        for 键, 变量名, 切换 in (
+            ("行号", "行号变量", "切换行号"),
+            ("缩进线", "缩进线变量", "切换缩进线"),
+            ("项目树", "项目变量", "切换项目树"),
+            ("对照表", "对照变量", "切换对照表"),
+        ):
+            if bool(getattr(主窗, "显示" + 键)) != self.原始[键]:
+                getattr(主窗, 变量名).set(self.原始[键])
+                getattr(主窗, 切换)()
+        if bool(主窗.自动高亮) != self.原始["自动高亮"]:
+            主窗.设自动高亮(self.原始["自动高亮"])
+        主窗.运行前清空 = bool(self.原始["运行前清空"])
+        if self.原始["项目目录"] and 主窗.项目目录 != self.原始["项目目录"]:
+            主窗.项目目录 = self.原始["项目目录"]
+            主窗._持久项目目录 = 主窗.项目目录
+            主窗._装载项目树(主窗.项目目录)
+            # 取消之后，设置窗口里的路径框也要回到旧值；虽然马上就关窗，
+            # 但用户如果按住 Esc 前瞥一眼，看到的应该是真实当前值。
+            路 = getattr(self, "路", None)
+            if 路 is not None:
+                路.configure(state="normal")
+                路.delete(0, "end")
+                路.insert(0, 主窗.项目目录)
+                路.configure(state="readonly")
+            # 装载只填内容、不改显隐；如果用户原来的状态是隐藏，
+            # 取消时按基线再校正一次（防止别处顺带把树打开）。
+            if bool(主窗.显示项目树) != self.原始["项目树"]:
+                主窗.项目变量.set(self.原始["项目树"])
+                主窗.切换项目树()
+        # 取消也必须把还原后的状态落盘：上面 换主题() 会顺手 存配置()，
+        # 如果它发生在字号还原之前，磁盘上留下的是「旧主题 + 新字号」，
+        # 与用户看到的「全部还原」不一致。
+        主窗.存配置()
+        # 结果 不在这里置 False：用户可能先按过「应用」（已写盘），
+        # 再按 Esc/取消；那部分提交过的东西不能算没保存。
         self.destroy()
