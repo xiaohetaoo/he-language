@@ -1,0 +1,70 @@
+# -*- coding: utf-8 -*-
+"""核工坊.exe 的启动器：无黑窗地拉起同目录的 核工坊Qt.py。
+
+为什么要单独一个文件而不是共用：两个 exe 的差别是控制台属性 ——
+`核.exe` 要保留控制台（跑 .xht 看输出），`核工坊.exe` 必须无控制台
+（双击开界面，不能闪黑窗）。PyInstaller 的 --noconsole 是**打包期**
+属性，一个 exe 只能选一种，所以源码分两个文件。
+
+**为什么用子进程而不是 runpy**：见 _启动器_核.py 的说明 ——
+frozen 环境里 run_path 跑 核工坊Qt.py 会在标准库导入上出问题。
+子进程方案让 exe 的行为与 `pythonw 核工坊Qt.py` 完全一致。
+
+适用场景：双击开界面、被系统「打开方式」关联（能接住 .xht 路径参数）。
+"""
+
+import os
+import subprocess
+import sys
+
+
+def _找解释器():
+    """无控制台版优先 pythonw / pyw；找不到再退普通解释器。
+
+    注意 pyw 不是「py -w」：pyw.exe 是 Windows py 启动器自带的
+    无控制台版本（py launcher 的 GUI twin），直接整名调用。
+    """
+    if getattr(sys, "frozen", False):
+        for 候选 in ("pythonw", "pyw", "python", "py"):
+            try:
+                探 = subprocess.run([候选, "--version"],
+                                    capture_output=True, timeout=10)
+                if 探.returncode == 0:
+                    return [候选]
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        return None
+    return [os.path.join(os.path.dirname(sys.executable), "pythonw.exe")]
+
+
+def _报错对话框(标题, 内容):
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, 内容, 标题, 0x00000010)
+    except Exception:
+        pass
+
+
+def 主():
+    这里 = os.path.dirname(os.path.abspath(sys.executable))
+    目标 = os.path.join(这里, "核工坊Qt.py")
+    if not os.path.exists(目标):
+        _报错对话框("核工坊",
+                    "找不到 %s\n\n核工坊.exe 必须和 核工坊Qt.py 放在同一目录"
+                    "（解压 zip 后就是这样）。" % 目标)
+        return 2
+    解释器 = _找解释器()
+    if 解释器 is None:
+        _报错对话框("核工坊",
+                    "没找到 Python。\n\nzip 版需要 Python 3.12+；"
+                    "不装 Python 请用完整打包版 HeLanguage-win64.exe。")
+        return 2
+    命令 = 解释器 + [目标] + sys.argv[1:]
+    # 界面进程：detached，关闭启动器也不影响窗口
+    subprocess.Popen(命令, cwd=这里,
+                     creationflags=subprocess.CREATE_NO_WINDOW)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(主())

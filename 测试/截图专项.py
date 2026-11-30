@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel, QStyle, QVBoxLayout,
 )
 
+import 核  # noqa: E402
 import 核工坊Qt as m  # noqa: E402
 import 帮助窗口  # noqa: E402
 import 版本控制窗口  # noqa: E402
