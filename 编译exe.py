@@ -1,0 +1,228 @@
+# -*- coding: utf-8 -*-
+"""把一个 .xht 程序编译成独立的 exe（目标机器不用装 Python）。
+
+原理
+----
+核语言本来就是「转译成 Python 再执行」，所以「编译成 exe」分三步：
+
+1. **转译**：`.xht` → `.py`（走内核自己的转译器，产物能直接跑）
+2. **包装**：把这个 `.py` 塞进一个小的启动器脚本，让 PyInstaller 把它当入口
+3. **打包**：PyInstaller --onefile → 一个 exe
+
+为什么要「包装」而不是直接打包 .py
+--------------------------------
+PyInstaller 会分析入口脚本的 import，把用到的东西打进去。
+如果直接把用户的 `.py` 当入口，用户代码里 `import numpy` 之类的
+第三方库会被自动收集（好），但**核语言自己的模块**（包管理器、映射表…）
+不会 —— 那些是核语言运行时的部件，用户代码不一定用到。
+
+包装脚本做三件事：
+- 把用户代码作为**数据**（不是 import）带进 exe
+- 启动时把用户代码 exec 进一个干净的 globals
+- 保留 `__name__ == "__main__"` 的语义（用户代码里的 `if __name__` 要对）
+
+为什么不做成「真编译」
+----------------------
+真编译（Cython / Nuitka）需要用户代码是合法 Python 且没有动态特性，
+而核语言的产物里大量用中文标识符 —— Cython 不认非 ASCII 标识符。
+所以走「转译 + 打包」这条路：产物仍是 Python 语义，
+但**目标机器不需要 Python**。
+
+边界（说清楚，别让人误以为能做更多）
+------------------------------------
+- exe 里**只有用户代码 + 核语言运行时**，不含 site-packages ——
+  用户代码 `import numpy` 在没装 numpy 的机器上还是会失败
+- 用户代码里的 `核导入 某某`（.xht 库）**不能**带进 exe ——
+  那个库得单独打成 exe 或者改成 .py 一起收进来（见 --带库）
+- 这是「编译」，不是「保护」：exe 里的 Python 源码可以被解出来。
+  想保护代码得用 Cython 之类，那需要另一套工具链。
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, 根目录)
+
+import 核  # noqa: E402
+
+
+#: 包装脚本的模板。
+#:
+#: 用户代码作为**字符串**带进 exe（不是作为文件）——
+#: 这样 PyInstaller 不会去分析用户代码的 import，
+#: 用户代码里的第三方库就**不会被自动收集**（体积可控）。
+#: 需要第三方库时用 `--带库 包名` 显式指定。
+包装模板 = '''# -*- coding: utf-8 -*-
+"""核语言程序的独立 exe 入口（由 测试/编译exe.py 自动生成，别手改）。
+
+用户代码以**字符串**形式带在这个文件里。启动时：
+1. 建一个干净的 globals（`__name__` 设成 "__main__"，
+   用户代码里的 `if __name__ == "__main__":` 要能触发）
+2. 编译并执行
+3. 异常交给 Python 默认的处理（traceback 打到 stderr）
+"""
+import sys
+
+
+def 准备输出():
+    """把 stdout/stderr 改成 UTF-8（管道/重定向时）。
+
+    为什么必须有这一段（实测踩到的）：
+    源码跑 `py 核.py 程序.xht` 时，内核的 主入口() 会调 准备输出()，
+    管道里的中文是 **UTF-8**；但编出来的 exe 直接 exec 用户代码，
+    绕过了内核的启动流程 —— 管道里的中文变成 **GBK**。
+    于是同一个程序，源码跑和 exe 跑的输出编码不一样，
+    在 PowerShell 里接管道时中文乱码。
+
+    这里内联一份最小版（不 import 内核 —— 那会把整个内核打进 exe，
+    体积从 7 MB 涨到 100 MB+）。
+    """
+    for 流 in (sys.stdout, sys.stderr):
+        if 流 is None:
+            continue
+        try:
+            if 流.isatty():
+                # 控制台里保持系统默认（改了可能与实际代码页不一致反而更糟）
+                流.reconfigure(errors="replace")
+                continue
+            编码 = (getattr(流, "encoding", "") or "").lower()
+            编码 = 编码.replace("-", "").replace("_", "")
+            if 编码 != "utf8":
+                流.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                流.reconfigure(errors="replace")
+        except Exception:
+            pass
+
+
+def 准备输入():
+    """stdin 也按 UTF-8 读，否则中文输入进去是乱码。"""
+    流 = getattr(sys, "stdin", None)
+    if 流 is None:
+        return
+    try:
+        if 流.isatty():
+            return
+        编码 = (getattr(流, "encoding", "") or "").lower()
+        编码 = 编码.replace("-", "").replace("_", "")
+        if 编码 != "utf8":
+            流.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+#: 用户代码（转译后的 Python）
+用户代码 = %r
+
+
+def 主():
+    准备输出()
+    准备输入()
+    globals_ = {
+        "__name__": "__main__",
+        "__file__": %r,
+        "__doc__": None,
+        "__builtins__": __builtins__,
+    }
+    代码 = compile(用户代码, %r, "exec")
+    exec(代码, globals_)
+
+
+if __name__ == "__main__":
+    sys.exit(主() or 0)
+'''
+
+
+class 编译错误(Exception):
+    """编译失败。"""
+
+
+def 转译(源码, 文件名="<编译>"):
+    """转译成 Python 源码。转译出错就抛 编译错误。"""
+    try:
+        return 核.转译(源码, 文件名)
+    except Exception as e:  # noqa: BLE001
+        raise 编译错误("转译失败：%s" % e)
+
+
+def 找解释器():
+    """找能跑 PyInstaller 的 python。"""
+    候选 = sys.executable
+    if 候选:
+        return 候选
+    return shutil.which("python") or shutil.which("py")
+
+
+def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800):
+    """把一个 .xht 编译成 exe。返回 (成功, 说明)。
+
+    `带库` 是要额外收进 exe 的 Python 包名（比如 ("numpy",)）。
+    不带的话，用户代码里 `import numpy` 在目标机器上会失败。
+    """
+    if not os.path.isfile(源路径):
+        return False, "找不到源文件：%s" % 源路径
+
+    try:
+        源码 = 核.读源码(源路径)
+    except (OSError, UnicodeDecodeError) as e:
+        return False, "读不了 %s：%s" % (源路径, e)
+
+    # 先转译并**编译一次** —— 语法错就别浪费几分钟打包了
+    try:
+        译 = 转译(源码, 源路径)
+        compile(译, 源路径, "exec")
+    except (编译错误, SyntaxError) as e:
+        return False, "转译/语法有问题，没打包：%s" % e
+
+    产物路径 = 产物路径 or os.path.splitext(源路径)[0] + ".exe"
+    产物目录 = os.path.dirname(os.path.abspath(产物路径))
+    if 产物目录 and not os.path.isdir(产物目录):
+        os.makedirs(产物目录, exist_ok=True)
+
+    暂存 = tempfile.mkdtemp(prefix="核编译_")
+    try:
+        入口 = os.path.join(暂存, "入口.py")
+        with open(入口, "w", encoding="utf-8", newline="\n") as f:
+            f.write(包装模板 % (译, os.path.basename(源路径),
+                               os.path.basename(源路径)))
+
+        名 = os.path.splitext(os.path.basename(产物路径))[0]
+        命令 = [
+            找解释器(), "-m", "PyInstaller",
+            "--noconfirm", "--clean",
+            "--onefile",
+            "--console" if 控制台 else "--windowed",
+            "--name", 名,
+            "--distpath", os.path.join(暂存, "dist"),
+            "--workpath", os.path.join(暂存, "build"),
+            "--specpath", 暂存,
+        ]
+        if os.path.isfile(os.path.join(根目录, "素材", "核图标.ico")):
+            命令 += ["--icon", os.path.join(根目录, "素材", "核图标.ico")]
+        for 库 in 带库:
+            命令 += ["--hidden-import", 库]
+
+        命令.append(入口)
+
+        try:
+            结果 = subprocess.run(
+                命令, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=超时)
+        except subprocess.TimeoutExpired:
+            return False, "打包超时（>%d 秒）" % 超时
+        except OSError as e:
+            return False, "调 PyInstaller 失败：%s" % e
+
+        打包出来 = os.path.join(暂存, "dist", 名 + ".exe")
+        if 结果.returncode != 0 or not os.path.isfile(打包出来):
+            出 = ((结果.stdout or "") + (结果.stderr or "")).strip()
+            return False, "PyInstaller 失败：\n%s" % 出[-1200:]
+
+        shutil.copy2(打包出来, 产物路径)
+        大小 = os.path.getsize(产物路径)
+        return True, "已生成 %s（%d 字节）" % (产物路径, 大小)
+    finally:
+        shutil.rmtree(暂存, ignore_errors=True)

@@ -1569,6 +1569,94 @@ class 主窗(QMainWindow):
             return None, "文件名太长（连后缀最多 255 个字符）"
         return 名, None
 
+    def 导出为Python(self):
+        """把当前文档导出成 .py 文件（Ctrl+Alt+E）。
+
+        导的是**编辑器里的内容**，不是磁盘上的文件 —— 用户改了没保存，
+        导出的就该是改过的版本。这才符合「导出」的直觉。
+
+        几个防呆：
+        · 默认文件名是源文件名换后缀，放在源文件旁边；
+        · 用户在对话框里选了 .xht 也当成没选 —— 把源码覆盖成 Python
+          是不可逆的灾难，不能让一个手滑就能做到；
+        · 导出的是 Python 源码，跑起来不需要核语言 —— 但没定义的英文名字
+          照样会报 NameError，所以顺带把「未定义清单」也更新了。
+        """
+        from PySide6.QtWidgets import QFileDialog
+
+        编 = self.当前
+        if 编 is None:
+            self.状态("没有可导出的文档")
+            return False
+
+        try:
+            import 导出 as 导出模块
+        except ImportError as e:
+            self.状态("导出不了：导出模块不在（%s）" % e)
+            return False
+
+        源路径 = 编.文件路径 or ""
+        默认 = 导出模块.默认导出路径(源路径, self.内核.扩展名)
+        目录 = os.path.dirname(默认) or os.getcwd()
+        if not os.path.isdir(目录):
+            目录 = os.getcwd()
+
+        目标, _ = QFileDialog.getSaveFileName(
+            self, "导出为 Python", 默认,
+            "Python 源码 (*.py);;所有文件 (*.*)",
+        )
+        if not 目标:
+            return False
+        目标 = os.path.abspath(目标)
+        # 后缀补齐
+        if not 目标.lower().endswith(".py"):
+            目标 += ".py"
+
+        # **绝不能覆盖 .xht 源码**。用户手滑把源文件选成输出目标，
+        # 结果就是源码被 Python 代码覆盖掉 —— 不可逆。
+        if 源路径 and os.path.normcase(目标) == os.path.normcase(
+            os.path.abspath(源路径)
+        ):
+            self.状态("导出失败：不能把 Python 导出到源文件上（源码会没了）")
+            QMessageBox.warning(
+                self, "导出失败",
+                "不能导出到源文件本身 —— 那会把 %s 的源码覆盖成 Python 代码。\n\n"
+                "请换一个文件名。" % os.path.basename(源路径),
+            )
+            return False
+        if 目标.lower().endswith(".xht"):
+            self.状态("导出失败：输出文件不能是 .xht")
+            QMessageBox.warning(
+                self, "导出失败",
+                "导出的是 Python 源码，文件名不能以 .xht 结尾。",
+            )
+            return False
+
+        源码 = 编.取文本()
+        报告 = self.内核.取报告(
+            self.内核.默认报告路径(源路径) if 源路径
+            else os.path.join(os.getcwd(), self.内核.未定义文件名)
+        )
+        try:
+            好, 说明, 译 = 导出模块.导出(源码, 源路径, 报告)
+        finally:
+            报告.保存()
+        if not 好:
+            self.状态(说明)
+            QMessageBox.warning(self, "导出失败", 说明)
+            return False
+
+        好, 说明 = 导出模块.写出(译, 目标)
+        if not 好:
+            self.状态(说明)
+            QMessageBox.warning(self, "导出失败", 说明)
+            return False
+
+        self.状态(说明)
+        # 给个能点的提示：导出的 Python 直接能跑吗？
+        self.导出提示 = 说明
+        return True
+
     def 重命名当前(self):
         """F2 重命名当前文件（改名后同步标签、项目树与最近打开）。"""
         if self.当前 is None or not self.当前.文件路径:
@@ -3648,6 +3736,9 @@ class 主窗(QMainWindow):
             ("打开文件夹…", self.选择项目目录, None),
             ("保存", self.保存当前, "Ctrl+S"),
             ("另存为…", self.另存为, "Ctrl+Shift+S"),
+            # 导出成 Python：给「想看看核语言到底被翻译成了什么」
+            # 或者「想拿去用别的 Python 工具跑」的人。
+            ("导出为 Python…", self.导出为Python, "Ctrl+Alt+E"),
             # F2 早就绑好了，菜单里却一直找不到 —— 快捷键只有会背的人用得上。
             ("重命名…", self.重命名当前, "F2"),
             ("关闭标签", self.关闭当前, "Ctrl+W"),

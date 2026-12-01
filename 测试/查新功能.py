@@ -1,0 +1,284 @@
+# -*- coding: utf-8 -*-
+"""四个新功能的回归：依赖声明 / 补语言 / 静态检查 / 编译成 exe。
+
+用法：python 测试/查新功能.py
+"""
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+这里 = os.path.dirname(os.path.abspath(__file__))
+根目录 = os.path.dirname(这里)
+sys.path.insert(0, 根目录)
+
+问题 = []
+
+
+def 检(条件, 说明):
+    if 条件:
+        print("  ok   %s" % 说明)
+    else:
+        问题.append(说明)
+        print("  !!   %s" % 说明)
+
+
+工作区 = tempfile.mkdtemp(prefix="核新功能_")
+库目录 = os.path.join(工作区, "库")
+os.makedirs(库目录, exist_ok=True)
+os.environ["核语言_库目录"] = 库目录
+os.environ["核工坊_配置目录"] = os.path.join(工作区, "配置")
+
+环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
+
+
+def 跑(脚本, 参数=(), cwd=None):
+    return subprocess.run(
+        [sys.executable, 脚本] + list(参数),
+        capture_output=True, text=True, encoding="utf-8",
+        errors="replace", env=环境, cwd=cwd or 工作区, timeout=300)
+
+
+# ===========================================================================
+print("--- 一、依赖声明文件 ---")
+import 依赖声明  # noqa: E402
+
+项目 = os.path.join(工作区, "项目")
+os.makedirs(项目, exist_ok=True)
+清单 = os.path.join(项目, "核依赖.txt")
+with open(清单, "w", encoding="utf-8", newline="\n") as f:
+    f.write("# 核依赖.txt —— 本项目需要的 .xht 包\n"
+            "数学工具 1.0.0\n"
+            "几何工具\n"
+            "\n"
+            "字符串工具 0.9   # 行尾注释\n")
+
+条目 = 依赖声明.读依赖(项目)
+检(条目 == [("数学工具", "1.0.0"), ("几何工具", ""), ("字符串工具", "0.9")],
+    "读依赖：注释/空行/行尾注释都对（%r）" % (条目,))
+
+# 版本比较：1.10 > 1.9（不能按字符串比）
+检(依赖声明.比较版本("1.10", "1.9") > 0, "版本比较：1.10 > 1.9（数字比不是字符串比）")
+检(依赖声明.比较版本("1.2", "1.2.0") == 0, "版本比较：1.2 == 1.2.0")
+检(依赖声明.比较版本("v2.0", "2.0") == 0, "版本比较：v2.0 == 2.0")
+
+# 写依赖
+依赖声明.写依赖(项目, [("甲包", "1.0.0"), "乙包"])
+回头 = 依赖声明.读依赖(项目)
+检(回头 == [("甲包", "1.0.0"), ("乙包", "")], "写依赖再读回来一致")
+
+# 坏格式要报错
+坏清单 = os.path.join(工作区, "坏依赖.txt")
+with open(坏清单, "w", encoding="utf-8") as f:
+    f.write("正常包 1.0\n这一行 有 空格 太多\n")
+try:
+    依赖声明.读依赖(工作区)  # 工作区里没有核依赖.txt
+    依赖声明.读依赖.__doc__  # 占位
+except Exception:
+    pass
+# 直接测坏文件：临时放到一个独立目录
+坏目录 = os.path.join(工作区, "坏目录")
+os.makedirs(坏目录, exist_ok=True)
+with open(os.path.join(坏目录, "核依赖.txt"), "w", encoding="utf-8") as f:
+    f.write("这一行 有 空格 太多\n")
+try:
+    依赖声明.读依赖(坏目录)
+    检(False, "坏依赖清单应该报 依赖错误")
+except 依赖声明.依赖错误 as e:
+    检(True, "坏依赖清单报 依赖错误：%s" % str(e)[:40])
+
+# 批量安装：造两个包 + 索引
+def 打zip(路径, 条目们):
+    with zipfile.ZipFile(路径, "w", zipfile.ZIP_DEFLATED) as z:
+        for 名, 内容 in 条目们:
+            z.writestr(名, 内容)
+    return 路径
+
+
+包甲 = 打zip(os.path.join(工作区, "甲包.zip"), [("甲包.xht", "核说(1)\n")])
+包乙 = 打zip(os.path.join(工作区, "乙包.zip"), [("乙包.xht", "核说(2)\n")])
+索引路径 = os.path.join(工作区, "索引.json")
+with open(索引路径, "w", encoding="utf-8", newline="\n") as f:
+    f.write('{"包": {"甲包": {"版本": "1.0.0", "下载地址": "%s"}, '
+            '"乙包": {"版本": "2.0.0", "下载地址": "%s"}}}'
+            % (包甲.replace("\\", "\\\\"), 包乙.replace("\\", "\\\\")))
+
+依赖声明.写依赖(项目, [("甲包", "1.0.0"), ("乙包", "2.0.0")])
+p = 跑(os.path.join(根目录, "核.py"), ["安装", "--依赖", "--索引", 索引路径],
+       cwd=项目)
+检(p.returncode == 0, "核安装 --依赖 成功：%s"
+    % (p.stdout or p.stderr).strip().split("\n")[0][:60])
+检(os.path.isfile(os.path.join(库目录, "甲包", "甲包.xht")), "甲包装上了")
+检(os.path.isfile(os.path.join(库目录, "乙包", "乙包.xht")), "乙包装上了")
+
+# 再跑一次应该跳过
+p = 跑(os.path.join(根目录, "核.py"), ["安装", "--依赖", "--索引", 索引路径],
+       cwd=项目)
+检("跳过" in (p.stdout or ""), "再跑一次跳过已装的：%s"
+    % (p.stdout or "").strip().replace("\n", " ")[:70])
+
+# 核依赖 命令
+p = 跑(os.path.join(根目录, "核.py"), ["依赖"], cwd=项目)
+检(p.returncode == 0 and "甲包" in p.stdout, "核依赖 能列出清单")
+
+# 没清单时给提示
+p = 跑(os.path.join(根目录, "核.py"), ["依赖"], cwd=工作区)
+检("没有依赖清单" in (p.stdout or ""), "没清单时给中文提示")
+
+
+# ===========================================================================
+print("--- 二、核补语言 ---")
+import 补语言  # noqa: E402
+
+检(补语言.归哪张表("breakpoint")[0] == "函数表",
+    "breakpoint 归函数表（它是 builtins 里的，不是 sys 的）")
+检(补语言.归哪张表("monotonic")[0] == "库成员表",
+    "monotonic 归库成员表")
+检(补语言.归哪张表("monotonic")[1] == "time", "monotonic 属于 time")
+检(补语言.归哪张表("完全不存在的东西")[0] is None,
+    "不认得的东西归 None（不会被乱补）")
+检(补语言.建议名("breakpoint", "函数表") == "核断点", "breakpoint 建议叫「核断点」")
+
+# 清单里待补的判定
+清单路径 = os.path.join(工作区, "未定义.txt")
+with open(清单路径, "w", encoding="utf-8", newline="\n") as f:
+    f.write("breakpoint\t函数\t3\t2026-12-01 10:00:00\t2026-12-01 10:00:00\n"
+            "print\t函数\t1\t2026-12-01 10:00:00\t2026-12-01 10:00:00\n"
+            "monotonic\t函数\t1\t2026-12-01 10:00:00\t2026-12-01 10:00:00\n")
+待补 = 补语言.待补清单(清单路径)
+检(len(待补) == 2, "待补 2 条（print 已定义不算）（实际 %d）" % len(待补))
+检(any(x[0] == "breakpoint" for x in 待补), "breakpoint 在待补里")
+
+# 写进表（拿副本试，不动真的 核.py）
+核副本 = os.path.join(工作区, "核副本.py")
+with open(os.path.join(根目录, "核.py"), encoding="utf-8", newline="") as f:
+    源码 = f.read()
+with open(核副本, "w", encoding="utf-8", newline="") as f:
+    f.write(源码)
+
+好, 说明 = 补语言.补一个("breakpoint", "核测试断点", 核py路径=核副本)
+检(好, "补进副本成功：%s" % 说明.split("（")[0])
+with open(核副本, encoding="utf-8", newline="") as f:
+    新源码 = f.read()
+检('"核测试断点": "breakpoint"' in 新源码, "副本里有那条映射了")
+# 语法仍要正常
+try:
+    compile(新源码, "核副本", "exec")
+    检(True, "补完之后核.py 语法仍正常")
+except SyntaxError as e:
+    检(False, "补完之后语法坏了：%s" % e)
+
+# 重名要拒绝
+好2, 说明2 = 补语言.补一个("breakpoint", "核测试断点", 核py路径=核副本)
+检(not 好2 and "已经在" in 说明2, "重名要拒绝：%s" % 说明2)
+
+# 非法中文名要拒绝
+好3, 说明3 = 补语言.补一个("breakpoint", "有 空格", 核py路径=核副本)
+检(not 好3 and "标识符" in 说明3, "非法中文名要拒绝：%s" % 说明3)
+
+
+# ===========================================================================
+print("--- 三、静态检查器 ---")
+import 静态检查  # noqa: E402
+
+问题们 = 静态检查.检查("甲 = 1\n核说(甲)\n核说(乙)\n", "测.xht")
+检(len(问题们) == 1, "查出一个未定义（实际 %d）" % len(问题们))
+检(问题们 and 问题们[0].文字.startswith("「乙」"), "报的是「乙」")
+
+问题们 = 静态检查.检查("甲 = 1\n核说(甲)\n", "测.xht")
+检(not 问题们, "没问题的文件不报")
+
+# 函数参数不算未定义
+问题们 = 静态检查.检查(
+    "核定义 f(名字):\n    核返回 名字\n核说(f(1))\n", "测.xht")
+检(not 问题们, "函数参数不算未定义（%r）" % [p.文字 for p in 问题们])
+
+# 元组解包
+问题们 = 静态检查.检查(
+    "核定义 f(n):\n    a, b = 0, 1\n    核用 _ 遍历 核数列(n):\n"
+    "        a, b = b, a + b\n    核返回 a\n", "测.xht")
+检(not 问题们, "元组解包/循环变量不算未定义（%r）" % [p.文字 for p in 问题们])
+
+# 类方法里的 self
+问题们 = 静态检查.检查(
+    "核类 甲:\n    核定义 名字(自己):\n        核返回 自己\n", "测.xht")
+检(not 问题们, "类里的「自己」不算未定义（%r）" % [p.文字 for p in 问题们])
+
+# except as
+问题们 = 静态检查.检查(
+    "核试:\n    核说(1)\n核异常 错误 核作为 甲:\n    核说(甲)\n", "测.xht")
+检(not 问题们, "except as 的名字不算未定义（%r）" % [p.文字 for p in 问题们])
+
+# **拿真实的例子目录当误报基准** —— 这一条最重要
+例目录 = os.path.join(根目录, "例子")
+误报 = []
+for 名 in sorted(os.listdir(例目录)):
+    if not 名.endswith(".xht"):
+        continue
+    with open(os.path.join(例目录, 名), encoding="utf-8") as f:
+        源码 = f.read()
+    for p in 静态检查.检查(源码, 名):
+        # 05_未定义演示.xht 是**故意**演示未定义名字的，不算误报
+        if 名 == "05_未定义演示.xht":
+            continue
+        误报.append("%s: %s" % (名, p.文字))
+检(not 误报, "例子/ 里 0 个误报（实际 %d）：%s"
+    % (len(误报), 误报[:3]))
+
+# 命令行
+p = 跑(os.path.join(根目录, "核.py"), ["查错", os.path.join(例目录, "04_函数.xht")])
+检(p.returncode == 0 and "没发现问题" in p.stdout,
+    "核查错 对干净的例子说「没发现问题」")
+
+坏文件 = os.path.join(工作区, "有错.xht")
+with open(坏文件, "w", encoding="utf-8", newline="\n") as f:
+    f.write("核说(根本没定义过的名字)\n")
+p = 跑(os.path.join(根目录, "核.py"), ["查错", 坏文件])
+检(p.returncode == 1 and "没有定义过" in p.stdout,
+    "核查错 报出未定义的名字，退出码 1")
+
+p = 跑(os.path.join(根目录, "核.py"), ["查错"])
+检(p.returncode == 2 and "用法" in p.stderr, "核查错 不给文件名时给用法提示")
+
+
+# ===========================================================================
+print("--- 四、编译成 exe ---")
+import 编译exe  # noqa: E402
+
+# 先只测转译 + 语法预检（不打包 —— 打包要几分钟，太慢）
+源 = os.path.join(工作区, "程序.xht")
+with open(源, "w", encoding="utf-8", newline="\n") as f:
+    f.write("核说(\"编译测试\")\n核说(1 + 2)\n")
+译 = 编译exe.转译(open(源, encoding="utf-8").read(), 源)
+检('print("编译测试")' in 译, "转译成 Python：%r" % 译.split("\n")[0])
+try:
+    compile(译, 源, "exec")
+    检(True, "转译产物语法正常")
+except SyntaxError as e:
+    检(False, "转译产物语法坏了：%s" % e)
+
+# 语法错的源文件要**提前**报错（别浪费几分钟打包）
+错源 = os.path.join(工作区, "错程序.xht")
+with open(错源, "w", encoding="utf-8", newline="\n") as f:
+    f.write("核定义 f(:\n")
+好, 说明 = 编译exe.编译(错源, os.path.join(工作区, "错程序.exe"))
+检(not 好 and "语法" in 说明, "语法错时提前失败（不打包）：%s" % 说明[:50])
+
+# 不存在的文件
+好, 说明 = 编译exe.编译(os.path.join(工作区, "没有这个.xht"))
+检(not 好 and "找不到" in 说明, "源文件不存在时明确报错")
+
+
+# ===========================================================================
+shutil.rmtree(工作区, ignore_errors=True)
+
+print()
+if 问题:
+    print("新功能：%d 处问题" % len(问题))
+    for 一 in 问题:
+        print("   -", 一)
+    sys.exit(1)
+print("新功能全部正常")
