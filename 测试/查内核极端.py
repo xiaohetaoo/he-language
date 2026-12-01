@@ -114,6 +114,13 @@ for _ in range(400):
     t = time.perf_counter()
     try:
         核.转译(s)
+    except 核.语法错误:  # noqa: BLE001
+        # **预期内的受控失败** —— 随机乱码不是合法程序，
+        # 撞上语法检查（比如 `核抛出 A, B`）本来就该被拒绝。
+        # 这条测试要保证的是「不崩溃、不卡死、不抛未预期的异常」，
+        # 语法错误跟 TypeError / RecursionError 那种「转译器自己炸了」
+        # 是两回事，不能一并算坏。
+        continue
     except Exception as e:  # noqa: BLE001
         坏 += 1
         print("  !! 随机汤抛 %s: %s（源=%r）" % (type(e).__name__, str(e)[:60], s[:80]))
