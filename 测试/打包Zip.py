@@ -33,6 +33,19 @@ import zipfile
     "核.py", "核工坊Qt.py", "编辑器.py", "主题.py", "设置窗口Qt.py",
     "查找对话框.py", "配置.py", "快速打开.py", "帮助窗口.py",
     "版本控制.py", "版本控制窗口.py", "启动器.py", "_启动Qt.py",
+    # 包管理器：装第三方 .xht 包要用它（核 安装 / 核 卸载 / 核 包列表）
+    "包管理器.py",
+    # PyPI 库的中文名映射表
+    "pypi映射.py",
+    "依赖声明.py",
+    "补语言.py",
+    "静态检查.py",
+    "编译exe.py",
+    # 作用域分析：绑定名按作用域区分（P1-2 补）
+    "作用域.py",
+
+    # 导出为 Python
+    "导出.py",
     "核.cmd", "核工坊.cmd",
     "说明.md", "README.md", "LICENSE", "对照表.md", "版本记录.md",
     "requirements.txt",
