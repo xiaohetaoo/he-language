@@ -24,7 +24,7 @@ import traceback
 import unicodedata
 
 #: 当前版本号。每次发布递增，并把整套源码归档到 版本/ 目录（见 版本记录.md）。
-版本 = "0.3.0"
+版本 = "0.3.1"
 程序名 = "核语言"
 
 扩展名 = ".xht"
@@ -353,7 +353,7 @@ read readline readlines write writelines close seek tell flush
     "AttributeError": "对象没有这个属性或方法",
     "FileNotFoundError": "找不到文件",
     "RecursionError": "递归太深",
-    "ModuleNotFoundError": "找不到模块。.xht 模块要和主脚本放在同一目录；Python 库第一版不引入",
+    "ModuleNotFoundError": "找不到模块。中文名要先在 pypi映射表里映射；英文名要用 pip install 装上",
     "IndentationError": "缩进不对，检查每行开头的空格",
     "TabError": "缩进里混用了空格和制表符",
     "SyntaxError": "语法不对",
@@ -785,6 +785,40 @@ def _是raw前缀(s, i):
 
 def 词左界(s, i):
     return i <= 0 or not 是标识符字符(s[i - 1])
+
+
+def _pypi英文(名字):
+    """中文名 → PyPI 英文包名。认不出来返回 None。
+
+    映射表在 `pypi映射.py` 里 —— 单独一个文件，是为了：
+    - 加一条包不用碰内核
+    - 能单独跑 `测试/查PyPI映射.py` 自检（撞名、缺说明、映射能不能用）
+
+    `pypi映射.py` 不在（比如裁剪过的发行版）时，一切照旧 ——
+    英文名本来就能直接用，少了这张表只是少了中文别名。
+    """
+    try:
+        import pypi映射
+    except Exception:  # noqa: BLE001 - 没有这个模块就用不了中文别名
+        return None
+    try:
+        return pypi映射.英文名(名字)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _算作用域(源码):
+    """算作用域（`作用域.py` 的分析器）。
+
+    模块不在（裁剪过的发行版）或者分析出错 → 返回 None，
+    转译器会退回「全文件绑定集」这个旧行为。
+    """
+    try:
+        import 作用域 as 作用域模块
+
+        return 作用域模块.作用域分析(源码)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def 词右界(s, i):
@@ -1700,13 +1734,23 @@ def _切分字段(字段):
 
 class 转译器:
     def __init__(self, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=None,
-                 定义名=None):
+                 定义名=None, 作用域=None, 前置=None):
         self.文件名 = 文件名
         # 全文件扫出来的绑定名（见 扫绑定名）。用 frozenset 是为了
         # 逐字符翻译时每次 `in` 都是 O(1) —— 这个判断在每个标识符上都要走。
         self.绑定名 = 绑定名 if 绑定名 is not None else frozenset()
         # def/class 定义出来的名字，点号后面也要保住（见 扫定义名）。
         self.定义名 = 定义名 if 定义名 is not None else frozenset()
+        # **作用域分析**（P1-2 补）：绑定名是全文件集合，没有作用域信息 ——
+        # 函数参数叫 `核正弦`，模块级的 `核正弦` 就再也译不成 sin 了。
+        # 这里存着「哪个绑定在哪个作用域」，查的时候从当前作用域链往外找。
+        self.作用域 = 作用域
+        #: **前置源码**（交互模式用）：只参与作用域分析，不参与转译。
+        #: 交互模式里「上一句定义的变量，这一句要用」，但执行时
+        #: 只能执行当前这句 —— 所以作用域分析要看全，转译只看当前。
+        self.前置 = 前置
+        #: 作用域分析的行号偏移（前置源码的行数）
+        self.行偏移 = 0
         self.报告 = 报告
         self.行 = 行
         self.列 = 列
@@ -1750,6 +1794,14 @@ class 转译器:
     # —— 入口 ——
 
     def 转译(self, s):
+        if self.作用域 is None:
+            # 作用域分析用「前置 + 当前」，行号整体偏移。
+            # 交互模式靠这个让「上一句定义的变量」这一句认得出来。
+            if self.前置:
+                self.作用域 = _算作用域(self.前置 + "\n" + s)
+                self.行偏移 = self.前置.count("\n") + 1
+            else:
+                self.作用域 = _算作用域(s)
         self.扫描(s)
         return "".join(self.输出)
 
@@ -2015,7 +2067,21 @@ class 转译器:
         if 导入处 >= 0 and 从处 < 0:
             # 裸 `核导入 <模块>`；`核从 … 核导入 <成员>` 里的成员名不在此列
             return True
-        return self._后面是点(s, j)
+        if self._后面是点(s, j):
+            return True
+        # **PyPI 中文名的模块段**：`核数值库.array([1,2])` 里那个
+        # `核数值库` 是模块名，必须译成 `numpy`，否则产物里
+        # 会出现「import numpy」配「numpy 没定义」的错配。
+        #
+        # 只在**后面跟着点**时才算 —— 因为这类中文名（核数值库、绘图库…）
+        # 完全可能只是用户的普通变量名，不能见到就改。
+        #
+        # 这个方法没有「名字」参数（它只拿到 s/i/j），所以自己取。
+        k = i
+        while k > 0 and 是标识符字符(s[k - 1]):
+            k -= 1
+        名字 = s[k:i]
+        return bool(_pypi英文(名字))
 
     def _点前是模块(self, s, i):
         """i 处这个属性段，点号左边是不是一个模块名（含 import 别名）。
@@ -2048,6 +2114,152 @@ class 转译器:
                     self._别名集.add(匹.group(2))
         return 名 in self._别名集
 
+    def _是本作用域的绑定(self, 名字, 行):
+        """这个名字在**当前作用域链**上被绑定了吗？
+
+        是 → 它是变量，保留中文（不能译成库成员）。
+        否 → 它是库成员，照译。
+
+        与「全文件绑定集」的区别（这正是要修的那个洞）：
+
+            核导入 核数学库
+            核定义 取(核正弦):
+                核返回 1
+            核说(核正弦)
+
+        `核正弦` 只在**函数体内**被绑定（它是参数），
+        模块级那个 `核正弦` 是 math 的成员 → 该译成 `sin`。
+        以前用全文件集合判断，模块级那个也被拦下 → NameError。
+
+        遮蔽规则和 Python 一样：从内层往外找，**找到第一个**就是它。
+        所以内层局部变量能遮蔽外层同名的全局变量，反过来不行。
+
+        作用域分析不可用时（模块不在、解析出错）退回全文件集合 ——
+        宁可回到旧行为，也不能把东西全译坏。
+        """
+        作用域 = self.作用域
+        if 作用域 is None:
+            return 名字 in self.绑定名
+        try:
+            # 行号要加偏移 —— 作用域分析算的是「前置 + 当前」，
+            # 而这里的 行 是「当前」里的行号（交互模式的情况）。
+            return 作用域.是绑定(名字, 行 + self.行偏移)
+        except Exception:  # noqa: BLE001 - 分析器出问题就退回旧行为
+            return 名字 in self.绑定名
+
+    def _是定义侧参数(self, s, i, j):
+        """这个位置是不是**函数定义的参数位**。
+
+        `_函数参数名` 判断「这个名字是不是某个函数的参数名」，
+        但它对**函数体内**的同名引用也会返回 True（那个函数的头在
+        同一行里）。这里要更严一点：**名字本身**必须落在
+        `核定义 名(` 的那个括号里。
+        """
+        行首 = s.rfind("\n", 0, i) + 1
+        前缀 = s[行首:i]
+        定 = max(_词界位置(前缀, "核定义"), _词界位置(前缀, "核匿名"))
+        if 定 < 0:
+            return False
+        头 = 前缀[定:]
+        if any(c in 头 for c in ":："):
+            return False
+        # 从名字**往前**找：必须还在那个括号里
+        深度 = 0
+        for k in range(len(头) - 1, -1, -1):
+            c = 头[k]
+            if c in ")}]}）］｝":
+                深度 += 1
+            elif c in "([{（［｛":
+                if 深度 == 0:
+                    左 = 头[:k].lstrip()
+                    return 左.startswith("核定义") or 左.startswith("核匿名")
+                深度 -= 1
+        return False
+
+    def _点左是绑定(self, s, i):
+        """点号**左边**那个名字，是不是本作用域里绑定的？
+
+        是 → 它是「我自己的东西」（变量/参数/类体属性），
+        点号右边就是它的成员，不该按库成员译。
+        否 → 左边是个模块，��边就是模块的成员，照译。
+
+        只在属性段（`上一个是点`）才有意义。
+        """
+        # 往回找点号左边的那个名字
+        k = i - 1
+        while k >= 0 and s[k] in " \t\u3000":
+            k -= 1
+        if k < 0 or s[k] != ".":
+            return False
+        k -= 1
+        while k >= 0 and s[k] in " \t\u3000":
+            k -= 1
+        止 = k + 1
+        while k >= 0 and 是标识符字符(s[k]):
+            k -= 1
+        名 = s[k + 1:止]
+        if not 名:
+            return False
+        # 左边的名字本身是绑定 → 右边是它的成员
+        if 名 in self.定义名:
+            return True
+        # 左边的名字是参数/局部变量 → 也是「我自己的东西」
+        行号 = self._当前行号(s, i)
+        if 行号 and self._是本作用域的绑定(名, 行号):
+            return True
+        return False
+
+    def _右边是自己的成员(self, s, i, 名字):
+        """点号右边这个成员，是不是「我自己的」？
+
+        两种情况算「自己的」：
+        1. 它**不在**标准库表里（方法表/库成员表/函数表/参数表）
+           —— 那它多半是用户自己对象上的属性。
+        2. 它在**点左那个名字所属的作用域**里被绑定了
+           —— 比如类体里 `核正弦 = 1` 定义了属性，
+              那 `自己.核正弦` 读的就是这个，不是 math.sin。
+
+        第 2 条是第 1 条的补充：`核正弦` 碰巧也在 库成员表 里（sin），
+        但类里重新定义过它，就以类里的为准。
+        """
+        if not self._是标准库成员(名字):
+            return True
+        # 查**整条作用域链**（从当前层往外）——
+        # Python 的名字解析就是这么做的。
+        #
+        # 类体的例子：
+        #     核类 甲:            ← 作用域 1（类体）绑了 核正弦
+        #         核正弦 = 1
+        #         核定义 取(自己):  ← 作用域 2（方法体）
+        #             核返回 自己.核正弦
+        # `自己` 在作用域 2，`核正弦` 在作用域 1 —— 是 2 的**外层**。
+        # 只查点左那一层就找不到 → 误判成标准库成员 → 译成 `自己.sin`。
+        作用域 = self.作用域
+        if 作用域 is None:
+            return False
+        try:
+            快照 = 作用域.作用域快照(self._当前行号(s, i) + self.行偏移)
+        except Exception:  # noqa: BLE001
+            return False
+        for 层 in reversed(快照):
+            if 名字 in 作用域.绑定表.get(层, ()):
+                return True
+        return False
+
+    def _是标准库成员(self, 名字):
+        """这个名字是不是标准库的成员（方法/函数/库成员）？
+
+        是 → 属性段里要照译（`甲.核加入` → `甲.append`）。
+        否 → 可能是用户自己对象上的属性，保留中文
+             （`自己.核正弦` → `自己.核正弦`）。
+        """
+        return (名字 in 方法表 or 名字 in 库成员表
+                or 名字 in 函数表 or 名字 in 参数表)
+
+    def _当前行号(self, s, i):
+        """位置 i 在第几行（1 起）。"""
+        return s.count("\n", 0, i) + 1
+
     def _在导入位置(self, s, i):
         """当前名字是不是跟在 `核导入` / `核从` 之后（import 语句的一部分）。
 
@@ -2068,6 +2280,22 @@ class 转译器:
         # "got an unexpected keyword argument"。扫绑定名 已经把参数名收进
         # 绑定集（见 扫绑定名 对 核定义/核类 的处理），这里靠那个集合兜住；
         # 但「是参数」路径在其之前，得先把这层豁免挡住。
+        # 参数名**不译**（P1-2 补）。
+        #
+        # 以前这里是「参数名在绑定集里就保留中文」——
+        # 靠**全文件**绑定集保证定义侧与引用侧口径一致。
+        # 有了作用域栈之后改成「本作用域链上有绑定就保留中文」，
+        # 但定义侧这条（走 参数表 → sin）和函数体那条（保留中文）
+        # 就对不上了：
+        #
+        #     核定义 取值(核正弦):   →  def 取值(sin)
+        #         核返回 核正弦 * 2  →  return 核正弦 * 2     ← 对不上
+        #
+        # Python 报 unexpected keyword argument。
+        #
+        # 修法：参数名**一律不译**。参数名是用户自己起的，
+        # 译不译该由用户决定；而且以前核语言的行为就是保留中文
+        # （参数名进了全文件绑定集，两边都中文）。
         if 是参数 and 名字 in 库成员表 and (
             名字 in self.绑定名
             or self._函数参数名(s, i, j)
@@ -2084,6 +2312,16 @@ class 转译器:
                 return 模块表[名字]
             if 名字 in 库成员表:
                 return 库成员表[名字]
+            # **PyPI 中文名**（`核导入 核数值库` → `import numpy`）。
+            #
+            # 只在 import 位置上生效 —— 因为这张表映射的是**模块**，
+            # 模块里的成员仍写英文（`核数值库.array([1,2])`）。
+            #
+            # 放在 模块表/库成员表 之后：那两张表里的名字有更老的约定，
+            # 不该被这张新表抢走。
+            英文 = _pypi英文(名字)
+            if 英文:
+                return 英文
 
         # 被绑过的名字一律不当作模块名 / 库成员名。
         # 「数学库」「随机库」是常见中文词，教学场景里当变量名的概率很高；
@@ -2106,7 +2344,7 @@ class 转译器:
         # 绑定名只保护**裸名**；属性段一律按 模块表/库成员表 正常翻译。
         if (名字 in 模块表 or 名字 in 库成员表) and (
             not self.上一个是点
-            and (名字 in self.绑定名 or self._在赋值左边(s, i, j))
+            and (self._是本作用域的绑定(名字, 行) or self._在赋值左边(s, i, j))
         ):
             return 名字
 
@@ -2129,6 +2367,15 @@ class 转译器:
         ):
             return 模块表[名字]
 
+        # PyPI 中文名的模块段：`核数值库.array(...)` → `numpy.array(...)`
+        #
+        # 必须在「绑定名保护」**之后** —— 用户写了 `核数值库 = 5` 时，
+        # 那个名字是变量，不能译成 numpy。
+        if not self.上一个是点 and self._在模块位置(s, i, j):
+            英文 = _pypi英文(名字)
+            if 英文 and not (名字 in self.绑定名 or self._在赋值左边(s, i, j)):
+                return 英文
+
         if self.上一个是点:
             # 用户自己 def/class 出来的名字：定义侧保留中文，属性段也得保留，
             # 否则 `核定义 核取(self)` + `甲().核取()` 会变成
@@ -2136,6 +2383,19 @@ class 转译器:
             # 但点号左边是**模块**时不算：`核数学库.核正弦` 里的 核正弦
             # 是 math 的成员，哪怕文件里正好有个同名函数也要照译。
             if 名字 in self.定义名 and not self._点前是模块(s, i):
+                return 名字
+            # **点号左边是本作用域绑定的名字时，右边是「我自己的成员」**，
+            # 不能再当库成员译（P1-2 补）：
+            #     核类 甲:
+            #         核正弦 = 1
+            #         核定义 取(自己):
+            #             核返回 自己.核正弦      ← 之前被译成 自己.sin
+            # 点号左边是模块时不适用（`核数学库.核正弦` 右边是 math 的成员）。
+            if (
+                not self._点前是模块(s, i)
+                and self._点左是绑定(s, i)
+                and self._右边是自己的成员(s, i, 名字)
+            ):
                 return 名字
             if 名字 in 库成员表:
                 return 库成员表[名字]
@@ -2162,7 +2422,19 @@ class 转译器:
             return 关键词表[名字]
         if 名字 in 函数表:
             return 函数表[名字]
-        if 名字 in 库成员表:
+        # **定义侧的参数名不走 库成员表**（P1-2 补）。
+        #
+        # `核定义 取值(核正弦):` 译成 `def 取值(sin)`，
+        # 而函数体里的 `核正弦` 保留中文（作用域栈说它是参数）——
+        # 两边对不上，Python 报 unexpected keyword argument。
+        #
+        # 参数名是**用户自己起的**：`核正弦` 出现在参数位上时，
+        # 它的身份是「这个函数的第 1 个参数」，不是 math.sin。
+        # 保留中文（定义侧 + 函数体 + 调用侧）三处一致 ——
+        # 这也正是以前核语言的行为（参数名进了全文件绑定集）。
+        if 名字 in 库成员表 and not (
+            self._函数参数名(s, i, j) and self._是定义侧参数(s, i, j)
+        ):
             return 库成员表[名字]
         if 名字 in 英文关键词:
             return 名字
@@ -2245,6 +2517,7 @@ class 转译器:
                 译 = 转译(
                     表达式, self.文件名, self.报告, cur行, cur列 + 1,
                     绑定名=self.绑定名, 定义名=self.定义名,
+                    作用域=self.作用域,
                 )
                 # 后缀（格式说明）里还可能嵌着替换字段 {…}，见 _处理格式后缀
                 if 后缀:
@@ -2294,6 +2567,7 @@ class 转译器:
                 译 = 转译(
                     表达式, self.文件名, self.报告, self.行, self.列,
                     绑定名=self.绑定名, 定义名=self.定义名,
+                    作用域=self.作用域,
                 )
                 if 内后缀:
                     内后缀 = self._处理f内容后缀(内后缀)
@@ -2892,7 +3166,8 @@ def 补异常括号(s):
         结果.append(_补一行异常括号(行文, 串区, 注释起))
     return "\n".join(结果)
 
-def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=None, 定义名=None):
+def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=None, 定义名=None,
+         作用域=None, 前置=None):
     """把核语言源码转译成 Python 源码，行号保持不变。
 
     `绑定名` 是「全文件范围内被赋过值的名字」集合（见 扫绑定名）。
@@ -2914,7 +3189,8 @@ def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=No
         绑定名 = 扫绑定名(规范)
     if 定义名 is None:
         定义名 = 扫定义名(规范)
-    return 转译器(文件名, 报告, 行, 列, 绑定名, 定义名).转译(规范)
+    return 转译器(文件名, 报告, 行, 列, 绑定名, 定义名, 作用域,
+                 前置).转译(规范)
 
 
 # ---------------------------------------------------------------------------
@@ -3167,10 +3443,51 @@ def 显示运行错误(e, 源码, 文件名, 流=None):
         流.write("  提示：%s\n" % 说明)
     # 「TypeError: 'xxx' object is not callable」多半是把内置名当变量赋值了，
     # 例如写了 `核说 = 3`，之后 `核说（...）` 就会这样。这里点明一下。
-    提示 = _覆盖内置的线索(e, 源码) or _抛出并列的线索(e) or _库线索(e)
+    提示 = (_覆盖内置的线索(e, 源码) or _抛出并列的线索(e)
+            or _模块找不到的线索(e) or _库线索(e))
     if 提示:
         流.write("  线索：%s\n" % 提示)
     流.flush()
+
+
+def _模块找不到的线索(e):
+    """`ModuleNotFoundError` 时给一句能照着改的话。
+
+    分两种情况，用户最常踩的是第二种：
+
+    1. 用了中文名，但 `pypi映射` 表里没有这一条
+       → 告诉他可以用英文名直接写（Python 库本来就有英文名）
+    2. 用了英文名，但没装
+       → 告诉他用 `核 安装 <名> --pip` 装
+
+    以前的提示是「找不到模块。.xht 模块要和主脚本放在同一目录；
+    Python 库第一版不引入」—— 现在 Python 库**是**能引入的，
+    这句话既过时又指错方向。
+    """
+    if type(e).__name__ != "ModuleNotFoundError":
+        return ""
+    缺 = getattr(e, "name", "") or ""
+    if not 缺:
+        return ""
+    # 缺的是中文名？查一下映射表里有没有、或者是不是 .xht 包
+    if not 缺.isascii():
+        提示们 = []
+        try:
+            import pypi映射
+
+            英文 = pypi映射.英文名(缺)
+            if 英文:
+                提示们.append("「%s」对应的是 %s。" % (缺, 英文))
+        except Exception:  # noqa: BLE001
+            pass
+        提示们.append(
+            "如果它是 Python 库，可以直接写英文名 import %s；\n"
+            "        想用中文名，就在 pypi映射.py 里加一条映射。\n"
+            "        如果它是 .xht 包，用「核 安装 %s」装上。" % (缺, 缺))
+        return "\n        ".join(提示们)
+    return (
+        "「%s」没装。Python 库用「核 安装 %s --pip」装（走 pip）；\n"
+        "        .xht 包用「核 安装 %s」装（走索引）。" % (缺, 缺, 缺))
 
 
 def _抛出并列的线索(e):
@@ -3301,6 +3618,30 @@ def _当前脚本目录():
     return getattr(_当前脚本目录, "_值", "")
 
 
+def _库目录们():
+    """装好的包在哪些目录里。
+
+    主要是包管理器的库目录；但包管理器可能不在（比如源码裁剪过的版本），
+    所以整个包起来，不能让导入器因为它不在就崩。
+    """
+    目录们 = []
+    try:
+        import 包管理器
+
+        目录们.append(包管理器.库目录())
+    except Exception:  # noqa: BLE001 - 包管理器不在就不装它的包
+        pass
+    覆盖 = os.environ.get("核语言_库目录")
+    if 覆盖:
+        目录们.append(os.path.abspath(覆盖))
+    # 去掉重复
+    结果 = []
+    for 目录 in 目录们:
+        if 目录 and 目录 not in 结果:
+            结果.append(目录)
+    return 结果
+
+
 def _装xht导入器():
     """让 `核导入 工具` 能加载同目录的 工具.xht。
 
@@ -3334,14 +3675,36 @@ def _装xht导入器():
             # 搜索路径为 None 时（顶层导入），兜底再看当前工作目录与脚本目录
             目录集 = list(搜索路径) if 搜索路径 else []
             目录集 += [os.getcwd(), _当前脚本目录()]
+            # **库目录**：用「核 安装」装进来的包都在这儿。
+            # 装了包却导入不到是最气人的那种「装了个寂寞」，
+            # 所以这里必须找得到。
+            目录集 += _库目录们()
             for 目录 in 目录集:
                 if not 目录 or not os.path.isdir(目录):
                     continue
+                # 布局一：目录里直接放着 名字.xht（脚本同目录的 .xht）
                 候选 = os.path.join(目录, 末名 + 扩展名)
                 if os.path.isfile(候选):
                     return importlib.util.spec_from_loader(
                         全名, 加载器(候选), origin=候选
                     )
+                # 布局二：目录/包名/包名.xht（**装好的包都在这儿**）
+                # 像 Python 的 site-packages/pkg/mod.py —— 一个包一个目录。
+                # 不认这一种的话，「核 安装」装完却导入不到。
+                候选2 = os.path.join(目录, 末名, 末名 + 扩展名)
+                if os.path.isfile(候选2):
+                    return importlib.util.spec_from_loader(
+                        全名, 加载器(候选2), origin=候选2
+                    )
+                # 布局三：包目录下的子模块（核导入 包.子模块）
+                if "." in 全名:
+                    段们 = 全名.split(".")
+                    if len(段们) >= 2:
+                        候选3 = os.path.join(
+                            目录, *段们[:-1], 段们[-1] + 扩展名)
+                        if os.path.isfile(候选3):
+                            return importlib.util.spec_from_loader(
+                                全名, 加载器(候选3), origin=候选3)
             return None
 
     sys.meta_path.insert(0, 查找器())
@@ -3575,6 +3938,10 @@ def 交互模式():
                 源, "<交互>", 临时,
                 绑定名=扫绑定名(历史文本),
                 定义名=扫定义名(历史文本),
+                # **前置源码**：只参与作用域分析，不参与转译。
+                # 交互模式里「上一句定义的变量，这一句要用」——
+                # 作用域分析必须看到历史，但执行时只能执行当前这句。
+                前置=历史文本,
             )
             # 用 "single" 而不是 "exec"：交互模式里敲一个表达式就该看到它的值。
             # exec 模式只执行不回显 —— 用户在 核> 后面写 `1 + 1`、`甲`、
@@ -3626,6 +3993,17 @@ def 交互模式():
   核 转译 文件.%(扩展)s       打印转译后的 Python 代码
   核 转译 文件.%(扩展)s -o 输出.py
   核 报告                     查看未定义清单
+  核 安装 包名                装第三方 .xht 包（索引在 库目录/索引.json）
+  核 安装 包名 --本地 包.zip   从本地 zip 装（离线也行）
+  核 安装 --依赖              照项目根目录的 核依赖.txt 批量装
+  核 安装 numpy --pip         装 PyPI 上的 Python 库（走 pip）
+  核 依赖                     看当前项目的依赖清单
+  核补语言                     把未定义清单里的写法补进语言
+  核查错 文件                  静态检查：未定义的名字/未用的变量/重名
+  核编译 文件                  把程序编成独立 exe（目标机器不用装 Python）
+                              （「核 检查」查语法；「核查错」查语义）
+  核 卸载 包名                卸掉装过的包
+  核 包列表                   看装了什么
   核 工坊                     打开图形界面（核工坊，Qt 版）
   核 工坊旧                   打开旧界面（tkinter 版，功能停在 0.0.6）
   核 版本                     查看版本
@@ -3637,6 +4015,7 @@ def 交互模式():
     并记入源文件所在目录的 未定义.txt（交互模式记在当前目录），
     方便以后补进语言。
   · 完整的中英对照见仓库里的 对照表.md；界面里按 帮助 → 语法速查 也能看到。
+  · 装完的包放在「库目录」（默认 %%APPDATA%%\\核语言库），`核导入 包名` 就能用。
 """
 
 
@@ -3751,6 +4130,27 @@ def 命令行(argv):
     if 首 in ("报告", "report"):
         return 查看报告(argv[1] if len(argv) > 1 else None)
 
+    if 首 in ("安装", "install", "pip"):
+        return _跑安装(argv[1:])
+
+    if 首 in ("依赖", "deps"):
+        return _跑依赖(argv[1:])
+
+    if 首 in ("补语言", "补全语言"):
+        return _跑补语言(argv[1:])
+
+    if 首 in ("查错", "静态检查", "lint"):
+        return _跑查错(argv[1:])
+
+    if 首 in ("编译", "compile", "编译exe"):
+        return _跑编译(argv[1:])
+
+    if 首 in ("卸载", "uninstall", "remove"):
+        return _跑卸载(argv[1:])
+
+    if 首 in ("包列表", "列表", "list", "packages"):
+        return _跑包列表(argv[1:])
+
     if 首.lower().endswith(扩展名) or os.path.isfile(首):
         return 运行文件(首, argv[1:])
 
@@ -3762,6 +4162,409 @@ def 命令行(argv):
     print("不认识的命令：%s" % 首, file=sys.stderr)
     打印帮助()
     return 2
+
+
+def _跑安装(参数):
+    """`核 安装 包名`：把第三方 .xht 包装到库目录里。"""
+    try:
+        import 包管理器
+    except ImportError as e:
+        print("装不了：包管理器模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    包名 = None
+    版本 = None
+    本地 = None
+    索引 = None
+    走pip = False
+    走依赖 = False
+    升级 = False
+    i = 0
+    while i < len(参数):
+        项 = 参数[i]
+        if 项 in ("--版本", "-v") and i + 1 < len(参数):
+            版本 = 参数[i + 1]
+            i += 2
+            continue
+        if 项 in ("--本地", "--本地包") and i + 1 < len(参数):
+            本地 = 参数[i + 1]
+            i += 2
+            continue
+        if 项 == "--索引" and i + 1 < len(参数):
+            索引 = 参数[i + 1]
+            i += 2
+            continue
+        if 项 == "--pip":
+            走pip = True
+            i += 1
+            continue
+        if 项 == "--依赖":
+            走依赖 = True
+            i += 1
+            continue
+        if 项 == "--升级":
+            升级 = True
+            i += 1
+            continue
+        if 项 in ("--帮助", "-h"):
+            print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
+                  "[--本地 包.zip] [--索引 索引.json]")
+            print("  --pip      装 PyPI 上的 Python 库（走 pip，如 numpy）")
+            print("  不加 --pip 装 .xht 中文源码包（走索引，如 数学工具）")
+            return 0
+        if 包名 is None:
+            包名 = 项
+        i += 1
+
+    if not 包名 and not 走依赖:
+        print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
+              "[--本地 包.zip] [--索引 索引.json]", file=sys.stderr)
+        print("      批量装项目依赖：核 安装 --依赖", file=sys.stderr)
+        return 2
+
+    if 走依赖:
+        # 照项目根目录的 核依赖.txt 批量装
+        好, 说明 = 包管理器.装依赖文件(os.getcwd(), 索引)
+        print(说明)
+        return 0 if 好 else 1
+    if 走pip:
+        好, 说明 = 包管理器.装PyPI(包名, 升级=升级)
+    else:
+        好, 说明 = 包管理器.装(包名, 版本=版本, 本地=本地, 索引文件=索引)
+    if 好:
+        print(说明)
+        if 走pip:
+            # PyPI 库名是英文的 —— 提示要按**英文名**写，
+            # 不然用户写「核导入 numpy」结果发现要写「核导入 核数值库」。
+            英文 = 包名
+            try:
+                import pypi映射
+
+                for 中, 英 in pypi映射.pypi映射.items():
+                    if 英 == 包名:
+                        英文 = "%s（中文名：%s）" % (包名, 中)
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+            print("提示：写「import %s」就能用它了。" % 包名)
+        else:
+            print("提示：现在可以直接写「核导入 %s」用它了。" % 包名)
+        return 0
+    print(说明, file=sys.stderr)
+    return 1
+
+
+def _跑依赖(参数):
+    """`核 依赖`：看当前目录的依赖清单。"""
+    try:
+        import 包管理器
+        import 依赖声明
+    except ImportError as e:
+        print("看不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    目录 = os.getcwd()
+    路径 = 依赖声明.依赖文件路径(目录)
+    if not os.path.isfile(路径):
+        print("这里没有依赖清单：%s" % 路径)
+        print("提示：项目需要第三方 .xht 包时，在项目根目录放一个 %s，"
+              "一行一个包名。" % 依赖声明.依赖文件名)
+        return 0
+    try:
+        条目们 = 依赖声明.读依赖(目录)
+    except 依赖声明.依赖错误 as e:
+        print("依赖清单读不出来：%s" % e, file=sys.stderr)
+        return 1
+    if not 条目们:
+        print("%s 里没有依赖。" % 依赖声明.依赖文件名)
+        return 0
+    _, 缺 = 包管理器.依赖状态(目录)
+    print("依赖清单：%s（%d 条）" % (路径, len(条目们)))
+    记录 = 包管理器.读记录()
+    for 包名, 版本 in 条目们:
+        已装 = "（已装）" if 包名 in 记录 else "（没装）"
+        print("  %-20s %-10s %s" % (包名, 版本 or "最新版", 已装))
+    if 缺:
+        print()
+        print("有 %d 个没装上：%s" % (len(缺), "、".join(缺)))
+        print("装它们：核 安装 --依赖")
+        return 1
+    print()
+    print("依赖都齐了。")
+    return 0
+
+
+def _跑补语言(参数):
+    """`核补语言`：把未定义清单里的英文写法补进语言。
+
+    `核补语言`              列出待补的写法 + 建议的中文名
+    `核补语言 断点`          把 breakpoint 补成「核断点」
+    `核补语言 --全部`        全补（不建议，会一股脑加一堆）
+    """
+    try:
+        import 补语言
+    except ImportError as e:
+        print("补不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    清单路径 = None
+    目录 = os.getcwd()
+    for i, 项 in enumerate(参数):
+        if 项 == "--清单" and i + 1 < len(参数):
+            清单路径 = 参数[i + 1]
+    if not 清单路径:
+        清单路径 = os.path.join(目录, "未定义.txt")
+
+    待补 = 补语言.待补清单(清单路径)
+    if not 待补:
+        if os.path.isfile(清单路径):
+            print("清单里的写法都已经有中文名了（%s）" % 清单路径)
+        else:
+            print("没有未定义清单：%s" % 清单路径)
+            print("提示：跑一次程序，内核会把不认识的英文写法记到那里。")
+        return 0
+
+    # 明确要补哪一个？
+    名字们 = [x for x in 参数 if not x.startswith("-")]
+    if 名字们:
+        目标 = 名字们[0]
+        选中 = [x for x in 待补 if x[0] == 目标]
+        if not 选中:
+            print("清单里没有「%s」这个写法。" % 目标, file=sys.stderr)
+            print("待补的有：%s" % "、".join(x[0] for x in 待补), file=sys.stderr)
+            return 1
+        英文, 类别, 次数, 表名, 建议 = 选中[0][:5]
+        中文 = 建议
+        # 用户可以自己指定中文名：`核补语言 breakpoint 核断点`
+        if len(名字们) >= 2:
+            中文 = 名字们[1]
+        if not 中文:
+            print("「%s」我起不出中文名（自动译名表里没有它）。" % 英文)
+            print("你给一个：核补语言 %s 核你的名字" % 英文)
+            return 1
+        好, 说明 = 补语言.补一个(英文, 中文)
+        print(说明)
+        if not 好:
+            return 1
+        # 写进 核.py 之后必须**自检 + 刷新对照表** ——
+        # 自检没过（跟已有的重名）就把 核.py 还原，
+        # 不能留一条坏映射在那儿（下次启动就带着它）。
+        # **先刷新对照表，再自检** —— 自检查的就是对照表.md，
+        # 顺序反了它永远看到旧表，必然说「漏掉了刚补的那条」。
+        刷好了, 刷说明 = 补语言.刷新对照表()
+        通过, 输出 = 补语言.跑自检()
+        if not 通过:
+            print()
+            print("自检没过 —— 刚补的这条和已有的重名了，已把 核.py 还原：")
+            print(输出[-500:])
+            补语言.还原上次()
+            # **回滚之后要再刷新一次对照表** —— 刚才那次刷新是对着
+            # 「已改坏的 核.py」做的，表里多了一条 核.py 里已经没有的名字。
+            # 不刷回去，下次自检就会说「对照表收录了核.py 里没有的东西」。
+            补语言.刷新对照表()
+            return 1
+        print("自检通过。%s" % 刷说明)
+        return 0
+
+    # 全补？
+    if "--全部" in 参数:
+        补了 = 0
+        失败们 = []
+        for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
+            if not 建议:
+                失败们.append("%s（起不出中文名）" % 英文)
+                continue
+            好, 说明 = 补语言.补一个(英文, 建议)
+            if 好:
+                补了 += 1
+            else:
+                失败们.append("%s（%s）" % (英文, 说明))
+        刷好了, 刷说明 = 补语言.刷新对照表()
+        通过, 输出 = 补语言.跑自检()
+        if not 通过:
+            print("补了 %d 条，但自检没过 —— 已把 核.py 还原：" % 补了)
+            print(输出[-500:])
+            补语言.还原上次()
+            补语言.刷新对照表()
+            return 1
+        print("补了 %d 条。%s" % (补了, 刷说明))
+        if 失败们:
+            print("没补成的：%s" % "、".join(失败们))
+        return 0
+
+    # 默认：只列出来，让人确认
+    print("未定义清单：%s" % 清单路径)
+    print("待补 %d 条：" % len(待补))
+    print()
+    print("  %-22s %-8s %-8s %-12s %-8s %s"
+          % ("英文", "类别", "次数", "进哪张表", "属于", "建议中文名"))
+    for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
+        print("  %-22s %-8s %-8s %-12s %-8s %s"
+              % (英文, 类别, 次数, 表名, 模块 or "-",
+                 建议 or "（起不出来，请自己起）"))
+    print()
+    print("补一条：核补语言 英文 [中文名]")
+    print("全补：  核补语言 --全部")
+    return 0
+
+
+def _跑查错(参数):
+    """`核查错`：静态检查（不用运行就能发现写错的地方）。
+
+    `核 检查` 是**语法**检查（能不能编译过）；
+    `核查错` 是**语义**检查（有没有用错名字）。
+
+    查：未定义的名字 / 未使用的变量 / 重名遮蔽。
+    """
+    try:
+        import 静态检查
+    except ImportError as e:
+        print("查不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    路径们 = [x for x in 参数 if not x.startswith("-")]
+    if not 路径们:
+        print("用法：核查错 <文件%s> [...]" % 扩展名, file=sys.stderr)
+        return 2
+
+    总数 = 0
+    错误数 = 0
+    for 路径 in 路径们:
+        if not os.path.isfile(路径):
+            print("找不到文件：%s" % 路径, file=sys.stderr)
+            错误数 += 1
+            continue
+        try:
+            源码 = 读源码(路径)
+        except (OSError, UnicodeDecodeError) as e:
+            print("读不了 %s：%s" % (路径, e), file=sys.stderr)
+            错误数 += 1
+            continue
+        问题们 = 静态检查.检查(源码, os.path.basename(路径))
+        print(静态检查.报告(问题们, os.path.basename(路径)))
+        print()
+        总数 += len(问题们)
+        错误数 += sum(1 for p in 问题们 if p.级别 == "错误")
+    if 总数:
+        print("共 %d 个问题（其中 %d 个错误）" % (总数, 错误数))
+        return 1 if 错误数 else 0
+    return 0
+
+
+def _跑编译(参数):
+    """`核编译`：把 .xht 程序编成独立的 exe（目标机器不用装 Python）。"""
+    try:
+        import 编译exe
+    except ImportError as e:
+        print("编不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    源 = None
+    输出 = None
+    带库 = []
+    控制台 = True
+    i = 0
+    while i < len(参数):
+        项 = 参数[i]
+        if 项 in ("-o", "--输出") and i + 1 < len(参数):
+            输出 = 参数[i + 1]
+            i += 2
+            continue
+        if 项 == "--带库" and i + 1 < len(参数):
+            带库.append(参数[i + 1])
+            i += 2
+            continue
+        if 项 == "--无窗":
+            控制台 = False
+            i += 1
+            continue
+        if 项 in ("--帮助", "-h"):
+            print("用法：核编译 <文件%s> [-o 输出.exe] [--带库 包名] [--无窗]"
+                  % 扩展名)
+            print("  --带库   把第三方库也收进 exe（如 --带库 numpy）")
+            print("  --无窗   不带控制台窗口（GUI 程序用）")
+            return 0
+        if 源 is None:
+            源 = 项
+        i += 1
+
+    if not 源:
+        print("用法：核编译 <文件%s> [-o 输出.exe] [--带库 包名] [--无窗]"
+              % 扩展名, file=sys.stderr)
+        return 2
+
+    print("正在编译 %s …（要几分钟，PyInstaller 在打包）" % 源)
+    好, 说明 = 编译exe.编译(源, 输出, 控制台=控制台, 带库=带库)
+    print(说明)
+    if not 好:
+        return 1
+    print("提示：目标机器不用装 Python，双击这个 exe 就能跑。")
+    return 0
+
+
+def _跑卸载(参数):
+    """`核 卸载 包名`（`--pip` 卸 PyPI 库）。"""
+    try:
+        import 包管理器
+    except ImportError as e:
+        print("卸不了：包管理器模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    走pip = "--pip" in 参数
+    名字们 = [x for x in 参数 if not x.startswith("-")]
+    if not 名字们:
+        print("用法：核 卸载 <包名> [--pip]", file=sys.stderr)
+        return 2
+    全部成功 = True
+    for 名 in 名字们:
+        if 走pip:
+            好, 说明 = 包管理器.卸PyPI(名)
+        else:
+            好, 说明 = 包管理器.卸(名)
+        print(说明)
+        if not 好:
+            全部成功 = False
+    return 0 if 全部成功 else 1
+
+
+def _跑包列表(参数):
+    """`核 包列表`：看装了什么。"""
+    try:
+        import 包管理器
+    except ImportError as e:
+        print("列不了：包管理器模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    索引 = None
+    for i, 项 in enumerate(参数):
+        if 项 == "--索引" and i + 1 < len(参数):
+            索引 = 参数[i + 1]
+    目录 = 包管理器.库目录()
+    装了的 = 包管理器.列()
+    print("库目录：%s" % 目录)
+    if not 装了的:
+        print("还没装任何包。")
+        print("提示：核 安装 <包名>（索引在 %s）" % 包管理器.默认索引路径())
+    else:
+        for 名, 版本, 简介 in 装了的:
+            print("  %-20s %-10s %s" % (名, 版本, 简介))
+    # 目录里有但记录里没有的 —— 提一句，不当错误
+    记录里 = {x[0] for x in 装了的}
+    孤儿 = [x for x in 包管理器.库目录里的包() if x not in 记录里]
+    if 孤儿:
+        print("（目录里有但没记录：%s —— 可能被手工拷进去的）" % "、".join(孤儿))
+    try:
+        索引包们 = 包管理器.读索引(索引)
+    except Exception as e:
+        索引包们 = {}
+        print("（索引读不出来：%s）" % e)
+    if 索引包们:
+        print()
+        print("索引里有 %d 个包（%s）：" % (len(索引包们), 包管理器.索引路径(索引)))
+        for 名, 条目 in sorted(索引包们.items()):
+            if not isinstance(条目, dict):
+                continue
+            标记 = "（已装）" if 名 in 记录里 else ""
+            print("  %-20s %-10s %s%s"
+                  % (名, str(条目.get("版本", "")), 条目.get("简介", ""), 标记))
+    return 0
 
 
 def _开旧工坊(参数, 原因):
