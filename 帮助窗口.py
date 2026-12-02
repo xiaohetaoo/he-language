@@ -59,10 +59,16 @@ def 找版本根(额外=None):
     return 出
 
 
-def 已归档版本(额外=None):
+def 已归档版本(额外=None, 带git=True):
     """返回 [(版本名, 归档时间, 文件数), …]，按版本号从旧到新。
 
     会合并多个 版本/ 目录里的内容（同名的以先找到的那份为准）。
+
+    `带git=True` 时**再合并 git tag**（B-7）。这样：
+    - 打包版 exe 里没有 `版本/`，但只要有 .git 也能列出全部版本
+    - 老快照可以从仓库删掉，版本历史不会因此失去数据
+
+    同名的以 `版本/` 里那份为准 —— 它有真实的文件数。
     """
     收集 = {}
     for 根 in 找版本根(额外):
@@ -102,7 +108,58 @@ def 已归档版本(额外=None):
                 # 某个归档目录权限异常/读不了，不能让整个版本历史打不开。
                 文件数 = 0
             收集[名] = (名, 时间, 文件数)
+
+    # **git tag**（B-7）—— 补上 `版本/` 里没有的版本。
+    # 拿不到就跳过（没装 git / 不是仓库 / 打包版都走这条路）。
+    if 带git:
+        for 名, 时间, 文件数 in _git标签(额外):
+            if 名 not in 收集:
+                收集[名] = (名, 时间, 文件数)
+
     return sorted(收集.values(), key=lambda x: 版本排序键(x[0]))
+
+
+def _git标签(目录=None):
+    """读 git tag → [(版本名, 时间戳, 文件数), …]。
+
+    拿不到就返回空列表 —— 这条数据源是**锦上添花**，
+    不能因为它让版本历史打不开（没装 git、不是仓库、
+    打包版没有 .git 都会走到这里）。
+    """
+    import subprocess
+    出 = []
+    try:
+        结果 = subprocess.run(
+            ["git", "tag", "-l", "v*", "--format=%(refname:short)|%(creatordate:iso-strict)"],
+            cwd=目录 or os.getcwd(),
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 出
+    if 结果.returncode != 0:
+        return 出
+    import datetime
+    for 行 in (结果.stdout or "").split("\n"):
+        行 = 行.strip()
+        if not 行 or "|" not in 行:
+            continue
+        名, 时间 = 行.split("|", 1)
+        # `v0.3.2` → `0.3.2`（版本/ 目录里的名字不带 v）
+        名 = 名.strip()
+        if 名.startswith("v"):
+            名 = 名[1:]
+        if not 名:
+            continue
+        戳 = 0.0
+        try:
+            # `2026-12-02T09:54:47+08:00` → 时间戳
+            戳 = datetime.datetime.fromisoformat(
+                时间.strip().replace("Z", "+00:00")).timestamp()
+        except (ValueError, OSError):
+            戳 = 0.0
+        # 文件数：git tag 没有这个概念，用 0 表示「只有版本记录，没有快照」
+        出.append((名, 戳, 0))
+    return 出
 
 
 class 版本历史对话框(QDialog):

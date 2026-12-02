@@ -169,7 +169,12 @@ def 归哪张表(英文名):
 
 #: 常见英文 → 中文（照已有风格手写的一小张）。
 #: 只覆盖「用户真的会碰到、而且中文译法没有争议」的。
-常用译名 = {
+#: **手工维护的译名**（英文 → 中文）。
+#:
+#: 只放「正向表里还没有、但建议名要给得出」的 ——
+#: 比如 `breakpoint` 还没被 `核补语言` 补进 函数表，
+#: 但它是最常撞上的一个，得先给个建议名。
+手工译名 = {
     "breakpoint": "断点",
     "aiter": "异步迭代器",
     "anext": "异步下一项",
@@ -183,139 +188,78 @@ def 归哪张表(英文名):
     "bin": "二进制",
     "hex": "十六进制",
     "oct": "八进制",
-    "repr": "表示形式",
-    "hash": "哈希",
-    "iter": "迭代器",
-    "id": "编号",
-    "chr": "字符",
-    "ord": "序号",
-    "divmod": "整除余数",
-    "frozenset": "冻结集合",
-    "issubclass": "是子类",
+    "chr": "字符码",
+    "ord": "字符值",
+    "repr": "字面表示",
+    "format": "格式化",
+    "hash": "哈希值",
+    "id": "标识号",
     "isinstance": "是实例",
+    "issubclass": "是子类",
+    "iter": "迭代器",
+    "memoryview": "内存视图",
+    "slice": "切片",
     "vars": "变量表",
+    "globals": "全局表",
+    "locals": "局部表",
     "compile": "编译",
     "eval": "求值",
     "exec": "执行",
-    "globals": "全局表",
-    "locals": "局部表",
-    "memoryview": "内存视图",
-    "property": "属性",
-    "staticmethod": "静态方法",
-    "classmethod": "类方法",
-    "super": "父类",
-    "slice": "切片",
-    "title": "首字母大写",
-    "swapcase": "大小写互换",
-    "translate": "翻译",
-    "zfill": "补零",
-    "expandtabs": "展开制表符",
-    "isascii": "是ASCII",
-    "isdecimal": "是十进制",
-    "isnumeric": "是数字",
-    "isprintable": "可打印",
-    "isspace": "是空白",
-    "istitle": "是标题式",
-    "rfind": "反向查找",
-    "rindex": "反向序号",
-    "rjust": "右对齐",
-    "rpartition": "反向分割",
-    "rsplit": "从右分割",
-    "lstrip": "去左空白",
-    "rstrip": "去右空白",
-    "casefold": "折叠大小写",
-    "splitlines": "按行分割",
-    "fromkeys": "按键建字典",
-    "popitem": "弹出条目",
-    "setdefault": "设默认值",
-    "difference_update": "差集更新",
-    "symmetric_difference": "对称差集",
-    "intersection_update": "交集更新",
-    "symmetric_difference_update": "对称差集更新",
-    "isdisjoint": "不相交",
-    "issubset": "是子集",
-    "issuperset": "是超集",
-    "discard": "丢弃",
-    "intersection": "交集",
-    "difference": "差集",
-    "union": "并集",
-    "update": "更新",
-    "clear": "清空",
-    "copy": "复制",
-    "count": "计数",
-    "extend": "扩展",
-    "index": "序号",
-    "insert": "插入",
-    "remove": "移除",
-    "append": "追加",
-    "reverse": "反转",
-    "partition": "分割",
-    "startswith": "以…开头",
-    "endswith": "以…结尾",
-    "isidentifier": "是标识符",
-    "islower": "全小写",
-    "isupper": "全大写",
-    "isalpha": "是字母",
-    "isdigit": "是数字",
-    "capitalize": "首字母大写",
-    "ljust": "左对齐",
-    "center": "居中",
-    "join": "连接",
-    "strip": "去空白",
-    "split": "分割",
-    "format": "格式化",
-    "find": "查找",
-    "replace": "替换",
-    "lower": "转小写",
-    "upper": "转大写",
-    "get": "取",
-    "items": "条目",
-    "keys": "键",
-    "values": "值",
-    "read": "读",
-    "write": "写",
-    "close": "关闭",
-    "seek": "定位",
-    "tell": "当前位置",
-    "flush": "刷新",
-    # —— 标准库成员 ——
+    "divmod": "商余",
+    "frozenset": "冻结集合",
     "monotonic": "单调秒",
-    "perf_counter": "计时秒",
-    "process_time": "进程秒",
-    "time": "当前秒",
-    "argv": "命令行参数",
-    "executable": "解释器路径",
-    "platform": "平台",
-    "version": "版本",
-    "getcwd": "当前目录",
-    "listdir": "列目录",
-    "makedirs": "建目录",
-    # 注意：`remove` 已经在上面「方法」区译成「移除」了（list.remove）。
-    # 这里**不能再写一条** —— 字典里同一个键后写的会盖掉先写的，
-    # 于是列表方法的建议名变成「核删文件」（os.remove 的译法）。
-    # `归哪张表("remove")` 也优先给「方法表」，所以真正需要的正是「移除」。
-    "rename": "改名",
-    "getenv": "读环境变量",
-    "environ": "环境变量",
-    "separator": "路径分隔符",
-    "path": "路径",
-    "exists": "存在",
-    "isfile": "是文件",
-    "isdir": "是目录",
-    "getsize": "文件大小",
-    "splitext": "拆扩展名",
-    "basename": "基名",
-    "dirname": "目录名",
-    "urlopen": "打开网址",
-    "urlencode": "编码网址参数",
-    "urlparse": "解析网址",
-    "loads": "解析JSON",
-    "dumps": "生成JSON",
-    "dump": "写JSON",
-    "load": "读JSON",
-    "sleep": "睡眠",
     "monotonic_ns": "单调纳秒",
+    "perf_counter": "性能计时",
+    "perf_counter_ns": "性能计时纳秒",
+    "process_time": "进程时间",
+    "sleep": "暂停",
+    "time": "时间戳",
+    "gmtime": "世界时间",
+    "localtime": "本地时间",
+    "strftime": "格式化时间",
+    "strptime": "解析时间",
+    "mktime": "时间戳转换",
+    "ctime": "时间字符串",
+    "asctime": "时间字符串",
+    "perf_counter": "性能计时",
 }
+
+
+def _从正向表派生():
+    """把 `核.py` 里的正向表反过来，得到「英文 → 中文」。
+
+    正向表的形状都是 `{中文: 英文}`，直接反过来就是建议名。
+
+    一个英文可能对应多个中文（`print` → `核说` 和 `说核`），
+    取**最短的** —— 短名字更好记，通常也是主名字。
+    """
+    出 = {}
+    try:
+        import 核
+    except Exception:  # noqa: BLE001
+        return 出
+    for 表名 in ("函数表", "方法表", "库成员表", "参数表", "异常表",
+                 "模块表", "关键词表"):
+        表 = getattr(核, 表名, None)
+        if not isinstance(表, dict):
+            continue
+        for 中文, 英文 in 表.items():
+            if not isinstance(英文, str) or not 英文.isidentifier():
+                continue
+            旧 = 出.get(英文)
+            if 旧 is None or len(中文) < len(旧):
+                出[英文] = 中文
+    return 出
+
+
+#: **英文 → 中文**的建议名表。
+#:
+#: 由「手工译名」+「从正向表派生」合并而成 ——
+#: 这样 `核补语言` 给的建议和 `核.py` 里实际能用的名字**永远一致**。
+#: 以前只手工维护 140 条，于是 `核整数` 能用但 `核补语言 int`
+#: 却说「起不出来」，两张表口径分裂。
+常用译名 = dict(_从正向表派生())
+常用译名.update(手工译名)
 
 
 def 建议名(英文名, 表名):

@@ -1,7 +1,7 @@
 name: 回归测试
 
 # 为什么要有这个文件：
-# 仓库里有 30 套测试、全量跑一遍只要 ~70 秒，但此前没有任何自动化的
+# 仓库里有 43 套测试、全量跑一遍约 60 秒，但此前没有任何自动化的
 # 入口 —— 全靠人记得在本地敲 `py -3 测试/跑全部.py`。
 # 一次「我记得跑过了」就可能把没验证的改动推上 main。
 #
@@ -64,6 +64,53 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: regression-log
+          path: |
+            **/*.log
+            **/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # —— 真实平台（不带 offscreen）——
+  #
+  # 离屏和真实平台**行为不同**：离屏不建真实窗口，布局计算走默认值；
+  # 真实平台才拿到真正的屏幕尺寸、DPI、字体度量。
+  # 0.3.0 之前就抓到过一条「离屏通过、真实平台失败」的断言
+  # （窗口宽度相关），所以两条都要跑。
+  #
+  # GitHub 的 windows runner 是**有桌面会话的**（不是纯无头），
+  # Qt 的 windows 平台插件能起来 —— 上一版注释里写「runner 是无头的」
+  # 是错的，这里更正。
+  #
+  # 两条 job 并行，总耗时不变（各约 1~2 分钟）。
+  regression-real-platform:
+    name: 全量回归（真实平台）
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: 跑全量回归（真实平台）
+        # **故意不设 QT_QPA_PLATFORM** —— 走真实的 windows 平台插件。
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
+        run: python -u 测试/跑全部.py
+
+      - name: 失败时留个日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-log-real
           path: |
             **/*.log
             **/*.txt

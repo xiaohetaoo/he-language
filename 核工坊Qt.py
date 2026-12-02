@@ -4670,7 +4670,89 @@ def 装中文翻译(应用):
     return getattr(装中文翻译, "_已装", False)
 
 
+def _找本机site包():
+    """找本机 Python 的 site-packages → [路径, …]。
+
+    打包成单文件 exe 之后，`sys.executable` 指向 exe 自己，
+    拿不到真正的 Python。所以依次试：
+    1. 系统 Python（`py -3` / `python`）问它要
+    2. 常见安装路径
+
+    拿不到就返回空 —— 这条是**锦上添花**，不能因为它让界面起不来。
+    """
+    出 = []
+
+    def 加(路径):
+        # 只判断「存在且没重复」—— **不要**过滤「已在 sys.path 里」的。
+        # 源码模式下本机 site-packages 本来就在 sys.path 里，
+        # 过滤掉会让这个函数永远返回空，没法验证它到底找没找到。
+        # 是否已在 sys.path，交给调用方（_装外部site包）判断。
+        if 路径 and os.path.isdir(路径) and 路径 not in 出:
+            出.append(路径)
+
+    # ① 问系统 Python（最准 —— 版本、位置都对）
+    for 命令 in (["py", "-3", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"],
+                 ["python", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"],
+                 ["python3", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"]):
+        try:
+            结果 = subprocess.run(命令, capture_output=True, text=True,
+                                  timeout=10, encoding="utf-8",
+                                  errors="replace")
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if 结果.returncode == 0:
+            路径 = (结果.stdout or "").strip()
+            if 路径 and os.path.isdir(路径):
+                加(路径)
+                break
+
+    # ② 常见安装路径兜底（按当前 Python 版本拼）
+    版 = "Python%d%d" % (sys.version_info[0], sys.version_info[1])
+    候选们 = [
+        os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                     "Programs", "Python", 版, "Lib", "site-packages"),
+        os.path.join(os.environ.get("PROGRAMFILES", ""), 版, "Lib", "site-packages"),
+        "C:\\" + 版 + "\\Lib\\site-packages",
+    ]
+    # 用户级（`pip install --user` 装的位置）
+    候选们.append(os.path.join(
+        os.environ.get("APPDATA", ""), "Python", 版, "site-packages"))
+    for 路径 in 候选们:
+        加(路径)
+    return 出
+
+
+def _装外部site包():
+    """把本机 site-packages 加进 `sys.path`（A-4）。
+
+    只在**打包版**里做 —— 源码运行时本来就能 import 本机的库。
+    判断依据：`getattr(sys, "frozen", False)`（PyInstaller 会设它）。
+
+    为什么需要这一步：单文件 exe 不含 site-packages，用户在界面里
+    `import requests` 会 ModuleNotFoundError，而源码跑没问题 ——
+    这种「换个方式运行就不行」的差异最让人困惑。
+    """
+    if not getattr(sys, "frozen", False):
+        return []
+    加进来的 = []
+    for 路径 in _找本机site包():
+        if 路径 in sys.path:
+            continue
+        sys.path.append(路径)      # 用 append：让 exe 自带的优先
+        加进来的.append(路径)
+    return 加进来的
+
+
 def 启动(参数=None):
+    # **打包版**：把本机 site-packages 加进 sys.path（A-4）。
+    # 单文件 exe 不含 numpy / requests 那些库，用户在界面里 import 会
+    # ModuleNotFoundError，而源码跑没问题 —— 这种「换个方式运行就不行」
+    # 的差异最让人困惑。用的是用户自己机器上装的那份，体积不变。
+    外部包 = _装外部site包()
+    if 外部包:
+        # 控制台里说一句（--console 打包时能看到；windowed 版看不到，无妨）
+        print("已挂载本机 Python 库：%s" % "；".join(外部包))
+
     应用 = QApplication.instance() or QApplication(sys.argv)
     应用.setApplicationName("核工坊")
     装中文翻译(应用)
