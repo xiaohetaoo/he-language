@@ -53,16 +53,12 @@ def 隐藏标题栏(根窗口):
         user32 = ctypes.WinDLL("user32")
         user32.GetParent.argtypes = [wintypes.HWND]
         user32.GetParent.restype = wintypes.HWND
-        if ctypes.sizeof(ctypes.c_void_p) == 8:
-            user32.GetWindowLongW.restype = ctypes.c_long
-            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-            user32.SetWindowLongW.restype = ctypes.c_long
-            user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-        else:
-            user32.GetWindowLongW.restype = ctypes.c_long
-            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-            user32.SetWindowLongW.restype = ctypes.c_long
-            user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        # 32 位 / 64 位都用 GetWindowLongW：窗口样式本身就是 32 位量，
+        # 用 ...LongPtrW 反而要按指针宽度转换，没必要。
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetWindowLongW.restype = ctypes.c_long
+        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
 
         根窗口.update_idletasks()
         hwnd = user32.GetParent(根窗口.winfo_id()) or 根窗口.winfo_id()

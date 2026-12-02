@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """包管理器回归：安装、导入、卸载、索引、以及几道安全防线。
 
-**全程离线** —— 用 `file://` 和本地路径当下��源，不联网。
+**全程离线** —— 用 `file://` 和本地路径当下载源，不联网。
 真联网的安装路径靠 `核.urllib` 那条（用标准库 urllib），
 但回归测试不能依赖网络 —— CI 上没网、被墙、限速都会让测试假红。
 
 用法：python 测试/查包管理器.py
 """
-import io
 import json
 import os
 import shutil
@@ -150,6 +149,26 @@ print("--- 卸载 ---")
 好, 说明 = 包管理器.卸("没装过的东西")
 检(not 好, "卸没装过的会明确说没装过：%s" % 说明)
 
+# 目录删不掉时不能「假卸载」：rmtree(ignore_errors=True) 会把失败吞掉，
+# 以前照样抹掉记录、回一句「已卸掉」—— 文件还在库里，`核导入` 仍然成功，
+# 而 `核 列表` 里已经没有它了，两处口径对不上。
+_占名 = "占位包"
+_占点 = os.path.join(库目录, _占名)
+包管理器._确保目录(_占点)
+包管理器.写记录(dict(包管理器.读记录(), **{_占名: {"版本": "1.0.0"}}))
+_锁 = open(os.path.join(_占点, "锁.txt"), "w")
+_锁.write("占住")
+_锁.flush()
+好, 说明 = 包管理器.卸(_占名)
+检(not 好 and "删不掉" in 说明, "目录被占用时明确报失败：%s" % 说明.split("\n")[0])
+检(_占名 in 包管理器.读记录(), "删不掉时记录**不能**被抹掉")
+检(os.path.isdir(_占点), "删不掉时目录当然还在")
+_锁.close()
+好, 说明 = 包管理器.卸(_占名)
+检(好, "放开占用后能正常卸掉：%s" % 说明)
+检(not os.path.isdir(_占点) and _占名 not in 包管理器.读记录(),
+   "卸掉之后目录与记录一起清干净")
+
 
 # ---------------------------------------------------------------------------
 print("--- 安全：zip 路径穿越（zip slip）---")
@@ -177,6 +196,22 @@ try:
 except ValueError:
     检(True, "绝对路径条目被拒绝")
 
+# Windows 上不能当文件名的字符：`名字:流名` 是 NTFS 备用数据流
+# （解出来是个资源管理器里看不见的文件），`*` `?` 之类写入必失败。
+# Linux 上打的包偶尔真的带这些字符，整包拒掉比解一半炸掉清楚。
+for _坏名 in ("b:hide", "带*星.xht", "带?问.xht", "带|竖.xht", "带<尖>.xht"):
+    检(not 包管理器._安全名(_坏名), "不合法文件名被拒：%s" % _坏名)
+检(包管理器._安全名("包/子/正常.xht"), "正常嵌套文件名仍然安全")
+恶意3 = os.path.join(工作区, "恶意3.zip")
+with zipfile.ZipFile(恶意3, "w") as z:
+    z.writestr("甲.txt", "x")
+    z.writestr("b:hide", "隐藏")
+try:
+    包管理器.解包(恶意3, os.path.join(工作区, "解包目标3"))
+    检(False, "带备用数据流的 zip 应该被拒绝（却解开了）")
+except ValueError as e:
+    检("不安全的路径" in str(e), "带备用数据流的 zip 被拒绝")
+
 
 # ---------------------------------------------------------------------------
 print("--- 安全：校验对不上就不装 ---")
@@ -186,8 +221,17 @@ with open(错索引, "w", encoding="utf-8", newline="\n") as f:
         "版本": "1.0.0", "下载地址": 包A,
         "校验": "sha256:" + "0" * 64,
     }}}, f, ensure_ascii=False)
+import glob as _glob  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+
+_装前残留 = set(_glob.glob(os.path.join(_tempfile.gettempdir(), "核安装_*.zip")))
 好, 说明 = 包管理器.装("数学工具", 索引文件=错索引)
 检(not 好 and "校验" in 说明, "校验对不上时拒绝安装：%s" % 说明.split("\n")[0])
+# 校验失败也不能在 %TEMP% 里留下下载来的 zip ——
+# 这条早退路径以前绕过了删中间文件的 finally，每失败一次漏一个。
+_装后残留 = set(_glob.glob(os.path.join(_tempfile.gettempdir(), "核安装_*.zip")))
+_新残留 = sorted(os.path.basename(x) for x in _装后残留 - _装前残留)
+检(not _新残留, "校验失败后不留 核安装_*.zip（新增残留：%s）" % (_新残留[:3] or []))
 
 # 校验对得上时装得上
 对索引 = os.path.join(工作区, "对索引.json")
@@ -307,6 +351,14 @@ print("--- 核安装 --pip（不真装，只验参数解析与报错路径）---
 # 真装包会联网、会改用户环境 —— 回归测试不能干这个。
 # 这里只验：参数被认出来、pip 不存在时有中文提示、装不存在的包会报错。
 环境3 = dict(环境)
+# **回归测试绝不能装包**：以前这条会真的跑 `pip install numpy` ——
+# 在没装 numpy 的机器上就等于「跑一次测试，偷偷改了用户环境」（还可能联网）。
+# 加 PIP_NO_INDEX=1 之后 pip 不联网、不下载：
+#   · 已装过 → 「Requirement already satisfied」，退出码 0
+#   · 没装过 → 「Could not find a version」，退出码非 0
+# 两条都很快，且**绝不会**往 site-packages 里写东西。
+环境3["PIP_NO_INDEX"] = "1"
+环境3["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
 p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "安装",
                     "--帮助"],
                    capture_output=True, text=True, encoding="utf-8",
@@ -323,6 +375,24 @@ p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "安装",
 检("--pip" not in 出 or "已装好" in 出 or "pip 装不上" in 出
    or "找不到 pip" in 出,
    "核安装 --pip 走的是 pip 这条路（输出：%r）" % 出.strip().split("\n")[0][:80])
+
+# 标准库不能被当成 PyPI 包去装：`核 安装 re --pip` 以前真的跑 pip，
+# 报的是英文的「Could not find a version…」，用户会当成网络问题。
+# 现在在 装PyPI 入口直接拦住，一句「是标准库，不用装」。
+p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "安装",
+                    "re", "--pip"],
+                   capture_output=True, text=True, encoding="utf-8",
+                   env=环境3, cwd=工作区, timeout=120)
+出 = (p.stdout or "") + (p.stderr or "")
+检("标准库" in 出 and "Could not find" not in 出,
+   "核安装 re --pip 不跑 pip，直接说是标准库（输出：%r）"
+   % 出.strip().split("\n")[0][:80])
+
+好, 说明 = 包管理器.装PyPI("json")
+检(not 好 and "标准库" in 说明,
+   "装PyPI 拦标准库（返回 %r）" % (说明.strip().split("\n")[0][:60]))
+好, 说明 = 包管理器.装PyPI("csv")
+检(not 好 and "标准库" in 说明, "装PyPI 也拦 csv（以前漏判）")
 
 p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "卸载",
                     "--帮助"],
@@ -352,6 +422,117 @@ with open(归档脚本, encoding="utf-8") as f:
 
 
 # ---------------------------------------------------------------------------
+print("--- 包名不能当目录用（否则能删到库目录外面）---")
+# 包名会拼成 `库目录/包名`，然后被覆盖、被 rmtree。
+# 坏的包名有两处来源：命令行，和项目里的 `核依赖.txt`
+# （那是别人随项目给的、用户会直接 `核 安装 --依赖` 的文件）。
+检(not 包管理器.安全包名(".."), "「..」被拒")
+检(not 包管理器.安全包名("../文档"), "「../文档」被拒")
+检(not 包管理器.安全包名("甲/乙"), "带斜杠被拒")
+检(not 包管理器.安全包名("C:\\Windows"), "带盘符被拒")
+检(not 包管理器.安全包名("CON"), "Windows 设备名被拒")
+检(包管理器.安全包名("数学工具"), "正常中文包名放行")
+好, 说明 = 包管理器.卸("..")
+检(not 好 and "不能当文件夹名用" in 说明, "卸载「..」被拒：%s" % 说明)
+检(os.path.isdir(工作区), "卸载「..」没有把上级目录删掉")
+好, 说明 = 包管理器.卸("../工作区")
+检(not 好, "卸载带路径的包名被拒")
+# pip 会把 -y / -r 这类当成自己的选项：包名以 - 开头必须拒，否则手滑就能
+# 让 pip 去读 requirements 文件、或换个索引源。
+好, 说明 = 包管理器.卸PyPI("-y")
+检(not 好 and "不能为空" in 说明, "pip 卸载拒收以 - 开头的包名：%s" % 说明[:60])
+好, 说明 = 包管理器.装PyPI("-r")
+检(not 好 and "以 - 开头" in 说明, "pip 安装拒收以 - 开头的包名：%s" % 说明[:60])
+
+
+# ---------------------------------------------------------------------------
+print("--- 安装不留中间文件 ---")
+# 下载/复制到 %TEMP% 的 zip 必须装完就删 —— 以前每装一次留一个
+# `核安装_xxxxxx.zip`，永远没人清（约定第三条：临时文件不留）。
+包目录 = os.path.join(工作区, "临时包")
+os.makedirs(包目录, exist_ok=True)
+zip路径 = os.path.join(包目录, "数学工具.zip")
+with zipfile.ZipFile(zip路径, "w") as z:
+    z.writestr("数学工具.xht", "核定义 平方(甲):\n    核返回 甲 * 甲\n")
+装前 = set(os.listdir(tempfile.gettempdir()))
+好, 说明 = 包管理器.装("数学工具", 本地=zip路径)
+装后 = set(os.listdir(tempfile.gettempdir()))
+残留 = [名 for 名 in (装后 - 装前) if 名.startswith("核安装_")]
+检(好, "本地 zip 装得上：%s" % 说明.split("\n")[0])
+检(not 残留, "装完不留 核安装_*.zip（残留：%s）" % 残留[:3])
+
+print()
+print("== zip 里套了一层同名目录时，装完不能变成 包/包/ ==")
+# 用户最常见的打包动作：右键把整个包文件夹压缩。解出来是 `工具/工具/__init__.xht`，
+# 原样搬过去会变成 库目录/工具/工具/…，导入时报「不是包」，而界面显示装好了。
+套层 = os.path.join(包目录, "工具.zip")
+with zipfile.ZipFile(套层, "w") as z:
+    z.writestr("工具/__init__.xht", "核定义 打招呼():\n    核返回 \"你好\"\n")
+    z.writestr("工具/子.xht", "核定义 加倍(甲):\n    核返回 甲 * 2\n")
+好, 说明 = 包管理器.装("工具", 本地=套层)
+_落 = os.path.join(库目录, "工具")
+检(好 and os.path.isfile(os.path.join(_落, "__init__.xht")),
+   "套层 zip 装完是 库/工具/__init__.xht（不是 库/工具/工具）：%s"
+   % (os.listdir(_落) if os.path.isdir(_落) else "目录不存在"))
+检(not os.path.isdir(os.path.join(_落, "工具")),
+   "没有多出一层同名目录")
+包管理器.卸("工具")
+
+print()
+print("== 库目录里同名位置是个文件时，仍能装成目录 ==")
+# 0.2 时期允许单文件包 `库/名字.xht`，手工也常有人往库里丢个叫 `工具` 的文件。
+# 目录 os.replace 到文件在 Windows 上会报 WinError，装第二次直接失败。
+_同名 = os.path.join(库目录, "占用名")
+with open(_同名, "w", encoding="utf-8") as f:
+    f.write("核定义 旧(): 核返回 1\n")
+好, 说明 = 包管理器.装("占用名", 本地=套层)
+检(好 and os.path.isdir(_同名) and os.path.isfile(os.path.join(_同名, "__init__.xht")),
+   "同名文件被换成了包目录：%s" % 说明.split("\n")[0])
+检(not os.path.exists(_同名 + ".旧"), "装完不留 .旧 备份")
+包管理器.卸("占用名")
+
+print()
+print("== 装进来的包能按「包.子模块」导入 ==")
+# 布局是 库目录/包名/包名.xht + 库目录/包名/子模块.xht。
+# 以前 加载器 没有 is_package，importlib 不给包挂 __path__ ——
+# `核导入 数学工具.高级` 直接报 '数学工具' is not a package，
+# 包目录里躺着的 高级.xht 一辈子导入不到。
+import 核  # noqa: E402
+
+_包目录 = os.path.join(库目录, "数学工具")
+_子模块 = os.path.join(_包目录, "高级.xht")
+if os.path.isdir(_包目录):
+    # 包目录里补一个子模块（zip 里只有入口 数学工具.xht）
+    with open(_子模块, "w", encoding="utf-8") as _f:
+        _f.write("核定义 立方(甲):\n    核返回 甲 * 甲 * 甲\n")
+    _源 = "核导入 数学工具.高级\n核说(数学工具.高级.立方(2))\n"
+    _文件 = os.path.join(工作区, "用子模块.xht")
+    with open(_文件, "w", encoding="utf-8") as _f:
+        _f.write(_源)
+    _码 = subprocess.run(
+        [sys.executable, os.path.join(根目录, "核.py"), _文件],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+        env=dict(os.environ, 核语言_库目录=库目录, PYTHONIOENCODING="utf-8"),
+    )
+    检(_码.returncode == 0 and "8" in _码.stdout,
+       "包.子模块 能导入并调用（码=%d，出=%r，错=%r）"
+       % (_码.returncode, _码.stdout[-80:], _码.stderr[-120:]))
+else:
+    检(False, "装完没有包目录（实际 %r）" % os.listdir(库目录))
+
+
+# ---------------------------------------------------------------------------
+print()
+print("== 版本号再离谱也不能让装依赖崩掉 ==")
+# `核依赖.txt` 是手写文件，粘进一串几千位的数字完全可能。Python 3.11 起
+# int() 超过 4300 位会抛 ValueError —— 以前 比较版本 直接崩，
+# 整个「装依赖」跟着失败，而报错里只有一句「安装失败：Exceeds the limit…」。
+import 依赖声明  # noqa: E402
+
+检(依赖声明.比较版本("9" * 5000, "1.0") == 1, "5000 位版本号能正常比较")
+检(依赖声明.比较版本("1.0.0", "1.0") == 0, "1.0.0 与 1.0 相同")
+检(依赖声明.比较版本("1.10", "1.9") == 1, "1.10 大于 1.9（按数字比）")
+
 shutil.rmtree(库目录, ignore_errors=True)
 shutil.rmtree(工作区, ignore_errors=True)
 shutil.rmtree(别目录, ignore_errors=True)

@@ -144,5 +144,13 @@ ok, 实, 换, 错 = 核.写源码文件(p8目录, "核说(1)\n")
 检(not os.path.exists(p8目录 + ".核工坊.tmp"), "失败后不留临时文件")
 
 print()
+print("-- 转译产物恒为 LF（不把 \\r 带进译文）--")
+_源 = "核若 核对:\r\n    核说(1)\r\n核否则:\r\n    核略过\r\n"
+_译 = 核.转译(_源)
+检("\r" not in _译, "译文里没有 CR（%r）" % _译[:40])
+检(len(_译.splitlines()) == len(_源.splitlines()), "行数不变")
+compile(_译, "<测>", "exec")
+
+print()
 print("行尾保真：%d 处问题" % len(坏))
 sys.exit(1 if 坏 else 0)

@@ -15,6 +15,7 @@
 """
 
 import codeop
+import functools
 import os
 import re
 import sys
@@ -970,25 +971,32 @@ def 是核核注释(s, i):
 
 
 def 规范化源码(s):
-    """代码区全角→半角；字符串内容与注释内容保持原样。"""
+    """代码区全角→半角、行首 Tab→4 空格；字符串内容与注释内容保持原样。"""
     结果 = []
     i, n = 0, len(s)
+    # 这一行到目前为止还全是空白（也就是还处在「行首缩进」里）。
+    # 只有行首的 Tab 需要折成空格：缩进才是 Tab 有歧义的地方，
+    # 语句中间那个 Tab 只是普通空白，Python 两种都认。
+    在行首空白 = True
     while i < n:
         c = s[i]
         if c == "\n":
             结果.append(c)
+            在行首空白 = True
             i += 1
             continue
         if c == "#":
             j = s.find("\n", i)
             j = n if j < 0 else j
             结果.append(s[i:j])
+            在行首空白 = False
             i = j
             continue
         if s.startswith("核核", i) and 是核核注释(s, i):
             j = s.find("\n", i)
             j = n if j < 0 else j
             结果.append(s[i:j])
+            在行首空白 = False
             i = j
             continue
 
@@ -1113,10 +1121,47 @@ def 规范化源码(s):
             if 找到收尾 and k < n:
                 结果.append(出引号)
                 k += len(引号)
+            在行首空白 = False
             i = k
             continue
 
+        # **全角空格折成两个半角空格**（本轮修）。
+        #
+        # NFKC 把 U+3000 折成**一个** ASCII 空格，于是「一个全角空格」在屏幕上
+        # 占两列（编辑器 `编辑器.缩进数()` 也是按 2 列算的），转译出来的 Python
+        # 却只缩进了一列 —— 三处口径里只有转译器是 1。后果很具体：
+        #
+        #     核若 1:
+        #     \u3000\u3000核说(1)      ← 屏幕上比上一行深 4 列
+        #         核说(2)              ← 4 个半角空格，屏幕上一模一样深
+        #
+        # 屏幕上「一样深」的两行，翻译后是 2 空格 vs 4 空格 → unexpected indent，
+        # 用户对着屏幕怎么也看不出哪里错了。折成 2 个之后，屏幕宽度、
+        # 折叠判定、Python 缩进三者终于一致（「全角 = 两个半角」）。
+        #
+        # 只影响**代码区**：字符串与注释在上面就整段原样跳过了。
+        if c == "\u3000" and nc == " ":
+            nc = "  "
+        # **行首的制表符折成 4 个空格**（本轮修）——和上面全角空格同一条道理：
+        #
+        # 编辑器把 Tab 按「制表宽」显示（默认 4 列，见 编辑器.设置字体 里的
+        # setTabStopDistance），而 Python 解析行首 Tab 时是按 **8 列**算的。
+        # 于是用户在编辑器里做出来的对齐，Python 眼里并不对齐：
+        #
+        #     核定义 f()：
+        #     \t核说(1)          ← 屏幕 4 列，Python 8 列
+        #     核说(0)            ← 和上面「看起来」同深
+        # → unindent does not match any outer indentation level，
+        #   而屏幕上一点毛病都看不出来。
+        #
+        # 折成 4 个空格之后，「屏幕宽度 / 折叠判定 / Python 缩进」三处
+        # 又以默认制表宽 4 对齐了（与全角空格折成 2 是同一套口径）。
+        # 只折**行首**：语句中间的 Tab 是普通空白，折了也没意义。
+        if c == "\t" and 在行首空白:
+            nc = "    "
         结果.append(nc)
+        if nc.strip():
+            在行首空白 = False
         i += 1
     return "".join(结果)
 
@@ -1542,6 +1587,19 @@ def 扫描行(s, 起始引号=None):
 
     返回 (字符串区间列表, 注释起点或 -1, 未闭合的三引号或 None)。
     """
+    # 同一行在一次高亮里会被问五遍（块头判定、括号配对、异常名、块尾、
+    # 缩进线各调一次），而 扫描行 是逐字符 Python 循环：粘贴进来的
+    # 200K 单行文件每遍都要扫完，实测一次 rehighlight 0.7 秒。
+    # 按 (行文本, 起始引号) 缓存结果 —— 字符串哈希在 C 层做，几十微秒。
+    # 返回**拷贝**的区间列表：调用方有的会 append / 排序，
+    # 共享同一个 list 会把缓存带坏。
+    区间, 注释起, 未闭合 = _扫描行缓存(s, 起始引号)
+    return list(区间), 注释起, 未闭合
+
+
+@functools.lru_cache(maxsize=1024)
+def _扫描行缓存(s, 起始引号):
+    """`扫描行` 的缓存内核，语义与返回值完全同 `扫描行`（私有）。"""
     区间 = []
     i, n = 0, len(s)
     if 起始引号:
@@ -1972,7 +2030,7 @@ class 转译器:
         扩认复合赋值对它没有副作用：`核尾=` 这种仍然只命中纯 `=`。
         """
         k = j
-        while k < len(s) and s[k] in " \t\r":
+        while k < len(s) and s[k] in " \t\r\u3000":
             k += 1
         if s.startswith("==", k) or s.startswith("=>", k):
             return False
@@ -1985,7 +2043,7 @@ class 转译器:
         用来认出 `核数学库.核正弦` 里点号前那一段模块名。
         """
         k = j
-        while k < len(s) and s[k] in " \t\r":
+        while k < len(s) and s[k] in " \t\r\u3000":
             k += 1
         return k < len(s) and s[k] == "."
 
@@ -2223,7 +2281,7 @@ class 转译器:
 
         是 → 它是「我自己的东西」（变量/参数/类体属性），
         点号右边就是它的成员，不该按库成员译。
-        否 → 左边是个模块，��边就是模块的成员，照译。
+        否 → 左边是个模块，右边就是模块的成员，照译。
 
         只在属性段（`上一个是点`）才有意义。
         """
@@ -2716,6 +2774,37 @@ def 只由左值字符组成(前缀):
     return bool(前缀)
 
 
+def _抹掉串与注释(行文, 串区, 注释起):
+    """把字符串内容与注释**换成空格**，长度和位置都不变。
+
+    给「跨行取参数」用：拼起来的签名要再交给 `_取参数段` 切，
+    而那里的 `受保护(位置)` 只认**当前这一行**的串区；拼上后面几行后，
+    位置已经对不上任何一行了。与其让 受保护 形同虚设（字符串里的
+    `,` `(` 会被当成真的分隔符），不如先把串和注释抹成空格再拼。
+    """
+    出 = list(行文)
+    for 起, 止 in 串区:
+        for k in range(起, min(止, len(出))):
+            出[k] = " "
+    if 注释起 is not None and 注释起 >= 0:
+        for k in range(注释起, len(出)):
+            出[k] = " "
+    return "".join(出)
+
+
+def _括号净增量(行文, 受保护):
+    """这一行让括号深度净增多少（串和注释里的括号不算）。"""
+    开 = 闭 = 0
+    for k, c in enumerate(行文):
+        if 受保护(k):
+            continue
+        if c in "([{":
+            开 += 1
+        elif c in ")]}":
+            闭 += 1
+    return 开 - 闭
+
+
 def _取参数段(行文, 起点, 受保护):
     """取出 `核定义 名(...)` 参数表里**顶层逗号**分开的那几段。
 
@@ -2917,13 +3006,30 @@ def 扫绑定名(s, 记行号=False):
     绑定 = set()
     名字行号 = {}      # 名字 → 它在哪些行被绑定（只在 记行号 时填）
     起始引号 = None
-    for 行号, 行文 in enumerate(s.split("\n"), 1):
+    行集 = s.split("\n")
+    # 跨行括号深度：>0 说明这一行是上一条语句的**续行**。
+    # 续行里的 `名字 = …` 不是赋值（那是关键字实参 / dict 的键）：
+    #     核说(打印(
+    #         核正弦=1,        ← 关键字实参，不是绑定
+    #     ))
+    # 以前每行独立判断，把它当成「赋值左边」收进绑定集，于是文件里所有
+    # 裸名 `核正弦` 都不再译成 sin —— 运行时报「核正弦 未定义」，
+    # 提示还指不出原因。续行整行跳过，比逐条判据都稳。
+    括号深 = 0
+    for 行号, 行文 in enumerate(行集, 1):
         串区, 注释起, 起始引号 = 扫描行(行文, 起始引号)
 
         def 受保护(位置, _串区=串区, _注释起=注释起):
             if any(起 <= 位置 < 止 for 起, 止 in _串区):
                 return True
             return _注释起 is not None and _注释起 >= 0 and 位置 >= _注释起
+
+        if 括号深 > 0:
+            # 续行：不做任何绑定识别，只更新括号深度
+            括号深 += _括号净增量(行文, 受保护)
+            if 括号深 < 0:
+                括号深 = 0
+            continue
 
         def 绑(名):
             绑定.add(名)
@@ -2971,15 +3077,36 @@ def 扫绑定名(s, 记行号=False):
                     # 模块级那个 `核正弦` 就被参数那个带偏了
                     # （表现为「参数叫 核正弦，模块级那个也保留中文」）。
                     #
-                    # 函数体第一行 = 函数头那一行的**下一行**。
-                    _参数行 = 行号 + 1
-                    for 段 in _取参数段(行文, 起点, 受保护):
+                    # 函数体第一行 = 函数头最后一行（签名可能跨行）的下一行。
+                    _末行 = 行号
+                    参数文 = _抹掉串与注释(行文, 串区, 注释起)
+                    # **多行签名**（0.3.2 补）：本行括号没配平时，把后续行接上
+                    # 再切参数。以前只看本行，`核定义 f(\n 核正弦,\n):` 这种
+                    # 写法一个参数都收不到 —— 参数名会被当成库成员译掉
+                    # （核余弦 → cos），调用侧的 `f(核余弦=1)` 却保留中文，
+                    # 运行时报 unexpected keyword argument。
+                    深 = 参数文.count("(") - 参数文.count(")")
+                    后行 = 行号          # 行集是 0 起的：行号 行 就是行集[行号]
+                    后续引号 = 起始引号
+                    while 深 > 0 and 后行 < len(行集):
+                        后文 = 行集[后行]
+                        后行 += 1
+                        _末行 = 后行      # 行集[后行-1] 的行号就是 后行
+                        后串区, 后注释起, 后续引号 = 扫描行(后文, 后续引号)
+                        抹后 = _抹掉串与注释(后文, 后串区, 后注释起)
+                        参数文 += "\n" + 抹后
+                        深 += 抹后.count("(") - 抹后.count(")")
+                    _参数行 = _末行 + 1
+                    # 串和注释已经抹成空格，受保护 传个恒假即可
+                    for 段 in _取参数段(参数文, 起点, lambda _位: False):
                         段 = 段.strip()
                         段 = 段.split("=")[0].strip()  # 默认值参数
                         段 = 段.split(":")[0].strip()  # 注解参数
                         段 = 段.lstrip("*")  # *args / **kwargs
-                        位 = 行文.find(段, 起点)
-                        if 段 and 段.isidentifier() and 位 >= 0 and not 受保护(位):
+                        # 位置要在**拼起来的签名**里找：多行签名时后面几行
+                        # 不在 行文 里，拿 行文.find 永远 -1，参数全被跳过。
+                        位 = 参数文.find(段, 起点)
+                        if 段 and 段.isidentifier() and 位 >= 0:
                             绑定.add(段)
                             if 记行号:
                                 名字行号.setdefault(段, set()).add(_参数行)
@@ -3075,6 +3202,10 @@ def 扫绑定名(s, 记行号=False):
                     continue
                 i += 1
             语句起 = 语句止 + 1
+        # 本行处理完，累计括号深度（续行判断要用）
+        括号深 += _括号净增量(行文, 受保护)
+        if 括号深 < 0:
+            括号深 = 0
     if 记行号:
         return 绑定, 名字行号
     return 绑定
@@ -3222,13 +3353,28 @@ def _补一行异常括号(行文, 串区, 注释起):
     return 行文[:起点] + 左空 + "(" + 中间 + ")" + 右空 + 段[插点:] + 行文[止:]
 
 
-class 语法错误(Exception):
-    """核语言层面的语法错误（比 Python 的 SyntaxError 更早、更中文）。"""
+class 语法错误(SyntaxError):
+    """核语言层面的语法错误（比 Python 的 SyntaxError 更早、更中文）。
+
+    **必须继承 SyntaxError**：调用方（运行/检查/编译exe/编辑器）都用
+    `except SyntaxError` 接编译错误。以前这里继承的是 Exception，
+    于是 `核抛出 A, B` 这种在**转译阶段**就判出来的错误会一路穿出去，
+    用户看到的是 `Traceback (most recent call last): File 核.py line …`
+    —— 明明是最普通的手误，却像内核崩了。
+    """
 
     def __init__(self, 消息, 行=None):
         self.消息 = 消息
-        self.行 = 行
-        Exception.__init__(self, 消息)
+        SyntaxError.__init__(self, 消息)
+        # SyntaxError 自己的 lineno 供按行高亮的调用方使用；
+        # 没有行号时保持 None（Python 默认就是 None）。
+        if 行 is not None:
+            self.lineno = 行
+
+    def __str__(self):
+        # SyntaxError 设了 lineno 之后 __str__ 会在末尾追加 " (line 1)"，
+        # 而消息本身第一句就是「第 1 行：…」—— 重复且像调试信息。
+        return self.消息
 
 
 def _找并列抛出(行文, 串区, 注释起):
@@ -3339,8 +3485,17 @@ def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=No
     看不到外面的赋值，于是 `核正弦 = 5` 之后写 `核"{核正弦}"`
     会被译成 `f"{sin}"`，运行时报 NameError（P1-8）。
     """
-    if 源码.startswith("﻿"):
+    # 这里写 `"\ufeff"` 而不是直接粘一个 BOM 字符：粘进去的那个字在编辑器里
+    # **完全看不见**，肉眼无法确认它还在不在，任何一次格式化/复制都可能把它吃掉。
+    if 源码.startswith("\ufeff"):
         源码 = 源码[1:]
+    # 行尾统一成 \n。Python 自己三种行尾都认，但转译过程中 补异常括号
+    # 是**按 "\n" 切行再拼回去**的 —— CRLF 的 "\r" 会留在每一行末尾，
+    # 转译产物于是混着 CRLF，`核 转译` 输出与 diff 都多出无意义的行尾噪声。
+    # 统一之后产物恒为 LF；转换不改变行数（\r\n 算一个换行），
+    # 报错行号仍与原文一一对应。
+    if "\r" in 源码:
+        源码 = 源码.replace("\r\n", "\n").replace("\r", "\n")
     规范 = 规范化源码(源码)
     # **`核抛出 A, B` 先拒绝掉**（必须在 补异常括号 之前 ——
     # 补完括号就变成 `核抛出 (A, B)`，那时查不出来）。
@@ -3379,6 +3534,70 @@ def 转译(源码, 文件名="<源码>", 报告=None, 行=1, 列=1, 绑定名=No
 读编码顺序 = ("utf-8-sig", "utf-8", "gbk", "gb18030")
 
 
+def _保存失败说明(错误, 路径):
+    """把「保存失败」底下的 OSError 翻成一句人话。
+
+    以前一律 `"保存失败：%s" % e`，用户看到的是
+    `[WinError 5] 拒绝访问。: 'D:\\…\\a.xht.核工坊.tmp' -> 'D:\\…\\a.xht'`
+    —— 那串临时文件名和英文 Errno 对他没有任何用处，他需要知道的是
+    「为什么写不进去、我该关掉什么」。按 errno 分类给结论。
+    """
+    import errno as _errno
+
+    号 = getattr(错误, "errno", None)
+    if 号 in (_errno.EACCES, _errno.EPERM):
+        return (
+            "保存失败：「%s」写不进去 —— 文件是只读的，或者正被别的程序"
+            "占用（开着它的编辑器/预览器/杀毒扫描）。\n"
+            "        先关掉占用它的程序；只读的话在文件属性里去掉「只读」。"
+            % 路径
+        )
+    if 号 == _errno.ENOSPC:
+        return "保存失败：磁盘空间不够了，腾出空间再存（%s）。" % 路径
+    if 号 == _errno.EROFS:
+        return "保存失败：「%s」在只读磁盘/光盘上，写不进去。" % 路径
+    if 号 in (_errno.EBUSY, _errno.ETXTBSY):
+        return "保存失败：「%s」正被占用，关掉那个程序再存。" % 路径
+    if 号 in (_errno.ENOENT, _errno.ENOTDIR):
+        return "保存失败：「%s」所在的文件夹不见了（被删掉或移走了）。" % 路径
+    if 号 in (_errno.EISDIR,):
+        return "保存失败：「%s」是文件夹，不能当文件名用。" % 路径
+    if 号 in (_errno.ENAMETOOLONG,):
+        return "保存失败：文件名太长，换个短一点的名字（%s）。" % 路径
+    return "保存失败：%s" % 错误
+
+
+def 读失败说明(错误, 路径):
+    """把读取失败的 OSError/解码错误翻成一句中文（单行，给状态栏用）。
+
+    打开文件失败最常看到的两种原文：
+        `[Errno 13] Permission denied: 'D:\\…\\a.xht'`
+        `'utf-8' codec can't decode byte 0xd6 in position 0`
+    前者要告诉用户「被谁挡着」，后者要告诉用户「这不是乱码文件，
+    是编码没认出来」—— 都不是把 Errno 原样抛给用户能解决的。
+    """
+    import errno as _errno
+
+    if not (路径 or "").strip():
+        return "没有给文件路径，读不了。"
+    if isinstance(错误, UnicodeDecodeError):
+        return ("「%s」的编码认不出来（不是 UTF-8 / GBK 系）：可能是 UTF-16、"
+                "二进制文件，或文件头坏了。" % 路径)
+    号 = getattr(错误, "errno", None)
+    if 号 in (_errno.EACCES, _errno.EPERM):
+        return ("「%s」没有读取权限：文件被别的程序占用、被系统锁住，"
+                "或者设了访问限制。" % 路径)
+    if 号 in (_errno.ENOENT, _errno.ENOTDIR):
+        return "「%s」不存在了（可能刚被删掉或移走）。" % 路径
+    if 号 == _errno.EISDIR:
+        return "「%s」是文件夹，不是文件。" % 路径
+    if 号 in (_errno.EBUSY, _errno.ETXTBSY):
+        return "「%s」正被别的程序占用，先关掉它。" % 路径
+    if 号 == _errno.EIO:
+        return "「%s」读取出错：磁盘/网络盘可能有硬件问题。" % 路径
+    return "「%s」读不了：%s" % (路径, 错误)
+
+
 def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
     """原子写一份源码/文本文件，按指定编码与行尾。
 
@@ -3396,6 +3615,10 @@ def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
 
     `行尾` 只影响换行符：编辑器内部一律 LF，写盘前转换。
     """
+    # 路径是空串时下面 open() 会抛 ValueError（而不是 OSError），
+    # 调用方都按 OSError 兜，结果反而不进「保存失败」分支。
+    if not 路径:
+        return False, 编码 or "utf-8", "", "保存失败：没有给文件名。"
     出文 = (文本 or "").replace("\r\n", "\n").replace("\r", "\n")
     if 行尾 and 行尾 != "\n":
         出文 = 出文.replace("\n", 行尾)
@@ -3446,7 +3669,7 @@ def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
                 os.remove(临时)
         except OSError:
             pass
-        return False, 实编码, 换编码, "保存失败：%s" % e
+        return False, 实编码, 换编码, _保存失败说明(e, 路径)
 
 
 def 读源码(路径, 返回编码=False, 严格=False):
@@ -3478,6 +3701,12 @@ def 读源码(路径, 返回编码=False, 严格=False):
     UTF-8 文件都会被标成 `utf-8-sig`，保存时全部凭空多出一个 BOM。
     所以先按字节判 BOM，再决定用哪个解码器。
     """
+    if not 路径:
+        # 与 写源码文件 对称：空路径要抛 OSError（调用方按 OSError 兜），
+        # 而不是让 open("") 抛一句没有文件名的 FileNotFoundError。
+        import errno as _errno
+
+        raise OSError(_errno.ENOENT, "没有给文件路径", 路径)
     with open(路径, "rb") as f:
         数据 = f.read()
     # —— UTF-16 / UTF-32 先认 BOM ——
@@ -3521,12 +3750,104 @@ def 读源码(路径, 返回编码=False, 严格=False):
     return (文本, "utf-8") if 返回编码 else 文本
 
 
-def _语法线索(原因):
+#: 「关键词和后面的名字黏在一起」的检测表。
+#:
+#: 核语言的关键词是**以 `核` 开头的中文词**，而后面的名字也可以是中文 ——
+#: 于是 `核若甲>1：` 会被当成一个整体标识符 `核若甲`，转译器不会报错，
+#: 扭头交给 Python，得到的是
+#:     illegal target for annotation   （像注解）
+#:     或 invalid syntax
+#: 这两句对用户毫无指向性。这里在给提示前先扫一眼原文。
+#: 只认「后面紧跟汉字/字母」的形状：`核若(甲)：`、`核若 甲：` 都不算黏连。
+_粘连关键词 = (
+    "循环若", "又核若", "定义", "类", "用", "若", "否则", "异常", "返回",
+    "导入", "从", "循环", "带", "产出", "抛出", "删除", "断言", "全局",
+    "非局部", "作为", "和", "或", "否", "在", "是", "错", "对", "空",
+)
+
+
+def _关键词黏连(原文):
+    """原文这一行里有没有「核X」关键词和名字黏在一起？有就返回提示。"""
+    行 = (原文 or "").strip()
+    if not 行 or not 行.startswith("核"):
+        return ""
+    # 长的关键词优先匹配（`循环若` 要在 `若` 之前）
+    for 词 in sorted(_粘连关键词, key=len, reverse=True):
+        头 = "核" + 词
+        if not 行.startswith(头):
+            continue
+        后 = 行[len(头):len(头) + 1]
+        if not 后 or not (后.isalpha() or 后 == "_" or 后.isidentifier()):
+            continue
+        # 后面紧跟汉字/字母 → 几乎一定是黏连。
+        # 例：`核若甲>1：`、`核用甲核在列表：`、`核定义求(甲)：`
+        名字 = 行[len(头):]
+        for k, c in enumerate(名字):
+            if not (c.isalnum() or c == "_" or c.isidentifier()):
+                名字 = 名字[:k]
+                break
+        return (
+            "「%s」看起来是关键词「%s」和名字「%s」黏在一起了。\n"
+            "        核语言的关键词后面要留空格（或紧跟括号、冒号）：\n"
+            "            核若 甲 > 1：        核用 甲 核在 列表：\n"
+            "            核定义 求(甲)：      核异常 值错误 核作为 e："
+            % (头 + 名字, 头, 名字)
+        )
+    return ""
+
+
+def _疑似关键字(原文):
+    """行首那个 `核某某` 是不是「关键字记错了一点」？猜一个最接近的。
+
+    用户最常写错的是同一意思的近义词：`核尝试` / `核最后` / `核当`
+    （正确写法是 `核试` / `核最终` / `核若`）。这类错误在 Python 那边
+    报的是空泛的 invalid syntax，原来的提示只会说「有核语言还不认识的
+    写法」—— 用户知道写错了，但不知道该改成哪个词。
+    这里用 difflib 在关键字表里找最像的一个，只在**行首**判断，
+    并且要求相似度 0.6 以上，避免把用户自己的变量名（`核心 = 1`）也认成关键字。
+    """
+    if not 原文:
+        return ""
+    import difflib
+    import re as _re
+
+    for 行 in 原文.splitlines():
+        首 = 行.lstrip()
+        if not 首.startswith("核"):
+            continue
+        匹 = _re.match(r"核[\u4e00-\u9fff]{1,6}", 首)
+        if not 匹:
+            continue
+        词 = 匹.group(0)
+        if 词 in 关键词表:
+            continue
+        余 = 首[len(词):].lstrip()
+        # 用户自己的名字：`核心 = 1`、`核定义 核心()` 里的 核心 —— 前一个是
+        # 赋值左边，后一个跟在 核定义 后面，都不该当成记错的关键字。
+        if 余.startswith("=") or 余.startswith(".") or 余.startswith("["):
+            continue
+        近 = difflib.get_close_matches(词, list(关键词表), n=1, cutoff=0.6)
+        if 近:
+            return (
+                "「%s」不是核语言的关键字，最接近的是「%s」。\n"
+                "        完整关键字表看 对照表.md，或「帮助 → 语法速查」。"
+                % (词, 近[0])
+            )
+    return ""
+
+
+def _语法线索(原因, 原文=""):
     """把 Python 的英文语法错误原文，翻译成一句「下一步该改哪儿」。
 
     只认最常撞上的几条。没命中就返回空串，不硬凑。
     """
     原因 = 原因 or ""
+    粘 = _关键词黏连(原文)
+    if 粘:
+        return 粘
+    疑似 = _疑似关键字(原文)
+    if 疑似:
+        return 疑似
     if "null bytes" in 原因:
         return (
             "文件里混进了 NUL（\\x00）字节，通常不是编码选错就是拿错了文件：\n"
@@ -3557,8 +3878,108 @@ def _语法线索(原因):
             "想输出 { 或 } 之外的内容\n"
             "        也要确认每个 { 都有配对的 }。"
         )
+    if "invalid character" in 原因:
+        # 中文输入法下的「全角标点」大部分核语言都会自动折成半角
+        # （NFKC + 括号/引号别名表），但有几个折不了：顿号「、」、
+        # 省略号「…」、破折号「—」。用户看到的只是
+        #   invalid character '、' (U+3001)
+        # 完全不知道「顿号不是逗号」。这里把它翻译成「该换成什么」。
+        m_字 = re.search(r"invalid character '(.)'", 原因)
+        坏 = m_字.group(1) if m_字 else ""
+        建议 = {
+            "、": "顿号不是逗号 —— 想分隔就用「，」或「,」",
+            "…": "省略号不是语法符号 —— 要写「...」（三个半角句点）",
+            "—": "破折号不是减号 —— 要写「-」",
+        }.get(坏, "把它换成对应的半角标点")
+        return (
+            "这一行有个 Python 不认的标点「%s」。\n"
+            "        最可能的情况：%s。\n"
+            "        核语言会自动把全角括号、引号、逗号、冒号等折成半角，\n"
+            "        但顿号、省略号、破折号这类不在自动折算范围内 ——\n"
+            "        照着报错行下面那个 ^ 指的位置改掉即可。" % (坏 or "?", 建议)
+        )
+    if "non-printable character" in 原因:
+        # Python 的原文是英文 + 一个码位，例如
+        #   invalid non-printable character U+200B
+        # 用户完全不知道那是什么、在哪儿。这里把码位翻成人话：
+        # **注意别拿全角空格当例子**——全角空格（U+3000）在路上就被
+        # 规范化源码 折成半角了，走到这一步的多半是零宽字符
+        # （复制网页/微信内容时最常见）。
+        码 = ""
+        m_码 = re.findall(r"U\+([0-9A-Fa-f]{4,6})", 原因)
+        if m_码:
+            try:
+                import unicodedata as _ud
+
+                码 = " %s（U+%s）" % (_ud.name(chr(int(m_码[0], 16))), m_码[0].upper())
+            except (ValueError, KeyError, OverflowError):
+                码 = " U+%s" % m_码[0].upper()
+        return (
+            "这一行里混进了看不见的字符%s，Python 不认。\n"
+            "        常见来源是复制网页/聊天内容时带上的零宽空格、方向标记。\n"
+            "        照着报错行下面那个 ^ 指的位置，把它删掉重打一遍即可。\n"
+            "        （全角空格不算：核语言会自动把它折成半角。）" % 码
+        )
+    if "unexpected indent" in 原因 or "unindent does not match" in 原因:
+        return (
+            "这一行开头的缩进和上下对不上。\n"
+            "        核语言按「行首 Tab = 4 个空格、全角空格 = 2 个空格」算缩进，\n"
+            "        编辑器显示的列数也是这个算法 —— 对着屏幕数这一行比上一行\n"
+            "        多了或少了几列；从别处粘来的代码常用 8 列的 Tab，换成空格即可。"
+        )
+    if "inconsistent use of tabs" in 原因:
+        # 只有「粘贴进来的代码按 8 列用 Tab、本文件按空格缩进」才会撞上 ——
+        # 核语言自己把行首 Tab 折成 4 个空格，编辑器也按 4 列显示，
+        # 两边是一致的。这里把原因说清楚，别让人以为编辑器显示的缩进是假的。
+        return (
+            "同一段缩进里混用了制表符（Tab）和空格 —— Python 不允许。\n"
+            "        把这一行（和相邻几行）开头的 Tab 全换成空格再试。\n"
+            "        （核语言按「行首 Tab = 4 个空格」算，从别处粘来的代码\n"
+            "        若按 8 列用 Tab，两边就对不上了。）"
+        )
     if "unicode error" in 原因.lower():
         return "转义写法（形如 \\x41）有问题，检查反斜杠后面的字符。"
+    # —— 下面几条是本轮补的高频报错 ——
+    # 以前这些一律落到 异常说明["SyntaxError"] 的「语法不对」，
+    # 对初学者等于没说：既不知道错在哪，也不知道要改哪个字符。
+    if "was never closed" in 原因:
+        # 形如：'(' was never closed / '[' was never closed / ''' was never closed
+        return (
+            "这一行（或它下面几行）有括号/引号没有收尾。\n"
+            "        括号要成对：（ ） [ ] 【 】 大括号；"
+            "跨行写的话，收尾那个括号别忘了。"
+        )
+    if "unmatched ')'" in 原因 or "unmatched ']'" in 原因 or "unmatched '}'" in 原因:
+        return (
+            "多了一个右括号 —— 右括号比左括号多。\n"
+            "        从这一行往前找，看看是不是多打了一个 ） ] 或右大括号。"
+        )
+    if "expected ':'" in 原因:
+        return (
+            "少了冒号。核若 / 核用 / 核定义 / 核类 / 核异常 这些\n"
+            "        带块的语句，行尾都要有「：」（半角 : 也行）。"
+        )
+    if "cannot assign to" in 原因:
+        return (
+            "等号左边必须是一个名字（或 名字.属性 / 名字[下标]），\n"
+            "        这里左边是字面量、函数调用或表达式，没法赋值。\n"
+            "        想比较是不是相等，请用两个等号（==）。"
+        )
+    if "invalid decimal literal" in 原因 or "invalid digit" in 原因:
+        return (
+            "数字写法不对：\"数字后面紧跟字母\"（比如 1a、2核）不是合法的数字。\n"
+            "        想要相乘就写 2 * 甲；十六进制要写成 0x1F 这样。"
+        )
+    if "line continuation character" in 原因:
+        return (
+            "反斜杠续行写法不对：\\ 后面只能直接换行，\n"
+            "        不能跟空格、别的字符或注释。"
+        )
+    if "Perhaps you forgot a comma" in 原因:
+        return (
+            "这一行像是漏了逗号 —— 两个值并排写时要拿逗号隔开，\n"
+            "        例如 核说(甲, 乙)。"
+        )
     if "multiple exception types must be parenthesized" in 原因:
         return (
             "多个异常类型要用括号包起来：\n"
@@ -3590,7 +4011,7 @@ def 显示语法错误(源码, 译, e, 文件名, 流=None):
         流.write("  转译：%s\n" % 译文)
     原因 = e.msg or str(e)
     流.write("  原因：%s\n" % 原因)
-    提示 = _语法线索(原因) or 异常说明.get(type(e).__name__)
+    提示 = _语法线索(原因, 原文) or 异常说明.get(type(e).__name__)
     if 提示:
         流.write("  提示：%s\n" % 提示)
     流.flush()
@@ -3654,9 +4075,12 @@ def _模块找不到的线索(e):
         except Exception:  # noqa: BLE001
             pass
         提示们.append(
-            "如果它是 Python 库，可以直接写英文名 import %s；\n"
-            "        想用中文名，就在 pypi映射.py 里加一条映射。\n"
-            "        如果它是 .xht 包，用「核 安装 %s」装上。" % (缺, 缺))
+            "「%s」既不在 pypi映射 表里，也没有作为 .xht 包装进库目录。\n"
+            "        是 Python 库的话，请写它的英文名（如 numpy），"
+            "或先「核 安装 英文名 --pip」；\n"
+            "        是 .xht 包的话，用「核 安装 %s」装；\n"
+            "        也可能是名字拼错了 —— 右侧对照表列了全部内置中文名。"
+            % (缺, 缺))
         return "\n        ".join(提示们)
     return (
         "「%s」没装。Python 库用「核 安装 %s --pip」装（走 pip）；\n"
@@ -3774,7 +4198,13 @@ def _库线索(e):
 
 def 编译源码(源码, 文件名, 报告=None, 流=None):
     """返回 (code, 译源码)。失败时已打印错误，code 为 None。"""
-    译 = 转译(源码, 文件名, 报告)
+    try:
+        译 = 转译(源码, 文件名, 报告)
+    except 语法错误 as e:
+        # 转译阶段自己判出来的错误（并列抛出、块没写完……）：
+        # 与下面 compile 失败走同一条「友好提示」路，不能让它变成 traceback。
+        (流 or sys.stderr).write(str(e.消息).rstrip() + "\n")
+        return None, ""
     try:
         代码 = compile(译, 文件名, "exec")
     except SyntaxError as e:
@@ -3830,16 +4260,36 @@ def _装xht导入器():
     _装xht导入器._已装 = True
 
     class 加载器(importlib.abc.Loader):
-        def __init__(self, 全路径):
+        def __init__(self, 全路径, 是包=False):
             self.全路径 = 全路径
+            #: 这个 .xht 是不是「包入口」（`库/包名/包名.xht`）。
+            #: 必须如实回答 is_package，否则 importlib 不会给模块挂
+            #: `__path__`，`核导入 包.子模块` 直接报
+            #: ModuleNotFoundError: '包' is not a package ——
+            #: 而包目录里明明躺着 子模块.xht。
+            self.是包 = 是包
 
         def create_module(self, spec):
             return None
 
+        def is_package(self, 全名):
+            return self.是包
+
         def exec_module(self, module):
             源码 = 读源码(self.全路径)
-            译 = 转译(源码, self.全路径, None)
-            代码 = compile(译, self.全路径, "exec")
+            try:
+                译 = 转译(源码, self.全路径, None)
+                代码 = compile(译, self.全路径, "exec")
+            except 语法错误 as e:
+                # 导入的包里语法不对，要报成 ImportError（处理器按导入错误
+                # 展示），而不是让一段与用户代码无关的语法错误直接炸成
+                # traceback —— 用户看不出到底是哪个包、哪一行。
+                raise ImportError(
+                    "导入 %s 时语法不对：%s" % (self.全路径, e.消息)) from e
+            except SyntaxError as e:
+                raise ImportError(
+                    "导入 %s 时语法不对：第 %s 行 %s"
+                    % (self.全路径, getattr(e, "lineno", "?"), e.msg)) from e
             exec(代码, module.__dict__)
 
     class 查找器(importlib.abc.MetaPathFinder):
@@ -3866,8 +4316,11 @@ def _装xht导入器():
                 # 不认这一种的话，「核 安装」装完却导入不到。
                 候选2 = os.path.join(目录, 末名, 末名 + 扩展名)
                 if os.path.isfile(候选2):
+                    # is_package=True：让 importlib 给它挂 `__path__`
+                    # = [目录/末名]，这样 `核导入 包.子模块` 才能继续往下找。
                     return importlib.util.spec_from_loader(
-                        全名, 加载器(候选2), origin=候选2
+                        全名, 加载器(候选2, 是包=True),
+                        origin=候选2, is_package=True,
                     )
                 # 布局三：包目录下的子模块（核导入 包.子模块）
                 if "." in 全名:
@@ -3936,6 +4389,17 @@ def 路径问题(路径):
     return ""
 
 
+def _像二进制(文本):
+    """文本里出现 NUL 就当二进制 —— 和界面「打开」的判定同一口径。
+
+    纯 ASCII 控制字节的二进制（.exe/.png 的头部）在 UTF-8 下是**能解码**的，
+    以前 `核 运行 图.png` 会把整张图当源码去转译，报出一堆
+    「第 1 行：invalid character …」；`核 检查` 也一样。
+    用户明显是拿错了文件，应该直接说清楚，而不是让他去改一张 PNG。
+    """
+    return "\x00" in 文本
+
+
 def 运行文件(路径, 参数=None, 报告路径=None):
     问题 = 路径问题(路径)
     if 问题:
@@ -3946,7 +4410,10 @@ def 运行文件(路径, 参数=None, 报告路径=None):
     try:
         源码 = 读源码(路径)
     except (OSError, UnicodeDecodeError) as e:
-        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        print(读失败说明(e, 路径), file=sys.stderr)
+        return 2
+    if _像二进制(源码):
+        print("不是文本文件（含 NUL 字节）：%s" % 路径, file=sys.stderr)
         return 2
     报告 = 取报告(报告路径 or 默认报告路径(路径))
     try:
@@ -3966,7 +4433,10 @@ def 检查文件(路径):
     try:
         源码 = 读源码(路径)
     except (OSError, UnicodeDecodeError) as e:
-        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        print(读失败说明(e, 路径), file=sys.stderr)
+        return 2
+    if _像二进制(源码):
+        print("不是文本文件（含 NUL 字节）：%s" % 路径, file=sys.stderr)
         return 2
     报告 = 取报告(默认报告路径(路径))
     try:
@@ -3987,11 +4457,18 @@ def 转译文件(路径, 输出路径=None):
     try:
         源码 = 读源码(路径)
     except (OSError, UnicodeDecodeError) as e:
-        print("读不了文件：%s（%s）" % (路径, e), file=sys.stderr)
+        print(读失败说明(e, 路径), file=sys.stderr)
+        return 2
+    if _像二进制(源码):
+        print("不是文本文件（含 NUL 字节）：%s" % 路径, file=sys.stderr)
         return 2
     报告 = 取报告(默认报告路径(路径))
     try:
-        译 = 转译(源码, 路径, 报告)
+        try:
+            译 = 转译(源码, 路径, 报告)
+        except 语法错误 as e:
+            print(str(e.消息).rstrip(), file=sys.stderr)
+            return 1
     finally:
         报告.保存()
     if 输出路径:
@@ -4072,6 +4549,51 @@ def 查看报告(路径=None):
 退出词 = ("核退出", "退出", "exit", "exit()", "quit", "quit()")
 
 
+def _交互编译(片段, 历史, 编译命令):
+    """转译并编译一段交互源码。
+
+    返回值与 codeop 一致：完整语句 → 代码对象；还没写完 → None；
+    真有语法错误 → 抛 SyntaxError。绑定名/定义名连本会话历史一起扫，
+    理由见 `交互模式` 里 `历史` 的注释。
+    """
+    临时 = 未定义报告(None)
+    历史文本 = "\n".join(历史 + 片段)
+    译 = 转译(
+        "\n".join(片段), "<交互>", 临时,
+        绑定名=扫绑定名(历史文本),
+        定义名=扫定义名(历史文本),
+        # **前置源码**：只参与作用域分析，不参与转译 ——
+        # 「上一句定义的变量，这一句要用」，作用域得看到历史，
+        # 但执行时只能执行当前这段。
+        前置=历史文本,
+    )
+    # 用 "single" 而不是 "exec"：交互模式里敲一个表达式就该看到它的值。
+    # exec 模式只执行不回显 —— `1 + 1`、`甲`、`核长度("abc")` 全无输出，
+    # 看着像解释器卡住了。"single" 走的正是 Python 自带 REPL 那条路
+    # （sys.displayhook 回显），复合语句照样支持，赋值/定义不打印。
+    return 编译命令(译, "<交互>", "single"), 译, 临时
+
+
+def _交互可切分(缓冲, 历史, 编译命令):
+    """整段编译报语法错时，找「最长能单独编译成功的前段」的行数。
+
+    典型场景：用户写完 `核若 …:` + 缩进体，**没空行**就接着写下一句。
+    "single" 模式一次只收一条语句，整段会报 invalid syntax 且指向下一句。
+    返回 0 表示切不动（真的是语法错误，不是缺空行）。
+    """
+    for 切 in range(len(缓冲) - 1, 0, -1):
+        try:
+            # 末尾补一个空行再编译：codeop 靠「行尾有没有换行」判断
+            # 复合语句写完了没有 —— 不带换行时 `for …:` + 缩进体
+            # 永远返回「还没写完」，切分就永远找不到前段。
+            代码, _, _ = _交互编译(缓冲[:切] + [""], 历史, 编译命令)
+        except SyntaxError:
+            continue
+        if 代码 is not None:
+            return 切
+    return 0
+
+
 def 交互模式():
     报告路径 = os.path.join(os.getcwd(), 未定义文件名)
     报告 = 取报告(报告路径)
@@ -4098,56 +4620,55 @@ def 交互模式():
         if not 缓冲 and not 行.strip():
             continue
         缓冲.append(行)
-        源 = "\n".join(缓冲)
-        # 每一轮都用一份临时快照：缓冲是「整份重译」，同一个实例会被重复计数
-        临时 = 未定义报告(None)
-        译 = 源
-        try:
-            # 绑定名要连「本会话之前执行过的行」一起扫，见 历史 的说明。
-            # 只把当前缓冲传给 转译 的话，跨行覆盖内置名（第一行赋值、
-            # 第二行使用）仍会被译错。
-            历史文本 = "\n".join(历史 + 缓冲)
-            译 = 转译(
-                源, "<交互>", 临时,
-                绑定名=扫绑定名(历史文本),
-                定义名=扫定义名(历史文本),
-                # **前置源码**：只参与作用域分析，不参与转译。
-                # 交互模式里「上一句定义的变量，这一句要用」——
-                # 作用域分析必须看到历史，但执行时只能执行当前这句。
-                前置=历史文本,
-            )
-            # 用 "single" 而不是 "exec"：交互模式里敲一个表达式就该看到它的值。
-            # exec 模式只执行不回显 —— 用户在 核> 后面写 `1 + 1`、`甲`、
-            # `核长度("abc")` 全都没有任何输出，看着像解释器卡住了。
-            # "single" 走的正是 Python 自带 REPL 那条路（sys.displayhook 回显），
-            # 复合语句照样支持，赋值/定义这类没有值的语句仍然不打印。
-            代码 = 编译命令(译, "<交互>", "single")
-        except SyntaxError as e:
-            显示语法错误(源, 译, e, "<交互>")
-            缓冲 = []
-            已计 = {}
-            continue
-        except Exception as e:  # noqa: BLE001
-            print("无法转译：%s" % e)
-            缓冲 = []
-            已计 = {}
-            continue
-        if 代码 is None:
-            # 语句还不完整（比如刚写完 核若 …：），继续攒缓冲
+        # 内层循环：缓冲里可能既有「已写完整的前段」又有「新凑的这一句」，
+        # 前段执行掉之后剩下的行要继续按新缓冲处理，所以不急着回外层读输入。
+        while 缓冲:
+            源 = "\n".join(缓冲)
+            译 = 源     # 编译失败时 显示语法错误 也要有个「转译结果」可显示
+            try:
+                代码, 译, 临时 = _交互编译(缓冲, 历史, 编译命令)
+            except SyntaxError as e:
+                切 = _交互可切分(缓冲, 历史, 编译命令)
+                if 切:
+                    # 前段是「完整的旧语句」，先执行；剩下的留作新缓冲。
+                    前段, 缓冲 = 缓冲[:切], 缓冲[切:]
+                    前码, _, _ = _交互编译(前段 + [""], 历史, 编译命令)
+                    try:
+                        exec(前码, 全局)
+                    except SystemExit:
+                        报告.保存()
+                        return 0
+                    except BaseException as 前错:  # noqa: BLE001
+                        显示运行错误(前错, "\n".join(前段), "<交互>")
+                    历史.extend(前段)
+                    continue
+                显示语法错误(源, 译, e, "<交互>")
+                缓冲 = []
+                已计 = {}
+                break
+            except Exception as e:  # noqa: BLE001
+                print("无法转译：%s" % e)
+                缓冲 = []
+                已计 = {}
+                break
+            if 代码 is None:
+                # 语句还不完整（比如刚写完 核若 …：），继续攒缓冲
+                已计 = 报告.并入快照(临时, 已计)
+                break
             已计 = 报告.并入快照(临时, 已计)
-            continue
-        已计 = 报告.并入快照(临时, 已计)
-        try:
-            exec(代码, 全局)
-        except SystemExit:
+            try:
+                exec(代码, 全局)
+            except SystemExit:
+                报告.保存()
+                return 0
+            except BaseException as e:  # noqa: BLE001
+                显示运行错误(e, 源, "<交互>")
+            # 这段源码已经真的执行过（哪怕运行到一半抛错），其中的赋值/
+            # 定义要留给下一行做绑定判断；语法错误和未完成的缓冲不算。
+            历史.extend(缓冲)
+            缓冲 = []
+            已计 = {}
             break
-        except BaseException as e:  # noqa: BLE001
-            显示运行错误(e, 源, "<交互>")
-        # 这段源码已经真的执行过（哪怕运行到一半抛错），其中的赋值/
-        # 定义要留给下一行做绑定判断；语法错误和未完成的缓冲不算。
-        历史.extend(缓冲)
-        缓冲 = []
-        已计 = {}
     报告.保存()
     return 0
 
@@ -4168,8 +4689,10 @@ def 交互模式():
   核 报告                     查看未定义清单
   核 安装 包名                装第三方 .xht 包（索引在 库目录/索引.json）
   核 安装 包名 --本地 包.zip   从本地 zip 装（离线也行）
+  核 安装 包名 --版本 1.2.0    装索引里指定的版本（不写就取最新）
   核 安装 --依赖              照项目根目录的 核依赖.txt 批量装
   核 安装 numpy --pip         装 PyPI 上的 Python 库（走 pip）
+  核 安装 --索引 别的索引.json 临时改用另一份索引（默认 库目录/索引.json）
   核 依赖                     看当前项目的依赖清单
   核补语言                     把未定义清单里的写法补进语言
   核查错 文件                  静态检查：未定义的名字/未用的变量/重名
@@ -4355,6 +4878,17 @@ def _跑安装(参数):
     i = 0
     while i < len(参数):
         项 = 参数[i]
+        # 带值的选项必须真的带值。以前 `核 安装 某包 --本地` 少了路径时
+        # 这个 --本地 被静默跳过，于是从**索引**装了个同名包，用户还以为
+        # 自己装的是本地 zip。--版本 / --索引 同理。
+        if 项 in ("--版本", "-v", "--本地", "--本地包", "--索引") and i + 1 >= len(参数):
+            例 = {
+                "--版本": "1.0.0", "-v": "1.0.0",
+                "--本地": "数学工具.zip", "--本地包": "数学工具.zip",
+                "--索引": "索引.json",
+            }.get(项, "")
+            print("%s 后面要跟一个值（例如 %s %s）" % (项, 项, 例), file=sys.stderr)
+            return 2
         if 项 in ("--版本", "-v") and i + 1 < len(参数):
             版本 = 参数[i + 1]
             i += 2
@@ -4389,6 +4923,19 @@ def _跑安装(参数):
             包名 = 项
         i += 1
 
+    if 包名 and 包名.startswith("-"):
+        # 不认识的选项会被当成包名一路传给 pip。`核 安装 --index-url=... --pip`
+        # 于是真的让 pip 换了索引源 —— 那不是「装个包」，也不该由一次手滑决定。
+        # 明确要求：包名不能以 - 开头（想装名字带 - 的包请用 `--pip -- 名字` 的写法）。
+        print(
+            "包名不能以 - 开头：「%s」看起来是个选项。\n"
+            "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助\n"
+            "        若确实要装名字以 - 开头的包，请用 pip 自己装：\n"
+            "            py -3 -m pip install --user -- 那个名字" % 包名,
+            file=sys.stderr,
+        )
+        return 2
+
     if not 包名 and not 走依赖:
         print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
               "[--本地 包.zip] [--索引 索引.json]", file=sys.stderr)
@@ -4397,11 +4944,34 @@ def _跑安装(参数):
 
     if 走依赖:
         # 照项目根目录的 核依赖.txt 批量装
+        if 包名:
+            # `核 安装 某包 --依赖` 是自相矛盾的写法：--依赖 说的是
+            # 「照 核依赖.txt 批量装」，包名会被彻底忽略。以前就这么静默
+            # 忽略，用户看到一堆「已安装 xxx」，以为自己的包也进去了。
+            print("提示：带了 --依赖 就按 核依赖.txt 批量装，包名「%s」被忽略。" % 包名,
+                  file=sys.stderr)
         好, 说明 = 包管理器.装依赖文件(os.getcwd(), 索引)
         print(说明)
         return 0 if 好 else 1
+    装名 = 包名
     if 走pip:
-        好, 说明 = 包管理器.装PyPI(包名, 升级=升级)
+        # 中文名也认：`核 安装 核数值库 --pip` 实际装的是 numpy。
+        # 不认的话 pip 会去 PyPI 找一个叫「核数值库」的包，报
+        # 「Could not find a version that satisfies the requirement 核数值库」,
+        # 用户看着像是网络问题，其实是名字没对上。
+        try:
+            import pypi映射
+
+            英文 = pypi映射.英文名(包名) or 包名
+            # 导入名 ≠ 发行包名：yaml → PyYAML、scipy.stats → scipy。
+            # 不换的话 pip 会装一个叫 yaml 的废弃占位包（装成功但 import 失败），
+            # 或者对 scipy.stats 报「找不到版本」。
+            装名 = pypi映射.安装名(英文)
+            if 装名 != 包名:
+                print("「%s」对应的 PyPI 包是 %s，装它。" % (包名, 装名))
+        except Exception:  # noqa: BLE001
+            pass
+        好, 说明 = 包管理器.装PyPI(装名, 升级=升级)
     else:
         好, 说明 = 包管理器.装(包名, 版本=版本, 本地=本地, 索引文件=索引)
     if 好:
@@ -4409,17 +4979,21 @@ def _跑安装(参数):
         if 走pip:
             # PyPI 库名是英文的 —— 提示要按**英文名**写，
             # 不然用户写「核导入 numpy」结果发现要写「核导入 核数值库」。
-            英文 = 包名
+            中文名 = None
             try:
                 import pypi映射
 
                 for 中, 英 in pypi映射.pypi映射.items():
-                    if 英 == 包名:
-                        英文 = "%s（中文名：%s）" % (包名, 中)
+                    if 英 == 装名:
+                        中文名 = 中
                         break
             except Exception:  # noqa: BLE001
                 pass
-            print("提示：写「import %s」就能用它了。" % 包名)
+            if 中文名:
+                print("提示：写「import %s」或「核导入 %s」都能用它了。"
+                      % (装名, 中文名))
+            else:
+                print("提示：写「import %s」就能用它了。" % 装名)
         else:
             print("提示：现在可以直接写「核导入 %s」用它了。" % 包名)
         return 0
@@ -4586,7 +5160,9 @@ def _跑查错(参数):
     `核 检查` 是**语法**检查（能不能编译过）；
     `核查错` 是**语义**检查（有没有用错名字）。
 
-    查：未定义的名字 / 未使用的变量 / 重名遮蔽。
+    现在只查**未定义的名字** —— 误报率必须低，宁可漏报：
+    「未使用 / 重名遮蔽」两条试过，假警报太多（函数参数、循环变量
+    都可能是有意不用的），用户看两屏假警报就不看了，于是删掉了。
     """
     try:
         import 静态检查
@@ -4601,16 +5177,23 @@ def _跑查错(参数):
 
     总数 = 0
     错误数 = 0
+    # 「文件读不到」和「代码有问题」要分开数（本轮修）。
+    # 以前两者都往 错误数 里加，于是：
+    #   ① `核 查错 不存在.xht` → 总数 0，直接 return 0 —— **明明失败了却报成功**，
+    #      脚本/CI 里 `核 查错 xx || 报警` 永远不会触发；
+    #   ② `核 查错 好文件.xht 不存在.xht` → 汇总里把「找不到文件」也算成
+    #      「其中 N 个错误」，用户会以为好文件里真有那么多错误。
+    读不到 = 0
     for 路径 in 路径们:
         if not os.path.isfile(路径):
             print("找不到文件：%s" % 路径, file=sys.stderr)
-            错误数 += 1
+            读不到 += 1
             continue
         try:
             源码 = 读源码(路径)
         except (OSError, UnicodeDecodeError) as e:
             print("读不了 %s：%s" % (路径, e), file=sys.stderr)
-            错误数 += 1
+            读不到 += 1
             continue
         问题们 = 静态检查.检查(源码, os.path.basename(路径))
         print(静态检查.报告(问题们, os.path.basename(路径)))
@@ -4619,7 +5202,12 @@ def _跑查错(参数):
         错误数 += sum(1 for p in 问题们 if p.级别 == "错误")
     if 总数:
         print("共 %d 个问题（其中 %d 个错误）" % (总数, 错误数))
+        if 读不到:
+            print("另有 %d 个文件读不到（见上面的提示）" % 读不到, file=sys.stderr)
         return 1 if 错误数 else 0
+    if 读不到:
+        # 一个文件都没查成 —— 这是「工具用错了」，和「检查通过」必须能区分开
+        return 2
     return 0
 
 
@@ -4666,7 +5254,15 @@ def _跑编译(参数):
         return 2
 
     print("正在编译 %s …（要几分钟，PyInstaller 在打包）" % 源)
-    好, 说明 = 编译exe.编译(源, 输出, 控制台=控制台, 带库=带库)
+    # 编出来的 exe 被占用（用户正开着它 / 杀毒软件在扫）、目标目录没写权限，
+    # 都会在 copy2 / makedirs 处抛 OSError。这里是命令行入口，
+    # 一条 traceback 对用户毫无用处，换成一句话说清楚。
+    try:
+        好, 说明 = 编译exe.编译(源, 输出, 控制台=控制台, 带库=带库)
+    except Exception as e:  # noqa: BLE001 - 命令行兜底，别甩 traceback
+        print("编译失败：%s" % e, file=sys.stderr)
+        print("      目标 exe 是不是正开着？先关掉它再试。", file=sys.stderr)
+        return 1
     print(说明)
     if not 好:
         return 1
@@ -4689,7 +5285,16 @@ def _跑卸载(参数):
     全部成功 = True
     for 名 in 名字们:
         if 走pip:
-            好, 说明 = 包管理器.卸PyPI(名)
+            装名 = 名
+            try:
+                import pypi映射
+
+                # 与 安装 同一个口径：中文名 → 英文导入名 → pip 发行包名。
+                # 否则 `核 卸载 核配置库 --pip` 会去卸一个叫「核配置库」的包。
+                装名 = pypi映射.安装名(pypi映射.英文名(名) or 名)
+            except Exception:  # noqa: BLE001
+                pass
+            好, 说明 = 包管理器.卸PyPI(装名)
         else:
             好, 说明 = 包管理器.卸(名)
         print(说明)

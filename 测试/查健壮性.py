@@ -67,6 +67,10 @@ with open(p, "w", encoding="utf-8") as f:
 框.查找框.setText("甲")
 框.查找下一个()
 检(框.计数.text() == "已定位", "正常时能定位（实际 %r）" % 框.计数.text())
+# 查找框是工具窗口，不该「压在所有程序的窗口之上」：那个标志会让它盖住
+# 浏览器/资源管理器，切出去还关不掉。父窗口是主窗，浮在主窗之上就够了。
+检(not (框.windowFlags() & Qt.WindowStaysOnTopHint),
+   "查找框不设 WindowStaysOnTopHint（不压别的程序）")
 
 # 把**所有**标签关掉：主窗.当前 变成 None，查找框只剩旧引用
 for 文档 in list(窗.文档集):
@@ -289,6 +293,285 @@ except (OverflowError, RuntimeError) as e:
     检(False, "几十位的行号把程序崩了：%s: %s" % (type(e).__name__, e))
 检(编.跳到行(2) is True, "正常行号仍能跳转")
 编.deleteLater()
+
+print("== 十一、快速打开：列表导航与回收 ==")
+import 快速打开  # noqa: E402
+from PySide6.QtGui import QKeyEvent  # noqa: E402
+
+# 造一个有若干文件的项目目录：项目目录只有一个文件时，导航用例区分不出
+# 「跳过第一项」这种错。
+_项目 = os.path.join(目录, "快速打开项目")
+os.makedirs(_项目, exist_ok=True)
+for _名 in ("甲.xht", "乙.xht", "丙.xht"):
+    with open(os.path.join(_项目, _名), "w", encoding="utf-8") as _f:
+        _f.write("核说（1）\n")
+原项目 = 窗.项目目录
+窗.项目目录 = _项目
+框 = 快速打开.快速打开(窗)
+框.show()
+应用.processEvents()
+检(框.列表.count() == 3, "造出来的 3 个文件都在列表里（实际 %d）" % 框.列表.count())
+# 没有选中项时按 ↓ 应该落在第 0 行（以前 (0 if 行<0) + 1 → 跳过第一项）
+框.列表.setCurrentRow(-1)
+框.eventFilter(框.输入框, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
+检(框.列表.currentRow() == 0, "无选中按 ↓ 落到第一项", repr(框.列表.currentRow()))
+框.列表.setCurrentRow(-1)
+框.eventFilter(框.输入框, QKeyEvent(QEvent.KeyPress, Qt.Key_Up, Qt.NoModifier))
+检(框.列表.currentRow() == 框.列表.count() - 1, "无选中按 ↑ 落到最后一项",
+   repr(框.列表.currentRow()))
+框.列表.setCurrentRow(0)
+框.eventFilter(框.输入框, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
+检(框.列表.currentRow() == 1, "第 0 项按 ↓ 到第 1 项")
+# 项目目录不存在时只能说清原因，不能崩
+原项目 = 窗.项目目录
+窗.项目目录 = os.path.join(目录, "没有这个项目")
+框._过滤("")
+检("项目目录不存在" in 框.提示.text(), "项目目录不存在时提示原因", 框.提示.text())
+窗.项目目录 = 原项目
+框.close()
+# 只 deleteLater 一次：对话框自己 _打开选中 里也调过的话就是两次删除
+框.deleteLater()
+应用.processEvents()
+
+print("== 十二、「打开」对话框的过滤器与可打开后缀一致 ==")
+# 项目树双击/拖放/快速打开都按 可打开后缀 放行，对话框却曾写死 *.xht ——
+# 用户在「打开」框里看不到 说明.md、核.py，只能切「所有文件」。
+_过滤 = 核工坊Qt.主窗.打开文件过滤器()
+检(_过滤.startswith("核语言源文件 (*.xht)"), "首选过滤器仍是核语言源文件", _过滤)
+检(_过滤.endswith("所有文件 (*.*)"), "末项留了「所有文件」兜底", _过滤)
+for _后 in 核工坊Qt.可打开后缀:
+    检(("*%s" % _后) in _过滤, "过滤器里有 %s（与拖放/树双击同口径）" % _后, _过滤)
+检(";;" in _过滤 and "|" not in _过滤, "过滤器分隔符是 Qt 的 ;;（不是 |）", _过滤)
+# 四处「能打开哪些文件」的判断（树双击 / 拖放 / 打开对话框 / 快速打开）
+# 必须同一份后缀表。两张表各写一份，加后缀时漏一处就会出现
+# 「项目树里看得见、快速打开搜不到」这种说不通的差别。
+检(set(核工坊Qt.可打开后缀) == set(快速打开.可打开后缀),
+   "快速打开与主窗的后缀表一致",
+   "%r vs %r" % (核工坊Qt.可打开后缀, 快速打开.可打开后缀))
+
+print("== 十三、F9 内部异常不能变成「按了没反应」==")
+# 以前 检查语法 里 `代码` 只在 try 里赋值：编译源码抛出意料之外的异常时，
+# 走到 `if 代码 is None` 直接 UnboundLocalError，异常落在 Qt 槽里只打
+# stderr —— GUI 上什么也不显示，用户以为文件没问题。
+_原编译 = 窗.内核.编译源码
+
+
+def _坏编译(*_a, **_k):
+    raise RuntimeError("模拟内核内部故障")
+
+
+窗.内核.编译源码 = _坏编译
+try:
+    if 窗.当前 is None:
+        窗.新建()
+    窗.检查语法()
+    _状态文 = 窗.状态左.text()
+    检("内部出错" in _状态文, "F9 内部异常会说出来（实际 %r）" % _状态文)
+    检("模拟内核内部故障" in 窗.控制台.toPlainText(),
+       "控制台里有具体错因", 窗.控制台.toPlainText()[-120:])
+finally:
+    窗.内核.编译源码 = _原编译
+
+print("== 十四、导出为 Python：选了 .xht 要拦住，不能悄悄变成 .xht.py ==")
+# 以前「补 .py 后缀」写在「拒绝 .xht」之前：用户选 甲.xht，得到 甲.xht.py，
+# 那条防线永远不触发（死代码），还多出一个名字很迷惑的文件。
+from PySide6.QtWidgets import QFileDialog, QMessageBox  # noqa: E402
+
+_源 = os.path.join(目录, "导出源.xht")
+with open(_源, "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+_编 = 窗.打开(_源)
+_原保存框 = QFileDialog.getSaveFileName
+_原警告 = QMessageBox.warning
+_警告们 = []
+
+
+def _假保存框(*_a, **_k):
+    return (os.path.join(目录, "导出源.xht"), "")
+
+
+def _假警告(*a, **_k):
+    _警告们.append(a[2] if len(a) > 2 else "")
+    return QMessageBox.Ok
+
+
+QFileDialog.getSaveFileName = staticmethod(_假保存框)
+QMessageBox.warning = staticmethod(_假警告)
+try:
+    _好 = 窗.导出为Python()
+finally:
+    QFileDialog.getSaveFileName = _原保存框
+    QMessageBox.warning = _原警告
+检(_好 is False, "选 .xht 当输出时导出被拒绝（返回 %r）" % (_好,))
+检("不能是 .xht" in 窗.状态左.text(), "状态栏说明了原因（实际 %r）" % 窗.状态左.text())
+检(not os.path.exists(_源 + ".py"), "没有生成 导出源.xht.py 这种迷惑文件")
+检(_警告们, "并且弹了提示（弹窗内容 %r）" % (_警告们[:1],))
+
+print("== 十五、保存失败要说人话：只读 / 占用 / 磁盘满 ==")
+# 以前只读文件保存失败会把 `[WinError 5] 拒绝访问。: '…tmp' -> '…xht'`
+# 原样塞给用户：临时文件名 + 英文 Errno，对「我该怎么办」毫无帮助。
+只读 = os.path.join(目录, "只读.xht")
+with open(只读, "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+os.chmod(只读, 0o444)
+try:
+    _好, _实, _换, _错 = 核.写源码文件(只读, "核说(2)\n")
+finally:
+    os.chmod(只读, 0o644)
+检(_好 is False, "只读文件写不进去（返回 %r）" % (_好,))
+检("只读" in _错 and "占用" in _错, "错误里点明只读/被占用（实际 %r）" % _错[:120])
+检("WinError" not in _错 and ".tmp" not in _错,
+   "不再把 WinError/临时文件名甩给用户", _错[:160])
+_好, _实, _换, _错 = 核.写源码文件(目录, "x")
+检(_好 is False and "文件夹" in _错, "目标是文件夹时说清楚", _错[:80])
+# 空路径：open("") 抛的是 ValueError，调用方都按 OSError 兜，会整段漏出去。
+_好, _实, _换, _错 = 核.写源码文件("", "x")
+检(_好 is False and "没有给文件名" in _错, "空路径保存给一句中文", _错)
+try:
+    核.读源码("")
+except OSError as _e:
+    _空读 = 核.读失败说明(_e, "")
+else:
+    _空读 = "没抛 OSError"
+检("OSError" not in _空读 and ("没有给文件路径" in _空读 or "不存在" in _空读),
+   "空路径读取抛 OSError 且能翻成人话（实际 %r）" % _空读)
+# 打开文件失败同理：PermissionError / 编码认不出来都要翻成人话。
+_话 = 核.读失败说明(PermissionError(13, "denied"), "a.xht")
+检("权限" in _话 and "Errno" not in _话, "读取权限错误说人话（实际 %r）" % _话)
+_话 = 核.读失败说明(
+    UnicodeDecodeError("utf-8", b"\xd6", 0, 1, "bad"), "a.xht")
+检("编码" in _话 and "utf-8" not in _话.replace("UTF-8", ""),
+   "编码认不出来时说人话（实际 %r）" % _话)
+
+print("== 十六、打包 exe：找不到解释器要说人话，不能炸 TypeError ==")
+# subprocess.run([None, …]) 抛的是 TypeError，原来的 OSError 分支抓不到，
+# 命令行会看到一段 traceback。
+import 编译exe  # noqa: E402
+
+_原解释器 = 编译exe.找解释器
+_临时源 = os.path.join(目录, "要打包.xht")
+with open(_临时源, "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+编译exe.找解释器 = lambda: None
+try:
+    _好, _说明 = 编译exe.编译(_临时源)
+finally:
+    编译exe.找解释器 = _原解释器
+检(_好 is False and "找不到可用的 Python" in _说明,
+   "没有解释器时返回中文说明（实际 %r）" % _说明[:60])
+
+print("== 十七、Qt 自带文案也是中文（右键菜单不该是英文）==")
+# 核工坊自己的字都是中文，但 Qt 内置控件的文案靠翻译文件：
+# 不装 QTranslator，编辑器右键就是 Undo / Redo / Cut / Copy / Paste。
+_装了 = 核工坊Qt.装中文翻译(应用)
+if _装了:
+    _撤销 = 应用.translate("QWidgetTextControl", "&Undo")
+    检(any(c in _撤销 for c in "撤消销"),
+       "编辑器右键「&Undo」译成了中文（实际 %r）" % _撤销)
+    _全选 = 应用.translate("QWidgetTextControl", "Select All")
+    检("全选" in _全选, "「Select All」译成了全选（实际 %r）" % _全选)
+else:
+    # 某些裁剪版 PySide6 不带 translations/ —— 这时**允许**退化成英文，
+    # 但不能实现成「加载失败就崩」。
+    print("  -- 这台机器没有 Qt 中文翻译文件，按设计退化为英文（不算失败）")
+
+print("== 十八、Ctrl+A 跟着焦点走（控制台/输入框不该选走源码）==")
+from PySide6.QtWidgets import QPlainTextEdit  # noqa: E402
+
+_窗 = 核工坊Qt.主窗()
+_窗.resize(1000, 700)
+_窗.show()
+for _ in range(3):
+    应用.processEvents()
+_编 = _窗.新建()
+_编.置文本("甲乙丙")
+_窗.控制台.setPlainText("输出一行\n输出二行")
+_窗.控制台.show()
+_窗.控制台.setFocus()
+应用.processEvents()
+_窗.全选()
+应用.processEvents()
+检("输出" in _窗.控制台.textCursor().selectedText(),
+   "焦点在控制台时 Ctrl+A 选中的是控制台（实际 %r）"
+   % _窗.控制台.textCursor().selectedText()[:20])
+_编.setFocus()
+应用.processEvents()
+_窗.全选()
+检(_编.textCursor().selectedText() == "甲乙丙",
+   "焦点回编辑器时 Ctrl+A 选中的是代码（实际 %r）"
+   % _编.textCursor().selectedText())
+
+# 复制同理：菜单「复制」挂的是 WindowShortcut，会抢在控制台之前接住 Ctrl+C。
+from PySide6.QtGui import QTextCursor  # noqa: E402
+
+_游 = _窗.控制台.textCursor()
+_游.select(QTextCursor.Document)
+_窗.控制台.setTextCursor(_游)
+_窗.控制台.setFocus()
+应用.processEvents()
+_窗.复制()
+应用.processEvents()
+检(应用.clipboard().text() == "输出一行\n输出二行",
+   "焦点在控制台时「复制」复制的是控制台（实际 %r）"
+   % 应用.clipboard().text()[:20])
+_游 = _编.textCursor()
+_游.select(QTextCursor.Document)
+_编.setTextCursor(_游)
+_编.setFocus()
+应用.processEvents()
+_窗.复制()
+应用.processEvents()
+检(应用.clipboard().text() == "甲乙丙",
+   "焦点回编辑器时「复制」复制的是代码（实际 %r）"
+   % 应用.clipboard().text()[:20])
+
+print("== 十九、无边框窗口在子控件上方也有缩放光标 ==")
+# 中央区被编辑器盖住，窗口自己收不到 mouseMove；不补这一手，
+# 用户把鼠标移到窗口边缘时看不到「可以拖」的提示。
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
+
+
+def _鼠标(类型, 全局x, 全局y):
+    return QMouseEvent(
+        类型, QPointF(0, 0), QPointF(全局x, 全局y),
+        Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+
+
+_角 = _窗.mapToGlobal(QPoint(0, 0))
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 2, _角.y() + 2))
+_光 = 应用.overrideCursor()
+检(_光 is not None and _光.shape() in (Qt.SizeFDiagCursor, Qt.SizeBDiagCursor),
+   "贴到左上角时出现对角缩放光标（实际 %r）"
+   % (None if _光 is None else _光.shape()))
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 400, _角.y() + 300))
+检(应用.overrideCursor() is None and not getattr(_窗, "_缩放光标已设", False),
+   "离开边缘后光标复原（不留 overrider）")
+
+print()
+print("== 另存为新文件后，项目树里当场就能看见 ==")
+from PySide6.QtWidgets import QFileDialog as _文件框  # noqa: E402
+
+_项目 = tempfile.mkdtemp()
+_窗.装载项目树(_项目)
+_新编 = _窗.新建()
+_新编.置文本("核说(1)\n")
+应用.processEvents()
+_目标 = os.path.join(_项目, "刚存的.xht")
+_文件框.getSaveFileName = staticmethod(lambda *a, **k: (_目标, ""))
+_成 = _窗.另存为(_新编)
+
+
+def _树里有(节点):
+    for _i in range(节点.childCount()):
+        _子 = 节点.child(_i)
+        if _子.text(0) == "刚存的.xht" or _树里有(_子):
+            return True
+    return False
+
+
+检(_成 and os.path.isfile(_目标), "另存为写到了磁盘")
+检(_树里有(_窗.树.invisibleRootItem()), "项目树里出现了新文件（不用手动刷新）")
 
 print()
 print("健壮性：%d 处问题" % len(坏))

@@ -114,8 +114,15 @@ class 设置对话框(QDialog):
         # 右侧内容 + 底部按钮
         右 = QWidget()
         右布局 = QVBoxLayout(右)
-        右布局.setContentsMargins(24, 20, 24, 16)
-        右布局.setSpacing(12)
+        # 用主题常量，不写死像素（0.3.2 统一）：
+        # 其余对话框（查找 / 快速打开 / 帮助 / 版本控制）的边距都是
+        # 主题.内边距(12)、间距都是 主题.间距(8)，只有设置窗口写成
+        # 24/20/24/16 + 12/10/8 —— setContentsMargins/setSpacing 用的间距
+        # 在几个对话框之间来回切换时差一倍，看着不像同一个程序。
+        # 以后调主题里的这两个数，这里也一起跟着走。
+        右布局.setContentsMargins(
+            主题.内边距, 主题.内边距, 主题.内边距, 主题.内边距)
+        右布局.setSpacing(主题.间距_段)
 
         self.标题 = QLabel("外观")
         self.标题.setObjectName("pageTitle")
@@ -174,7 +181,7 @@ class 设置对话框(QDialog):
         页 = QWidget()
         布局 = QVBoxLayout(页)
         布局.setContentsMargins(0, 0, 0, 0)
-        布局.setSpacing(10)
+        布局.setSpacing(主题.间距)
 
         布局.addWidget(self._分组("配色"))
         行 = QHBoxLayout()
@@ -189,7 +196,7 @@ class 设置对话框(QDialog):
 
         布局.addWidget(self._分组("编辑器字号"))
         字号行 = QHBoxLayout()
-        字号行.setSpacing(10)
+        字号行.setSpacing(主题.间距)
         # 用滑动条而不是下拉框：
         #   · 下拉列表要枚举所有值，范围一大列表就长得没法看；
         #   · 拖动能连续看到效果，比「选中→看变化」直观得多。
@@ -240,7 +247,7 @@ class 设置对话框(QDialog):
         页 = QWidget()
         布局 = QVBoxLayout(页)
         布局.setContentsMargins(0, 0, 0, 0)
-        布局.setSpacing(10)
+        布局.setSpacing(主题.间距)
 
         布局.addWidget(self._分组("缩进"))
         行 = QHBoxLayout()
@@ -281,7 +288,7 @@ class 设置对话框(QDialog):
         页 = QWidget()
         布局 = QVBoxLayout(页)
         布局.setContentsMargins(0, 0, 0, 0)
-        布局.setSpacing(10)
+        布局.setSpacing(主题.间距)
 
         布局.addWidget(self._分组("项目目录"))
         行 = QHBoxLayout()
@@ -310,7 +317,7 @@ class 设置对话框(QDialog):
         页 = QWidget()
         布局 = QVBoxLayout(页)
         布局.setContentsMargins(0, 0, 0, 0)
-        布局.setSpacing(8)
+        布局.setSpacing(主题.间距)
 
         标 = QLabel("核语言 %s（Qt 版）" % 核.版本)
         标.setObjectName("aboutTitle")
@@ -335,7 +342,7 @@ class 设置对话框(QDialog):
         ):
             行 = QHBoxLayout()
             左 = QLabel(名)
-            左.setFixedWidth(90)
+            左.setFixedWidth(84)
             行.addWidget(左)
             行.addWidget(QLabel(str(值)))
             行.addStretch(1)
@@ -577,10 +584,14 @@ class 设置对话框(QDialog):
 
         用 close() 而不是 destroy()：destroy() 会直接销毁底层对象，
         在 exec() 的模态循环里可能让循环拿不到返回值、表现为卡住。
-        先 close() 结束模态，再 deleteLater() 交给事件循环回收。
+
+        **不在这里 deleteLater()**：调用方（主窗.打开设置）在 exec()
+        返回之后已经回收了一次。两处都写，同一个对象会排到两次删除 ——
+        第一次已经把它销毁，第二次拿到的是空壳，弹窗关掉的瞬间
+        状态栏会冒一句英文的「already deleted」。谁创建谁回收，
+        对话框只负责 close() 结束模态循环。
         """
         # 任何一条关闭路径走完都要确定「预览模式」已经退出，
         # 否则之后所有设置改动都会被静默地不写盘。
         self._结束预览()
         self.close()
-        self.deleteLater()

@@ -364,29 +364,34 @@ def _自检拖放():
     尺寸 = ctypes.sizeof(DROPFILES)
     头 = ctypes.create_string_buffer(尺寸)
     ctypes.memmove(头, ctypes.byref(DROPFILES(pFiles=尺寸, fWide=1)), 尺寸)
-    块 = 头.raw + 目标.encode("utf-16-le") + b"\x00\x00"
-    句柄 = k.GlobalAlloc(0x0042, len(块))
-    指针 = k.GlobalLock(句柄)
-    ctypes.memmove(指针, 块, len(块))
 
     # 用一个「尚未打开」的文件来验证：若拿已打开的文件发拖放消息，
     # 打开逻辑会复用现有标签、文档数不变，看起来像拖放失败。
     前 = len(窗口.文档集)
     已打开路径 = {os.path.normcase(os.path.abspath(d.文件路径)) for d in 窗口.文档集 if d.文件路径}
+    自造文件 = None
     if os.path.normcase(os.path.abspath(目标)) in 已打开路径:
-        另存 = os.path.join(os.path.dirname(os.path.abspath(目标)),
-                            "拖放自检_另一个.xht")
+        # **造出来的临时文件要放 %TEMP%，不能放 例子/ 旁边**（本轮修）。
+        # 以前这里写的是 os.path.dirname(目标)，也就是源码目录下的 例子/：
+        # 自检跑一次就在用户的例子文件夹里留一个「拖放自检_另一个.xht」，
+        # 打包版则落在解包临时目录（倒无所谓，但源码版是实打实地脏仓库）。
+        # 现在放临时目录，并且结束前删掉。
+        import tempfile
+
+        自造文件 = os.path.join(tempfile.gettempdir(), "拖放自检_另一个.xht")
         try:
-            with open(另存, "w", encoding="utf-8") as f:
+            with open(自造文件, "w", encoding="utf-8") as f:
                 f.write('核说（"拖放自检"）\n')
-            目标 = 另存
+            目标 = 自造文件
         except OSError:
-            pass
-        # 造完新文件要重新打包 DROPFILES
-        块 = 头.raw + 目标.encode("utf-16-le") + b"\x00\x00"
-        句柄 = k.GlobalAlloc(0x0042, len(块))
-        指针 = k.GlobalLock(句柄)
-        ctypes.memmove(指针, 块, len(块))
+            自造文件 = None
+    # **只分配一块**：以前先把 目标 打包装箱，万一上面改成了自造文件，
+    # 又打一次包 —— 前一个 GlobalAlloc 句柄既没人用也没人 GlobalFree，
+    # 每次自检就漏一块系统内存。现在目标定下来之后才分配。
+    块 = 头.raw + 目标.encode("utf-16-le") + b"\x00\x00"
+    句柄 = k.GlobalAlloc(0x0042, len(块))
+    指针 = k.GlobalLock(句柄)
+    ctypes.memmove(指针, 块, len(块))
     u.SendMessageW(u.GetParent(根.winfo_id()), 0x0233, wintypes.WPARAM(句柄), 0)
     for _ in range(200):
         根.update()
@@ -398,6 +403,12 @@ def _自检拖放():
     print("  目标：%s" % 目标)
     print("  打开后文档数：%d" % len(窗口.文档集))
     根.destroy()
+    if 自造文件:
+        # 文档里已经读进内存了，磁盘上这份临时文件可以删
+        try:
+            os.remove(自造文件)
+        except OSError:
+            pass
     return 0 if 成功 else 1
 
 

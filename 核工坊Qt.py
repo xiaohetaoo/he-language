@@ -309,6 +309,10 @@ class 省略标签(QLabel):
     def __init__(self, 文本="", 父=None):
         super().__init__(文本, 父)
         self._全文 = 文本
+        # 构造时就挂上 tooltip：只调 设全文 才挂的话，用构造参数直接
+        # 创建的标签在第一次 设全文 之前没有 tooltip —— 被省略号截掉
+        # 的用户看不到全文，而这正是这个类存在的意义。
+        self.setToolTip(self._全文)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(0)
 
@@ -1194,7 +1198,15 @@ class 主窗(QMainWindow):
         标 = QLabel("项目")
         标.setObjectName("crumb")
         头布局.addWidget(标)
-        头布局.addStretch(1)
+        # **不要在这里 addStretch()**（本轮修）。
+        #
+        # 省略标签 的横向 sizePolicy 是 Ignored —— 布局把它的 sizeHint 当成 0。
+        # 前面再加一个 addStretch(1) 把剩余空间全吃掉，标签分到的宽度就是 **0**：
+        # 实测 设全文("dsh5") 之后 geometry 还是 0x32，显示文本为空，
+        # 只有 tooltip 里有内容 —— 也就是说树头的「当前项目目录」这一栏
+        # 实际上永远看不见，用户只能把鼠标停上去看提示。
+        # 改成让标签自己拿拉伸因子：Ignored 在「有拉伸因子」时表现正常
+        # （会拿到剩余空间，再被下面的 150px 上限夹住）。
         # 同样是长名字问题：项目目录名一长，250px 宽的树头会把它硬裁成
         # 半截（没有省略号）。省略标签 + tooltip 给全名。
         self.项目路径标签 = 省略标签("")
@@ -1203,7 +1215,7 @@ class 主窗(QMainWindow):
         # 的完整宽度全让给路径的话，长目录名会把「项目」两个字挤出面板。
         自己定 = self.项目路径标签
         自己定.setMaximumWidth(150)
-        头布局.addWidget(自己定)
+        头布局.addWidget(自己定, 1)
         布局.addWidget(头行)
 
         self.树 = QTreeWidget()
@@ -1453,6 +1465,14 @@ class 主窗(QMainWindow):
         self.状态项目 = 省略标签("")
         self.状态项目.setObjectName("statusLeft")
         self.状态项目.setFixedWidth(140)
+        # **固定宽度必须配 Fixed 策略**（本轮修）。
+        # 省略标签 横向是 Ignored —— 布局把它的 sizeHint 当 0，
+        # setFixedWidth(140) 只是立刻把控件改成 140 宽，**布局并不认**：
+        # 它按 0 宽排下一个控件，于是「状态左」被放在 x=24，
+        # 和 12..152 的项目名标签**重叠 128px**（实测）。
+        # 平时状态左是空的看不出来，一旦有「已保存」「找到 3 处」这类提示，
+        # 就会直接压在项目名上面。改成 Fixed 后布局按 140 排，间距正常。
+        self.状态项目.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         self.状态项目.setTextInteractionFlags(Qt.NoTextInteraction)
         self.状态左 = 省略标签("")
         self.状态左.setObjectName("statusLeft")
@@ -1608,6 +1628,19 @@ class 主窗(QMainWindow):
         if not 目标:
             return False
         目标 = os.path.abspath(目标)
+        # **先判 .xht，再补 .py**（本轮修顺序）。
+        #
+        # 以前顺序反了：先把「不以 .py 结尾」的一律补成 .py，于是用户
+        # 真选了 `甲.xht` 会得到 `甲.xht.py` —— 下面那条「输出不能是 .xht」
+        # 的防线永远不触发，等于形同虚设，还额外生出一个名字很迷惑的文件。
+        if 目标.lower().endswith(".xht"):
+            self.状态("导出失败：输出文件不能是 .xht")
+            QMessageBox.warning(
+                self, "导出失败",
+                "导出的是 Python 源码，文件名不能以 .xht 结尾。\n\n"
+                "请换一个 .py 的文件名。",
+            )
+            return False
         # 后缀补齐
         if not 目标.lower().endswith(".py"):
             目标 += ".py"
@@ -1624,13 +1657,6 @@ class 主窗(QMainWindow):
                 "请换一个文件名。" % os.path.basename(源路径),
             )
             return False
-        if 目标.lower().endswith(".xht"):
-            self.状态("导出失败：输出文件不能是 .xht")
-            QMessageBox.warning(
-                self, "导出失败",
-                "导出的是 Python 源码，文件名不能以 .xht 结尾。",
-            )
-            return False
 
         源码 = 编.取文本()
         报告 = self.内核.取报告(
@@ -1639,6 +1665,16 @@ class 主窗(QMainWindow):
         )
         try:
             好, 说明, 译 = 导出模块.导出(源码, 源路径, 报告)
+        except Exception as e:  # noqa: BLE001
+            # 导出器自己抛异常时不能让它冒到 Qt 槽里（界面无反应），
+            # 也不能把「导出失败」说成「源码有问题」——错因要原样说出来。
+            self.状态("导出出错：%s" % e)
+            QMessageBox.warning(
+                self, "导出失败",
+                "导出时出错（这不是你源码的语法错误）：\n%s: %s"
+                % (type(e).__name__, e),
+            )
+            return False
         finally:
             报告.保存()
         if not 好:
@@ -1975,11 +2011,24 @@ class 主窗(QMainWindow):
         # 项目目录不存在时不要把文件对话框丢到一个空路径上（同 另存为）。
         起点 = self.项目目录 if os.path.isdir(self.项目目录 or "") else os.path.expanduser("~")
         路径, _ = QFileDialog.getOpenFileName(
-            self, "打开核语言文件", 起点,
-            "核语言源文件 (*.xht);;所有文件 (*.*)",
+            self, "打开核语言文件", 起点, self.打开文件过滤器(),
         )
         if 路径:
             self.打开(路径)
+
+    @staticmethod
+    def 打开文件过滤器():
+        """「打开」对话框的过滤器，必须与「能打开哪些文件」同一份口径。
+
+        项目树双击、拖放、快速打开都按 可打开后缀（.xht/.py/.txt/.md/.json）
+        放行；这里过去写死 `*.xht` —— 用户在对话框里根本看不到 说明.md、
+        核.py，只能切到「所有文件」才找得到，看起来像打不开。
+        """
+        过滤 = ["核语言源文件 (*.xht)"]
+        if 可打开后缀:
+            过滤.append("可编辑的文本 (*%s)" % " *".join(可打开后缀))
+        过滤.append("所有文件 (*.*)")
+        return ";;".join(过滤)
 
     def _规范路径(self, 路径):
         """比较两个路径「是不是同一个文件」用的规范形式。
@@ -2161,8 +2210,8 @@ class 主窗(QMainWindow):
         """把磁盘上的内容重新读进编辑器，并刷新磁盘签名（P2-1）。"""
         try:
             内容, 编码 = self.内核.读源码(路径, 返回编码=True)
-        except OSError as e:
-            self.状态("重新加载失败：%s" % e)
+        except (OSError, UnicodeDecodeError) as e:
+            self.状态("重新加载失败：" + self.内核.读失败说明(e, 路径))
             return False
         if "\x00" in 内容:
             self.状态("重新加载失败：磁盘上已不是文本文件")
@@ -2209,8 +2258,8 @@ class 主窗(QMainWindow):
             return None
         try:
             内容, 编码 = self.内核.读源码(路径, 返回编码=True)
-        except OSError as e:
-            self.状态("打不开文件：%s" % e)
+        except (OSError, UnicodeDecodeError) as e:
+            self.状态(self.内核.读失败说明(e, 路径))
             return None
         if "\x00" in 内容:
             self.状态("这不是文本文件：%s" % os.path.basename(路径))
@@ -2409,6 +2458,19 @@ class 主窗(QMainWindow):
         if ok:
             self.刷新标签(编)
             self.加最近(路径)
+            # 新文件落在项目目录里时，项目树要当场长出来（P3-9）：
+            # 以前「另存为」一个新文件之后树里看不到它，用户以为没存上，
+            # 得手动右键「刷新」才出现。
+            try:
+                项 = self.项目目录 or ""
+                if 项 and os.path.isdir(项) and (
+                    os.path.commonpath([os.path.abspath(路径), os.path.abspath(项)])
+                    == os.path.abspath(项)
+                ):
+                    self.装载项目树(项, 记住=False)
+            except (ValueError, OSError, AttributeError):
+                # 不同盘符时 commonpath 会抛 ValueError —— 那本来就不在项目里
+                pass
         else:
             编.文件路径 = 旧路径
             编._磁盘签名 = 旧签名
@@ -3156,11 +3218,28 @@ class 主窗(QMainWindow):
         import io
 
         缓冲 = io.StringIO()
+        # `代码` 必须**先赋 None**：下面 try 里 编译源码 若抛出意料之外的
+        # 异常（内核的兜底没覆盖到的那一类），finally 之后会直接走到
+        # `if 代码 is None` —— 变量根本还没绑定，UnboundLocalError 盖掉
+        # 真正的错因，用户看到的是「按 F9 什么反应都没有」。
+        代码 = None
+        意外 = None
         try:
             代码, _ = self.内核.编译源码(self.当前.取文本(), 路径, 报告, 缓冲)
+        except Exception as e:  # noqa: BLE001
+            # 连检查器自己都崩了也要说话：静默失败会让人以为文件没问题。
+            意外 = e
         finally:
             报告.保存()
         详情 = 缓冲.getvalue()
+        if 意外 is not None:
+            self._露出运行窗()
+            self._写控制台(
+                "语法检查出错（这是核工坊自己的问题，不是你代码的错）："
+                "%s: %s\n" % (type(意外).__name__, 意外)
+            )
+            self.状态("语法检查内部出错：%s" % 意外)
+            return
         if 代码 is None:
             self._露出运行窗()
             self._写控制台((详情.rstrip("\n") if 详情 else "语法有误") + "\n")
@@ -3285,6 +3364,53 @@ class 主窗(QMainWindow):
 
     # ================= 视图与主题 =================
 
+    def _焦点文本控件(self):
+        """当前焦点所在的文本控件（**不是**代码区时才有意义）。
+
+        菜单里的撤销/复制/粘贴挂的是 WindowShortcut：焦点在控制台、
+        搜索框、对话框中时，它们也会先于控件自身接住 Ctrl+C/Ctrl+V。
+        以前这些动作一律对 当前 编辑器动手 —— 在控制台里按 Ctrl+C
+        复制走的是源码里选中的那段。所以统一先问「焦点在谁身上」。
+        """
+        焦点 = QApplication.focusWidget()
+        代码区 = getattr(self.当前, "文本", None)
+        if 焦点 is None or 焦点 is 代码区:
+            return None
+        from PySide6.QtWidgets import QPlainTextEdit, QTextEdit
+
+        if isinstance(焦点, (QLineEdit, QPlainTextEdit, QTextEdit)):
+            return 焦点
+        return None
+
+    def _操作目标(self):
+        """撤销/复制/粘贴… 该作用在谁身上：焦点控件优先，否则当前编辑器的文本区。"""
+        return self._焦点文本控件() or getattr(self.当前, "文本", None)
+
+    def 撤销(self):
+        目 = self._操作目标()
+        if 目 is not None:
+            目.undo()
+
+    def 重做(self):
+        目 = self._操作目标()
+        if 目 is not None:
+            目.redo()
+
+    def 剪切(self):
+        目 = self._操作目标()
+        if 目 is not None:
+            目.cut()
+
+    def 复制(self):
+        目 = self._操作目标()
+        if 目 is not None:
+            目.copy()
+
+    def 粘贴(self):
+        目 = self._操作目标()
+        if 目 is not None:
+            目.paste()
+
     def 全选(self):
         """Ctrl+A 的目标跟随焦点，而不是永远选代码区。
 
@@ -3292,8 +3418,8 @@ class 主窗(QMainWindow):
         输入框/项目搜索框里按 Ctrl+A，选中的却是编辑器整篇代码。焦点在
         单行输入框时先全选它，其余情况才落到当前文档。
         """
-        焦点 = QApplication.focusWidget()
-        if isinstance(焦点, QLineEdit) and 焦点 is not getattr(self.当前, "文本", None):
+        焦点 = self._焦点文本控件()
+        if 焦点 is not None:
             焦点.selectAll()
             return
         if self.当前:
@@ -3778,17 +3904,17 @@ class 主窗(QMainWindow):
         # 写死哪一个都会在另一半平台上骗人。这几项本身走的是
         # QPlainTextEdit 自带的标准键，这里只负责把键面画出来。
         for 名, 命令, 标准键 in (
-            ("撤销", lambda: self.当前 and self.当前.undo(), QKeySequence.Undo),
-            ("重做", lambda: self.当前 and self.当前.redo(), QKeySequence.Redo),
+            ("撤销", self.撤销, QKeySequence.Undo),
+            ("重做", self.重做, QKeySequence.Redo),
         ):
             编.addAction(
                 self._加动作(编, 名, 命令, 键=QKeySequence(标准键).toString())
             )
         编.addSeparator()
         for 名, 命令, 标准键 in (
-            ("剪切", lambda: self.当前 and self.当前.cut(), QKeySequence.Cut),
-            ("复制", lambda: self.当前 and self.当前.copy(), QKeySequence.Copy),
-            ("粘贴", lambda: self.当前 and self.当前.paste(), QKeySequence.Paste),
+            ("剪切", self.剪切, QKeySequence.Cut),
+            ("复制", self.复制, QKeySequence.Copy),
+            ("粘贴", self.粘贴, QKeySequence.Paste),
             ("全选", self.全选, QKeySequence.SelectAll),
         ):
             编.addAction(
@@ -4084,6 +4210,39 @@ class 主窗(QMainWindow):
                     句柄 = self.windowHandle()
                     if 句柄 is not None and 句柄.startSystemResize(边):
                         return True
+        elif 事件.type() == QEvent.MouseMove:
+            # 无边框窗口的中央区被编辑器/项目树盖住，窗口自己的
+            # mouseMoveEvent 收不到 —— 只做 Press 不放 Move 的话，
+            # 用户在内容上方移到边缘时看不到缩放光标，以为不能改大小。
+            # 这里用应用级 overrideCursor 补上提示，并在离开边缘时还原。
+            # 只还原**自己设的**那个（_缩放光标已设），别把别的模块
+            # 设的忙等光标一起恢复掉。
+            try:
+                属于本窗口 = 部件.window() is self
+            except (AttributeError, RuntimeError):
+                属于本窗口 = False
+            if not 属于本窗口:
+                return super().eventFilter(部件, 事件)
+            边 = None
+            if not (self.isMaximized() or self.isFullScreen()):
+                try:
+                    边 = self._落在边缘(事件.globalPosition().toPoint())
+                except (AttributeError, RuntimeError):
+                    边 = None
+            光标 = self._边缘光标(边)
+            if 光标 is not None:
+                现 = QApplication.overrideCursor()
+                if getattr(self, "_缩放光标已设", False) is False or (
+                        现 is None or 现.shape() != 光标):
+                    QApplication.setOverrideCursor(光标)
+                    self._缩放光标已设 = True
+            elif getattr(self, "_缩放光标已设", False):
+                QApplication.restoreOverrideCursor()
+                self._缩放光标已设 = False
+        elif 事件.type() == QEvent.Leave:
+            if getattr(self, "_缩放光标已设", False):
+                QApplication.restoreOverrideCursor()
+                self._缩放光标已设 = False
         return super().eventFilter(部件, 事件)
 
     def event(self, 事件):
@@ -4467,9 +4626,54 @@ class 主窗(QMainWindow):
         self.装载项目树(目录, 记住=False)
 
 
+def 装中文翻译(应用):
+    """把 Qt 自带的那套界面文字也换成中文。
+
+    为什么需要（本轮补）：核工坊自己的文字都是中文，但**Qt 内置控件**
+    的文案来自 Qt 的翻译文件，不装 QTranslator 就一直是英文 ——
+    最显眼的是编辑器/输入框的右键菜单（Undo / Redo / Cut / Copy /
+    Paste / Select All），还有 QLineEdit 的标准右键菜单、标准对话框里
+    的 OK / Cancel。用户在一水儿中文的界面里右键，弹出一排英文，看着
+    像「这个菜单没做完」。
+    PySide6 自带 qtbase_zh_CN.qm，装上即可；找不到就静默跳过
+    （宁可英文，也不能因为翻译文件缺失而开不了程序）。
+    """
+    if getattr(装中文翻译, "_已装", False):
+        return True
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+
+    目录们 = []
+    try:
+        目录们.append(QLibraryInfo.path(QLibraryInfo.TranslationsPath))
+    except Exception:  # noqa: BLE001 - 老版本/裁剪版可能没有这个枚举
+        pass
+    try:
+        import PySide6
+
+        目录们.append(os.path.join(os.path.dirname(PySide6.__file__), "translations"))
+    except Exception:  # noqa: BLE001
+        pass
+    保持 = getattr(装中文翻译, "_保持", [])
+    for 目录 in 目录们:
+        if not 目录 or not os.path.isdir(目录):
+            continue
+        for 名 in ("qtbase_zh_CN", "qt_zh_CN"):
+            译 = QTranslator(应用)
+            if 译.load(名, 目录):
+                应用.installTranslator(译)
+                保持.append(译)      # 防被 GC：installTranslator 不持有所有权
+                保持.append(名)
+                装中文翻译._保持 = 保持
+                装中文翻译._已装 = True
+    if 保持:
+        装中文翻译._保持 = 保持
+    return getattr(装中文翻译, "_已装", False)
+
+
 def 启动(参数=None):
     应用 = QApplication.instance() or QApplication(sys.argv)
     应用.setApplicationName("核工坊")
+    装中文翻译(应用)
     窗 = 主窗()
     # 双击 .xht 文件时，系统会把路径作为参数传进来，直接打开它。
     # **所有**文件参数都要开：以前开完第一个就 break，

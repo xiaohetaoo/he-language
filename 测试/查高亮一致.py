@@ -89,3 +89,42 @@ if 问题:
         print("  %r: 翻译器=%s 高亮器=%s" % (s, a, b))
     sys.exit(1)
 print("高亮器与翻译器对「核核」的判断完全一致（%d 个样本）" % len(样本))
+
+# ---------------------------------------------------------------------------
+print()
+print("== 数字字面量：高亮认的必须和翻译器认的一样 ==")
+# 高亮器的数字规则**直接借用 核._数字 的图案**（再补虚数后缀 j），
+# 以前是手写的一条只认十进制/十六进制的正则，于是下面这些翻译器
+# 完全能转译的字面量在编辑器里是无色的 —— 同一份代码两种口径。
+数字样本 = ["0b1010", "0o17", "0x1F", "1_000", "1e-3", "1.5E+10", "3j", ".5", "12"]
+数字色 = QColor(窗.主题["数字"]).name().lower()
+数字问题 = []
+for s in 数字样本:
+    编 = 窗.当前 or 窗.新建()
+    编.置文本("核说(%s)" % s + "\n")
+    高 = 编.高亮
+    高.重建()
+    高.rehighlight()
+    块 = 编.document().firstBlock()
+    染 = [块.text()[段.start:段.start + 段.length]
+          for 段 in 块.layout().formats()
+          if 段.format.foreground().color().name().lower() == 数字色]
+    if s not in 染:
+        数字问题.append((s, 染))
+# 词边界：`甲1` 里的 1 不该被当成数字
+编 = 窗.当前 or 窗.新建()
+编.置文本("核甲1 = 2\n")
+高 = 编.高亮
+高.重建()
+高.rehighlight()
+块 = 编.document().firstBlock()
+染 = [块.text()[段.start:段.start + 段.length]
+      for 段 in 块.layout().formats()
+      if 段.format.foreground().color().name().lower() == 数字色]
+if "1" in 染:
+    数字问题.append(("核甲1 = 2", "把 甲1 里的 1 也染了：%r" % 染))
+for s, 染 in 数字问题:
+    print("  !! %-10s 染出来的是 %r" % (s, 染))
+if 数字问题:
+    sys.exit(1)
+print("数字字面量高亮与翻译器一致（%d 个样本 + 1 条词边界）" % len(数字样本))

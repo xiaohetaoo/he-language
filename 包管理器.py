@@ -84,6 +84,11 @@ import zipfile
 #: 单个文件的大小上限
 单文件上限 = 20 * 1024 * 1024
 
+#: 下载时的字节上限。纯文本 .xht 包解压后也就几十 MB，
+#: zip 本身到不了这个数；超过就当异常处理 —— 否则 `响应.read()`
+#: 会把整个响应塞进内存，一个几 GB 的地址直接吃光内存。
+下载上限 = 50 * 1024 * 1024
+
 
 # ---------------------------------------------------------------------------
 # 目录
@@ -180,6 +185,42 @@ def _确保目录(路径):
         os.makedirs(路径, exist_ok=True)
 
 
+def 安全包名(包名):
+    """包名必须是**一个**普通路径段，不能带目录。
+
+    为什么必须拦：包名会拼成 `库目录/包名`，然后被 `os.replace` 覆盖、
+    被 `shutil.rmtree` 删除。下面这些名字都不是「一个包」：
+
+        卸载 ..             → rmtree(库目录/..) —— 把库目录的**上一级**删了
+        卸载 ../文档         → 同上，删到库目录外面
+        卸载 C:\\Windows     → os.path.join 直接返回这个绝对路径
+        安装 甲/../../乙      → 装到库目录外面去
+
+    包名来自两处：命令行参数，以及项目里的 `核依赖.txt`
+    （那是别人随项目一起给的、用户会无脑执行 `核 安装 --依赖` 的文件）。
+    后者等于「别人写的脚本能删你硬盘上的目录」，所以必须在这里挡住。
+    """
+    if not 包名 or not isinstance(包名, str):
+        return False
+    if 包名 in (".", ".."):
+        return False
+    if "/" in 包名 or "\\" in 包名:
+        return False
+    if ":" in 包名:            # 盘符 / NTFS 数据流（`a:b`）
+        return False
+    名 = 包名.strip()
+    if 名 != 包名 or 名.endswith("."):   # Windows 会悄悄去掉结尾的点
+        return False
+    # Windows 设备名：叫 CON 的目录建不出来，报错还很难懂
+    if 名.upper().split(".")[0] in {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    }:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------------------
 # 下载
 # ---------------------------------------------------------------------------
@@ -195,15 +236,32 @@ def 下载(url, 目标=None):
 
         临时 = 目标 or os.path.join(
             tempfile.gettempdir(), "核安装_" + os.urandom(4).hex())
-        try:
-            with urllib.request.urlopen(url, timeout=60) as 响应:
-                数据 = 响应.read()
-        except Exception as e:
-            raise RuntimeError("下载失败：%s（%s）" % (url, e))
         if 目标 is None:
             目标 = 临时 + ".zip"
-        with open(目标, "wb") as f:
-            f.write(数据)
+        # 边读边写，不把整个响应读进内存；顺便卡住「无穷大响应」
+        已收 = 0
+        try:
+            with urllib.request.urlopen(url, timeout=60) as 响应, \
+                    open(目标, "wb") as f:
+                while True:
+                    块 = 响应.read(1024 * 256)
+                    if not 块:
+                        break
+                    已收 += len(块)
+                    if 已收 > 下载上限:
+                        raise RuntimeError(
+                            "包超过 %d MB，已停止下载（%s）"
+                            % (下载上限 // 1048576, url))
+                    f.write(块)
+        except Exception as e:
+            # 下到一半的残文件别留在 %TEMP%
+            try:
+                os.remove(目标)
+            except OSError:
+                pass
+            if isinstance(e, RuntimeError):
+                raise
+            raise RuntimeError("下载失败：%s（%s）" % (url, e))
         return 目标
 
     # 本地路径
@@ -245,6 +303,13 @@ def _安全名(名):
         return False
     if ":" in 名.split("/")[0] and len(名.split("/")[0]) == 2:
         return False        # 盘符开头（C:）
+    # Windows 文件名里不允许出现这几个字符，这里照样拒：
+    # 其中 `名字:流名` 是 NTFS 的**备用数据流**写法 —— 解出来会得到一个
+    # 在资源管理器里看不见的文件（内容还在磁盘上，却谁也找不到），
+    # 而 `*` `?` 这类带通配符的名字在 Windows 上写入会直接报错。
+    # Linux 上打的包偶尔会带这些字符，与其解一半报错，不如整包拒掉。
+    if any(字 in 名 for 字 in '<>:"|?*'):
+        return False
     段们 = 名.replace("\\", "/").split("/")
     return ".." not in 段们
 
@@ -296,6 +361,36 @@ def 解包(zip路径, 目标目录):
 # 安装
 # ---------------------------------------------------------------------------
 
+def _移目录(源, 目标):
+    """把 源 整个目录搬到 目标（目标必须还不存在）。
+
+    `os.replace` 只在**同一个卷**上能搬目录：库里在 C:、临时目录在 D:
+    （或库目录被 `核语言_库目录` 指到别的盘）时它抛 WinError 17。
+    那时退回 `shutil.move` —— 它会退化成「复制 + 删源」，慢但能成。
+    """
+    try:
+        os.replace(源, 目标)
+        return
+    except OSError:
+        pass
+    shutil.move(源, 目标)
+
+
+def _删中间文件(路径):
+    """删掉下载/复制出来的中间 zip。删不掉就算了（Windows 上可能被占用）。
+
+    抽成一个函数是因为「装成功」和「校验失败早退」两条路都要删 ——
+    以前只有前一条路的 finally 里删，校验失败那条一直在漏
+    `%TEMP%\核安装_*.zip`。
+    """
+    if not 路径:
+        return
+    try:
+        os.remove(路径)
+    except OSError:
+        pass
+
+
 def 装(包名, 版本=None, 本地=None, 索引文件=None, 装依赖=True):
     """装一个包。返回 (成功, 说明文字)。
 
@@ -309,10 +404,17 @@ def 装(包名, 版本=None, 本地=None, 索引文件=None, 装依赖=True):
 
 def _装(包名, 版本, 本地, 索引文件, 装依赖):
     目录 = 库目录()
+    # 包名要先验 —— 它会被拼成 `库目录/包名`，然后被覆盖、被 rmtree
+    if not 安全包名(包名):
+        return False, (
+            "包名「%s」不能当文件夹名用。\n"
+            "        包名只能是一段普通名字，不能带 / \\ : 或者 ..\n"
+            "        （装好之后它就是 库目录 下的一个文件夹）" % 包名)
     _确保目录(目录)
 
     校验 = None
     简介 = ""
+    下载的 = None      # 下载/复制到临时目录的 zip —— 装完要删掉
     if 本地:
         zip路径 = os.path.abspath(本地)
         if not os.path.isfile(zip路径):
@@ -337,24 +439,38 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         简介 = 条目.get("简介", "")
         校验 = 条目.get("校验")
         if 校验 and 版本 and 版本 != 可用版本:
-            # 指定了别的版本，但索引里只有这一个 —— 说清楚，不瞎猜
-            if str(校验).startswith("sha256:"):
-                实际 = "sha256:" + 文件摘要(
-                    os.path.join(tempfile.gettempdir(), "不存在"))
-                del 实际
+            # 指定了别的版本，但索引里只有这一个 —— 说清楚，不瞎猜。
+            #
+            # 这里以前有一段死代码：`if str(校验).startswith("sha256:")` 里
+            # 去算一个**根本不存在**的文件的摘要（占位符忘了删），
+            # 结果抛 FileNotFoundError → 被 `装` 的 except 接住 →
+            # 用户看到的是「安装失败：[Errno 2] No such file…」，
+            # 而不是下面这句真正有用的提示。
             return False, (
                 "索引里「%s」只有版本 %s，没有 %s。"
                 % (包名, 可用版本, 版本))
         zip路径 = 下载(下载地址)
+        下载的 = zip路径
         来源 = 下载地址
 
     # 校验
     if 校验:
-        实际 = 文件摘要(zip路径)
-        期望 = str(校验)
-        if 期望.startswith("sha256:"):
-            期望 = 期望[7:]
-        if 实际.lower() != 期望.lower():
+        # 校验失败**也要**把下载下来的 zip 删掉（P1 类小坑，本轮修）：
+        # 以前删中间文件的 finally 只包住了后面「解包 → 搬目录」那一段，
+        # 校验这颗早退直接 return，`%TEMP%\核安装_xxxx.zip` 就留在那儿了 ——
+        # 校验对不上是**会反复发生**的（索引写错、网络中间被改），
+        # 每失败一次留一个，永远没人清。
+        try:
+            实际 = 文件摘要(zip路径)
+            期望 = str(校验)
+            if 期望.startswith("sha256:"):
+                期望 = 期望[7:]
+            对得上 = 实际.lower() == 期望.lower()
+        except OSError:
+            _删中间文件(下载的)
+            raise
+        if not 对得上:
+            _删中间文件(下载的)
             return False, (
                 "校验对不上，已拒绝安装。\n"
                 "        期望 sha256:%s\n"
@@ -366,19 +482,59 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
     暂存 = tempfile.mkdtemp(prefix="核装包_")
     try:
         解包(zip路径, 暂存)
+        # 用户最常做的打包动作是「右键把整个文件夹压缩成 zip」—— 解出来就是
+        # 一个 `包名/…` 的单层目录。若原样搬过去，装完会变成
+        # `库目录/工具/工具/__init__.xht`，`核导入 工具` 立刻报
+        # 「不是包 / 找不到模块」，而包管理器却显示「已装好」。
+        # 这里只在「暂存里恰好只有一个目录、且没有任何文件」时下钻一层；
+        # 多目录 / 混合文件的情况保持原样（那可能是作者故意的布局）。
+        try:
+            顶层 = os.listdir(暂存)
+        except OSError:
+            顶层 = []
+        源目录 = 暂存
+        if len(顶层) == 1 and os.path.isdir(os.path.join(暂存, 顶层[0])):
+            源目录 = os.path.join(暂存, 顶层[0])
         # 包目录名：用包名本身（而不是 zip 文件名），免得下载的文件名乱
         落点 = os.path.join(目录, 包名)
         旧的 = 落点 + ".旧"
-        if os.path.isdir(落点):
-            if os.path.isdir(旧的):
-                shutil.rmtree(旧的, ignore_errors=True)
+        # 落点可能是个**文件**：0.2 时期允许单文件包 `库/工具.xht`，
+        # 老用户手上就有这种包。此时 os.replace 目录到文件在 Windows 上
+        # 直接报 WinError，装第二次就失败，还留一句看不懂的系统错误。
+        # 一律先挪去 `.旧`（目录/文件都行），装完再统一删掉。
+        if os.path.exists(落点):
+            if os.path.exists(旧的):
+                if os.path.isdir(旧的):
+                    shutil.rmtree(旧的, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(旧的)
+                    except OSError:
+                        pass
             os.replace(落点, 旧的)
         _确保目录(os.path.dirname(落点))
-        os.replace(暂存, 落点)
+        try:
+            _移目录(源目录, 落点)
+        except Exception:
+            # 新包没搬进去 —— 把旧版本挪回来，别让用户两头落空
+            if os.path.exists(旧的) and not os.path.exists(落点):
+                try:
+                    os.replace(旧的, 落点)
+                except OSError:
+                    pass
+            raise
         if os.path.isdir(旧的):
             shutil.rmtree(旧的, ignore_errors=True)
+        elif os.path.exists(旧的):
+            try:
+                os.remove(旧的)
+            except OSError:
+                pass
     finally:
         shutil.rmtree(暂存, ignore_errors=True)
+        # 下载/复制出来的 zip 是**中间文件**：不删的话 %TEMP% 里
+        # 会一直堆 `核安装_xxxxxx.zip`（装一次留一个，永远没人清）。
+        _删中间文件(下载的)
 
     # 记录
     记录 = 读记录()
@@ -445,6 +601,8 @@ def _装依赖(包名, 索引文件, 已装=None, 深度=0):
 
 def 卸(包名):
     """卸掉一个包。返回 (成功, 说明)。"""
+    if not 安全包名(包名):
+        return False, "包名「%s」不能当文件夹名用。" % 包名
     目录 = 库目录()
     落点 = os.path.join(目录, 包名)
     记录 = 读记录()
@@ -452,6 +610,15 @@ def 卸(包名):
         return False, "没装过「%s」" % 包名
     if os.path.isdir(落点):
         shutil.rmtree(落点, ignore_errors=True)
+        # **删完要复查**（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
+        # 于是「文件正被占用 / 没权限」时目录还在，记录却被抹了 ——
+        # 用户看到「已卸掉」，`核 列表` 里也没了，可包文件还在库里：
+        # `核导入` 仍然成功，下次安装还报「已经装过」。两处口径对不上。
+        if os.path.isdir(落点):
+            return False, (
+                "「%s」的目录删不掉（可能正被别的程序占用，或者没有权限）：\n"
+                "        %s\n"
+                "        关掉占用它的程序后再试一次。" % (包名, 落点))
     记录.pop(包名, None)
     写记录(记录)
     return True, "已卸掉「%s」" % 包名
@@ -511,48 +678,126 @@ def 库目录里的包():
 def pip命令():
     """找到 pip 的调用方式。找不到返回 None。
 
-    Windows 上更常见的是 `py -m pip`（pip.exe 可能不在 PATH 上），
-    所以两条都试。
+    **优先「当前这个解释器 + -m pip」**：以前先 `shutil.which("pip")`，
+    而 PATH 上的 pip.exe 可能属于另一个 Python（机器上装了 3.10 和 3.12）。
+    那样 pip 会高高兴兴报「Successfully installed numpy」，
+    但装进的是另一个解释器的 site-packages —— 回来 `核导入 核数值库`
+    照样 ModuleNotFoundError，而 pip 的输出里看不出任何异常。
+
+    打包成 exe（`sys.frozen`）时 sys.executable 是那个 exe，`-m pip`
+    跑不起来，才退回 PATH 上的 pip。
     """
+    import importlib.util
     import shutil
 
-    候选 = shutil.which("pip")
-    if 候选:
-        return [候选]
-    if shutil.which("py"):
-        return [shutil.which("py"), "-m", "pip"]
-    候选 = shutil.which("pip3")
-    if 候选:
-        return [候选]
+    if not getattr(sys, "frozen", False) and sys.executable:
+        try:
+            if importlib.util.find_spec("pip") is not None:
+                return [sys.executable, "-m", "pip"]
+        except Exception:  # noqa: BLE001 - 探测失败就退回 PATH
+            pass
+
+    for 名 in ("pip", "pip3"):
+        路 = shutil.which(名)
+        if 路:
+            return [路]
+    py = shutil.which("py")
+    if py:
+        return [py, "-m", "pip"]
     return None
+
+
+def 在虚拟环境():
+    """当前解释器是不是跑在 venv / virtualenv 里。"""
+    return bool(getattr(sys, "base_prefix", sys.prefix) != sys.prefix
+                or hasattr(sys, "real_prefix"))
 
 
 def 装PyPI(包名, 升级=False, 超时=900):
     """用 pip 装一个包。返回 (成功, 说明文字)。
 
     默认加 `--user`：装到当前用户目录，不用管理员权限。
+    **venv 里不能加** —— pip 会直接拒绝（`--user is not supported
+    in a virtual environment`），所以那边什么都不加。
     """
+    # 包名最后一道防线：**绝不能以 - 开头**。
+    #
+    # pip 会把 `-r`、`--index-url=...` 这种当成自己的选项，而不是包名：
+    # 一个手滑（或从别处粘贴来的命令）就能让 pip 去另一个索引源装东西，
+    # 而回显里看起来只是「装了个包」。调用方（核.py 的 CLI）已经拦过一次，
+    # 这里再拦一次，因为 装PyPI 也可能被别的入口直接调用。
+    if not 包名 or 包名.startswith("-"):
+        return False, (
+            "包名不合法：「%s」。包名不能为空、也不能以 - 开头（那会被 pip "
+            "当成选项）。" % 包名)
+
+    # 导入名 → 发行包名（yaml → PyYAML、scipy.stats → scipy）。
+    # pip 认的是发行包名：照导入名装，装到的可能是废弃占位包，
+    # 或者直接报「找不到版本」。调用方（核.py）已经换过一次，
+    # 这里再换一次，保证别的入口直接调 装PyPI 也不会错。
+    try:
+        import pypi映射
+
+        包名 = pypi映射.安装名(包名) or 包名
+    except Exception:  # noqa: BLE001 - 映射表不在也要能装包
+        pass
+
+    # 标准库先拦一道：`核 安装 re --pip` / `核 安装 json --pip` 以前会真的
+    # 去 PyPI 找一个叫 re、json 的包，报
+    # 「Could not find a version that satisfies the requirement re」——
+    # 用户以为是自己网络不行，其实这些包**根本不需要装**（Python 自带）。
+    # 判据复用 pypi映射.是标准库（按 sys.stdlib_module_names 判，见那边的说明）。
+    try:
+        import pypi映射
+
+        if pypi映射.是标准库(包名):
+            return False, (
+                "「%s」是 Python 自带的标准库，不用装 —— 直接 "
+                "`import %s`（核语言里写 `核导入 …`，若有中文名）就能用。"
+                % (包名, 包名))
+    except Exception:  # noqa: BLE001 - 映射表不在也要能装包
+        pass
+
     命令 = pip命令()
     if 命令 is None:
         return False, (
             "找不到 pip。装 Python 库要用 pip ——\n"
             "        试试：py -3 -m pip install %s" % 包名)
 
-    参数 = 命令 + ["install", "--user"]
+    基础 = 命令 + ["install"]
     if 升级:
-        参数.append("--upgrade")
-    参数.append(包名)
+        基础.append("--upgrade")
+    基础.append(包名)
+    # `--user` 放在包名**前面**（pip 对位置不挑，但这个顺序更常见）
+    用户级 = 基础[:-1] + ["--user", 包名]
 
-    try:
-        结果 = subprocess.run(
-            参数, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=超时)
-    except subprocess.TimeoutExpired:
-        return False, "pip 装超时（>%d 秒），多半是在下载大包" % 超时
-    except OSError as e:
-        return False, "调 pip 失败：%s" % e
+    def 跑(参数):
+        try:
+            return subprocess.run(
+                参数, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=超时), None
+        except subprocess.TimeoutExpired:
+            return None, "pip 装超时（>%d 秒），多半是在下载大包" % 超时
+        except OSError as e:
+            return None, "调 pip 失败：%s" % e
 
+    参数们 = [基础] if 在虚拟环境() else [用户级, 基础]
+    结果, 错 = 跑(参数们[0])
+    if 结果 is None:
+        return False, 错
     出 = (结果.stdout or "") + (结果.stderr or "")
+    # `--user` 不是处处可用：venv 里不行，**关掉了 user site-packages
+    # 的 Python 也不行**（`Can not perform a '--user' install.
+    # User site-packages are disabled for this Python.`）。
+    # 这种情况原样把 pip 的报错甩给用户，看着像「装不了」，其实只是参数不合。
+    # 去掉 --user 再试一次，让 pip 装到它自己认为对的地方。
+    if (结果.returncode != 0 and len(参数们) > 1
+            and "Can not perform a '--user' install" in 出):
+        结果, 错 = 跑(参数们[1])
+        if 结果 is None:
+            return False, 错
+        出 = (结果.stdout or "") + (结果.stderr or "")
+
     if 结果.returncode == 0:
         成功行 = ""
         for 行 in 出.splitlines():
@@ -564,6 +809,20 @@ def 装PyPI(包名, 升级=False, 超时=900):
 
 def 卸PyPI(包名, 超时=300):
     """用 pip 卸一个包。返回 (成功, 说明)。"""
+    # 同 装PyPI：`-y`、`-r` 之类会被 pip 当成自己的选项，
+    # 而不是包名 —— 一个手滑就能让它去读 requirements 文件。
+    if not 包名 or 包名.startswith("-"):
+        return False, (
+            "包名不合法：「%s」。包名不能为空、也不能以 - 开头（那会被 pip "
+            "当成选项）。" % 包名)
+    # 与 装PyPI 同口径：卸载也得用发行包名（yaml → PyYAML），
+    # 否则 `pip uninstall yaml` 卸不掉真正装上的 PyYAML。
+    try:
+        import pypi映射
+
+        包名 = pypi映射.安装名(包名) or 包名
+    except Exception:  # noqa: BLE001
+        pass
     命令 = pip命令()
     if 命令 is None:
         return False, "找不到 pip，卸不了。"
@@ -651,12 +910,18 @@ def 依赖状态(目录=None, 索引文件=None):
     except 依赖声明.依赖错误:
         return [], []
     记录 = 读记录()
+    # 记录文件丢了/被手改过时，包目录还在 —— 那些包其实是"装着"的。
+    # 只看记录会报"缺 X"，用户去装又会得到"已经装过"，自相矛盾。
+    在库 = set(库目录里的包())
     缺 = []
     for 包名, 版本 in 条目们:
         已装版本 = ""
         if 包名 in 记录 and isinstance(记录[包名], dict):
             已装版本 = str(记录[包名].get("版本", ""))
         if not 已装版本:
+            if 包名 in 在库:
+                # 目录在、版本不明：算装上了，但版本对不对没法判断
+                continue
             缺.append(包名)
         elif 版本 and 依赖声明.比较版本(已装版本, 版本) < 0:
             缺.append("%s（要 %s，现在 %s）" % (包名, 版本, 已装版本))

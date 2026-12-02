@@ -12,6 +12,7 @@
 
 import os
 import sys
+import subprocess
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -169,6 +170,29 @@ try:
     面板2.deleteLater()
 except Exception as e:  # noqa: BLE001
     检("非仓库面板能构造", False, repr(e))
+
+print("== 七之二、刚 git init 的空仓库要能用（未出生分支）==")
+# `git init` 之后还没 commit 时 rev-parse HEAD 是失败的。以前面板判死
+# 「读不到当前分支」整块不可用 —— 用户看不到刚放进项目的未跟踪文件。
+_空库 = tempfile.mkdtemp()
+subprocess.run([版本控制.找git() or "git", "init", "-q", _空库],
+               capture_output=True)
+_新文件 = os.path.join(_空库, "甲 文件.xht")
+with open(_新文件, "w", encoding="utf-8") as f:
+    f.write("核说(1)\n")
+_状态 = 版本控制.状态(_空库)
+检(_状态["可用"], "空仓库也算可用（原因：%r）" % _状态["原因"])
+检(bool(_状态["分支"]) and "读不到" not in _状态["分支"],
+   "空仓库有分支名（%r）" % _状态["分支"])
+检(("??", "甲 文件.xht") in _状态["改动"],
+   "能列出未跟踪文件（%r）" % (_状态["改动"],))
+try:
+    _面板3 = 版本控制窗口.版本控制窗口(窗, _空库)
+    检("空仓库面板能构造", True, "行数 %d" % _面板3.树.topLevelItemCount())
+    _面板3.close()
+    _面板3.deleteLater()
+except Exception as e:  # noqa: BLE001
+    检("空仓库面板能构造", False, repr(e))
 
 print("== 八、绝不能有写操作（只读保证）==")
 with open(os.path.join(根, "版本控制.py"), encoding="utf-8") as f:

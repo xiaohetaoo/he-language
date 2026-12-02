@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from PySide6.QtGui import QTextCursor  # noqa: E402
 
 import 核工坊Qt  # noqa: E402
+import 编辑器  # noqa: E402
 
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
@@ -514,6 +515,129 @@ _区 = _编m.折叠区(_父)
    repr(_编m.缩进数("　　　核说")))
 检("缩进数没把半角空格算错", _编m.缩进数("    核说") == 4,
    repr(_编m.缩进数("    核说")))
+
+print()
+print("== 行号栏命中测试：文末以下的空白必须 O(1) 判空 ==")
+# _块在y 以前只靠循环跳块，坐标落在文末下方时会把从可见首块到文末的
+# 所有块全扫一遍（2 万行一次 35ms）—— mouseMove 每动一下就卡。
+# 现在先拿末块位置比一下，越过就判空。
+_编h = 新编("\n".join("核说(%d)" % i for i in range(20000)) + "\n")
+_编h.resize(900, 700)
+_编h.show()
+应用.processEvents()
+import time as _计时  # noqa: E402
+
+_t0 = _计时.time()
+for _ in range(50):
+    _空 = _编h._块在y(9999999)
+_耗 = (_计时.time() - _t0) / 50
+检("文末以下判空（耗时 %.2f ms/次）" % (_耗 * 1000), _空 is None, repr(_空))
+检("文末以下的判定不再全文扫描（< 2ms/次）", _耗 < 0.002, "实测 %.1f ms" % (_耗 * 1000))
+_编h.置文本("核说(1)\n核说(2)\n")
+应用.processEvents()
+检("短文档：文末空白判空", _编h._块在y(600) is None, repr(_编h._块在y(600)))
+_首 = _编h._块在y(20)
+检("短文档：第一行仍能命中", _首 is not None and _首.blockNumber() == 0,
+   repr(_首))
+
+print()
+print("== 折叠区缓存：边界那一行自己改了，必须重算 ==")
+# `_缓存边界` 以前只判 `编辑位置 < 界块.position()`，
+# 于是「在边界行行首敲一个空格」（编辑位置 = 界起+1）被当成区域外改动，
+# 直接复用旧缓存 —— 边界行缩进变深、本该并进折叠区，却要等下一次
+# 别处的改动才更新。表现为「折起来后边界的下一行仍然露着」。
+_编c = 新编("核定义 甲()：\n    乙 = 1\n丙 = 2\n")
+_块0 = _编c.document().findBlockByNumber(0)
+检("缓存前：折叠区 = 1", _编c.折叠区(_块0) == 1, repr(_编c.折叠区(_块0)))
+_界块 = _编c.document().findBlockByNumber(2)
+_游 = QTextCursor(_界块)
+_游.movePosition(QTextCursor.StartOfBlock)
+_编c.setTextCursor(_游)
+_编c.insertPlainText(" ")
+应用.processEvents()
+检("边界行加缩进后：折叠区 = 2（缓存必须失效重算）",
+   _编c.折叠区(_块0) == 2, repr(_编c.折叠区(_块0)))
+# 反方向：把缩进删回去，区域要收回来
+_界块 = _编c.document().findBlockByNumber(2)
+_游 = QTextCursor(_界块)
+_游.movePosition(QTextCursor.StartOfBlock)
+_游.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor, 1)
+_游.removeSelectedText()
+应用.processEvents()
+检("边界行去掉缩进后：折叠区回到 1", _编c.折叠区(_块0) == 1,
+   repr(_编c.折叠区(_块0)))
+# 改动落在边界行之后（文末追加一行）时缓存仍要命中 —— 别把缓存改没了
+_末 = _编c.document().blockCount()
+_块0 = _编c.document().findBlockByNumber(0)
+_前 = _编c.折叠区(_块0)
+_编c.appendPlainText("丁 = 3")
+应用.processEvents()
+检("边界行之后的追加不影响折叠区", _编c.折叠区(_编c.document().findBlockByNumber(0)) == _前,
+   "改前 %r 改后 %r" % (_前, _编c.折叠区(_编c.document().findBlockByNumber(0))))
+
+print()
+print("== 行首显示列：缩进参考线 / 缩进宽度 同一口径 ==")
+# 全角空格算 2 列、制表符补到下一个制表位——这三个数必须和 缩进数、
+# 作用域.缩进层级 一致，否则参考线画在错误的层级上（或干脆不画）。
+for _文, _期望, _说明 in (
+    ("", 0, "空行"),
+    ("    ", 4, "4 个半角"),
+    ("\u3000\u3000", 4, "2 个全角"),
+    ("\t", 4, "1 个 Tab（制表宽 4）"),
+    ("\t\t", 8, "2 个 Tab"),
+    ("  \u3000 ", 5, "半角+全角+半角"),
+    (" 甲", 1, "缩进后接正文"),
+):
+    检("行首列数：%s = %d" % (_说明, _期望),
+       编辑器.编辑器.行首列数(_文, 4) == _期望, repr(编辑器.编辑器.行首列数(_文, 4)))
+检("行首列数：制表宽 8 时 1 个 Tab = 8",
+   编辑器.编辑器.行首列数("\t", 8) == 8, repr(编辑器.编辑器.行首列数("\t", 8)))
+
+print()
+print("== 折叠缓存：新文档也要能缓存（改动位置不明 ≠ 永不缓存） ==")
+# _文本变化 没跑过的文档（刚 置文本 载入）里，_编辑位置 以前是 -1，
+# 而 `-1 < 块.position()` 对第一块之外的块恒成立 —— 看起来有缓存；
+# 改成「位置不明一律失效」之后若不补记位置，整份文档就永远不缓存。
+# 置文本 现在显式记 _编辑位置 = 0（整份从第 0 字起换过）。
+_编d = 新编("核定义 甲()：\n    乙 = 1\n    核若 乙：\n        丙 = 2\n丁 = 3\n")
+_块甲 = _编d.document().findBlockByNumber(0)
+_编d.折叠区(_块甲)                      # 第一次：算出来并写进缓存
+_数 = _编d._数据(_块甲)
+检("置文本 后 _编辑位置 已记成 0", getattr(_编d, "_编辑位置", None) == 0,
+   repr(getattr(_编d, "_编辑位置", None)))
+检("置文本 后折叠区能写进缓存（区止块 非空）",
+   _数 is not None and _数.区止块 is not None and _数.区止块.isValid(),
+   repr(_数))
+# 改动在区域的**前面**（第 0 块自身）时仍必须重算 —— 不能因为有了缓存就不看
+_编d.置文本("核定义 甲()：\n    乙 = 1\n丁 = 3\n")
+_编d.折叠区(_编d.document().findBlockByNumber(0))
+检("换成更短的内容后折叠区跟着变", _编d.折叠区(_编d.document().findBlockByNumber(0)) == 1,
+   repr(_编d.折叠区(_编d.document().findBlockByNumber(0))))
+
+print()
+print("== 全部折叠的性能：缓存真的用上了（O(N) 而不是 O(N²)） ==")
+# `_冒号块区` 以前用 `_数据(块)`（不新建），普通块没有 userData →
+# 算出来的区域无处存放，每次 折叠区() 都重扫一遍；全部折叠 对每块各扫一次
+# 就成了 O(N²)。实测 4000 行：修前 ~1.4s，修后 ~0.1s。
+_编p = 新编("\n".join(
+    "\n".join(["核定义 f%d()：" % i, "    甲 = 1", "    核若 甲：",
+               "        核说(甲)", "    核说(2)"])
+    for i in range(800)  # 4001 行
+) + "\n核说(9)\n")
+应用.processEvents()
+_t = _计时.time()
+_编p.全部折叠()
+应用.processEvents()
+_折耗 = _计时.time() - _t
+检("4000 行全部折叠 < 0.6s（实测 %.3fs）" % _折耗, _折耗 < 0.6, "%.3fs" % _折耗)
+# 只数「当前真正生效的折叠」：800 个函数被折起后，函数内那 800 个 若 的
+# 标记虽然也置上了，但都躲在父区域里，不额外计数。
+检("折叠后确实折起了 800 个函数块", _编p._折叠数 == 800, repr(_编p._折叠数))
+_t = _计时.time()
+_编p.全部展开()
+应用.processEvents()
+_展耗 = _计时.time() - _t
+检("4000 行全部展开 < 0.3s（实测 %.3fs）" % _展耗, _展耗 < 0.3, "%.3fs" % _展耗)
 
 print()
 print("=" * 62)

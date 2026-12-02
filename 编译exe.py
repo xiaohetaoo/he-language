@@ -43,7 +43,10 @@ import subprocess
 import sys
 import tempfile
 
-根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 本文件就在仓库根目录（不在 测试/ 里）—— 只退一层。
+# 以前写成 dirname(dirname(...))，退成了 D:\dsh，于是 `素材/核图标.ico`
+# 永远判成「不存在」→ 编出来的 exe **静默地用 PyInstaller 默认图标**。
+根目录 = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, 根目录)
 
 import 核  # noqa: E402
@@ -190,8 +193,13 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
                                os.path.basename(源路径)))
 
         名 = os.path.splitext(os.path.basename(产物路径))[0]
+        解释器 = 找解释器()
+        if not 解释器:
+            # subprocess 收到 [None, ...] 会抛 TypeError（不是 OSError），
+            # 之前的 except 抓不到，命令行就甩一段 traceback。
+            return False, "找不到可用的 Python 解释器，装不了 PyInstaller。"
         命令 = [
-            找解释器(), "-m", "PyInstaller",
+            解释器, "-m", "PyInstaller",
             "--noconfirm", "--clean",
             "--onefile",
             "--console" if 控制台 else "--windowed",
@@ -221,7 +229,17 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
             出 = ((结果.stdout or "") + (结果.stderr or "")).strip()
             return False, "PyInstaller 失败：\n%s" % 出[-1200:]
 
-        shutil.copy2(打包出来, 产物路径)
+        try:
+            shutil.copy2(打包出来, 产物路径)
+        except OSError as e:
+            # 目标 exe 正开着（Windows 不允许覆盖运行中的 exe）、
+            # 或者产物目录没有写权限。以前这层异常直接冒出去 →
+            # 命令行甩一段英文 traceback；GUI 里只看到「编译失败」没原因。
+            return False, (
+                "打好了但写不进目标位置：%s\n"
+                "        目标：%s\n"
+                "        如果是「另一个程序正在使用此文件」，"
+                "先把那个 exe 关掉再编译。" % (e.strerror or e, 产物路径))
         大小 = os.path.getsize(产物路径)
         return True, "已生成 %s（%d 字节）" % (产物路径, 大小)
     finally:

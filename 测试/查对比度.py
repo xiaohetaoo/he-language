@@ -83,6 +83,9 @@ for 主题名, 色 in 主题.主题集.items():
     # diff 预览：增/删行的字压在各自的底色上
     检("diff 增行字 / 增行底", "diff增字", "diff增底", 4.5)
     检("diff 删行字 / 删行底", "diff删字", "diff删底", 4.5)
+    # 文件头 / hunk 头（`+++ b/x`、`@@ -1,3 +1,4 @@`）是强调色字压在**编辑区底**上，
+    # 它不带增删底色 —— 以前只查了增删两种，这一对从没进过检查。
+    检("diff 头字 / 编辑区底", "diff头字", "编辑器", 4.5)
     # 异常名：0.1.7 新增的语法着色键（异常表 34 个中文名不再无色）。
     检("异常名 / 编辑器底", "异常名", "编辑器", 4.5)
     # 库名：0.2.1 新增（模块表 4 词 + 库成员表 67 词以前不在任何词集里，全无色）。
@@ -148,6 +151,71 @@ if 命中:
         问题.append("QSS 第 %d 行写死 #FFFFFF：%s" % (行号, 行))
 else:
     print("  OK  QSS 里剩下的 #FFFFFF 全在实心按钮/菜单/关闭钮上（对比度已达标）")
+
+print()
+print("== Tk 旧版的配色（核工坊.py 里的 深色/浅色 字典）==")
+# Qt 版一直有这道守卫，Tk 版**没有** —— 于是它悄悄留着两颗几乎看不见的色：
+#   深色 当前行 #22252A 压 #1E1F22 = 1.07:1、缩进线 #313438 = 1.32:1
+#   浅色 当前行 #f2f6fc 压 #fbfcfd = 1.06:1、缩进线 #e3e6ea = 1.22:1
+# 同一台电脑上切到旧界面，「当前行」「缩进线」直接消失。
+# 这里不 import 核工坊（它是界面主程序，import 会初始化 Tk），
+# 而是用 ast 只把两个字典字面量读出来。
+import ast  # noqa: E402
+
+with open(os.path.join(这里, "核工坊.py"), encoding="utf-8") as f:
+    _树 = ast.parse(f.read())
+_Tk主题 = {}
+for _节点 in _树.body:
+    if (isinstance(_节点, ast.Assign)
+            and isinstance(_节点.targets[0], ast.Name)
+            and _节点.targets[0].id in ("深色", "浅色")):
+        _Tk主题[_节点.targets[0].id] = ast.literal_eval(_节点.value)
+检查数 += 1
+if set(_Tk主题) != {"深色", "浅色"}:
+    问题.append("Tk 主题字典没读到（实际：%r）" % list(_Tk主题))
+
+for 名, 色 in _Tk主题.items():
+    print("== Tk %s ==" % 名)
+    检("正文 / 编辑器底", "文本", "编辑器", 4.5)
+    检("次要文字 / 面板底", "次要文本", "面板", 4.5)
+    检("行号字 / 行号底", "行号字", "行号底", 4.5)
+    检("控制台字 / 控制台底", "控制台字", "控制台底", 4.5)
+    检("选中行字 / 选中行底", "选中行字", "选中行", 4.5)
+    检("面包屑字 / 面包屑底", "面包屑字", "面包屑", 4.5)
+    for _键 in ("注释", "字符串", "数字", "关键字", "内置", "函数名"):
+        检("%s / 编辑器底" % _键, _键, "编辑器", 4.5)
+    for 说明, 键, 底键 in (("当前行 / 编辑器底", "当前行", "编辑器"),
+                          ("缩进线 / 编辑器底", "缩进线", "编辑器")):
+        比 = 对比度(色[键], 色[底键])
+        检查数 += 1
+        if 比 < 1.60:
+            问题.append("Tk %s：%s 只有 %.2f:1，低于 1.60，屏幕上基本看不出来"
+                        % (名, 说明, 比))
+        else:
+            print("  OK  Tk %s：%.2f:1（≥ 1.60）" % (说明, 比))
+
+print()
+print("== 主按钮强调只认 primary 属性，不许再用 :default ==")
+# 见 主题.py 里 QPushButton[primary] 上面那段说明：Qt 会把「默认按钮」
+# 偷转给对话框里第一个 autoDefault 的按钮，于是 :default 会飘到
+# 「更改…」这类次要按钮上，把它染成主色。既然所有需要强调的按钮
+# 都由代码显式 setProperty("primary","true")，这条规则必须不存在。
+_净 = re.sub(r"/\*.*?\*/", "", 主题._QSS, flags=re.S)
+检查数 += 1
+if re.search(r"QPushButton:default", _净):
+    问题.append("QSS 里还留着 QPushButton:default 规则（会让次要按钮变主色）")
+else:
+    print("  OK  QSS 里没有 QPushButton:default")
+
+# 每个自建对话框的「确定 / 保存」按钮都要真的带上 primary 属性
+for _文件 in ("设置窗口Qt.py", "查找对话框.py", "帮助窗口.py", "版本控制窗口.py"):
+    with open(_文件, encoding="utf-8") as f:
+        _源 = f.read()
+    检查数 += 1
+    if 'setProperty("primary", "true")' not in _源:
+        问题.append("%s 里没有任何按钮设 primary（对话框会没有主按钮）" % _文件)
+    else:
+        print("  OK  %s 有主按钮" % _文件)
 
 print()
 print("=" * 62)

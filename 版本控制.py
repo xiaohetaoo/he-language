@@ -161,10 +161,19 @@ def 状态(目录):
 
     码, 出 = _跑(目录, ["rev-parse", "--abbrev-ref", "HEAD"])
     if 码 != 0:
-        结果["原因"] = "读不到当前分支"
-        return 结果
-    结果["分支"] = 出.strip() or "(未知)"
-    结果["可用"] = True
+        # `git init` 之后还没 commit 的仓库是个「未出生分支」：
+        # rev-parse HEAD 直接失败。以前这里判死「读不到当前分支」，
+        # 于是刚建好的仓库在版本面板里整块不可用 —— 用户看不到
+        # 新添的未跟踪文件，也没法提交第一版。
+        # 换 symbolic-ref 能读到分支名（main/master），读不到就标「无提交」。
+        码2, 出2 = _跑(目录, ["symbolic-ref", "--short", "HEAD"])
+        结果["分支"] = (出2.strip() if 码2 == 0 and 出2.strip() else "") + (
+            "" if 码2 == 0 and 出2.strip() else "(无提交)"
+        )
+        结果["可用"] = True
+    else:
+        结果["分支"] = 出.strip() or "(未知)"
+        结果["可用"] = True
 
     码, 出 = _跑(目录, ["status", "--porcelain"])
     if 码 == 0:

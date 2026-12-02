@@ -45,7 +45,16 @@ class 查找对话框(QDialog):
         self.setStyleSheet(主窗.styleSheet())
         # 主窗换主题时要被 核工坊Qt.主窗._同步对话框样式 重新套一遍
         self.跟主题 = True
-        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        # **不再设 WindowStaysOnTopHint**（本轮修）。
+        #
+        # 那个标志是「压在所有窗口之上」，不分是不是本程序的窗口：用户切到
+        # 浏览器、资源管理器，这个查找框仍然盖在最上层，还抢不到焦点、
+        # 关不掉 —— 只能先点回核工坊。它想要的效果（浮在编辑器上面）本来
+        # 就由「父窗口是主窗」保证了：有父窗口的对话框始终在主窗之上。
+        #
+        # 顺带也能进任务栏之外的正常层级，与设置/帮助/版本控制几个对话框
+        # 的窗口行为保持一致。
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, False)
 
         if 编辑器 is not None:
             游 = 编辑器.textCursor()
@@ -207,6 +216,10 @@ class 跳转对话框(QDialog):
 
     def 跳(self):
         文 = self.框.text().strip()
+        # 中文输入法下很容易打出全角数字「１２」—— int("１２") 直接 ValueError，
+        # 用户明明看着是数字，却收到「行号要写 1 到 N 之间的整数」。
+        # 先把全角数字折成半角，再解析。
+        文 = 文.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
         try:
             行 = int(文)
         except ValueError:
@@ -215,10 +228,10 @@ class 跳转对话框(QDialog):
         if 编 is not None and not _还活着(编):
             编 = None
         if 编 is not None and 行 >= 1 and 编.跳到行(行):
-            # close() 结束模态循环；deleteLater() 交给事件循环回收。
-            # 直接 destroy() 在 exec() 里可能让循环拿不到返回值而卡住。
+            # close() 结束模态循环；回收交给调用方（主窗.跳到行 在 exec()
+            # 之后有一句 deleteLater）。两处都排删除的话，同一个对象会收到
+            # 两次 DeferredDelete —— 第一次已销毁，第二次拿到空壳。
             self.close()
-            self.deleteLater()
             return
         # 跳不过去要**说出来**。以前输错（空、字母、0、超出末行）时
         # 什么都不发生：对话框不动、没有任何提示，用户以为按钮坏了。

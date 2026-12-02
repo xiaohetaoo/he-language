@@ -21,6 +21,12 @@ import 主题
 跳过目录 = {"__pycache__", "build", "dist", "版本", ".git", ".idea", ".vscode"}
 跳过后缀 = (".pyc", ".pkg", ".pyz", ".toc", ".exe", ".zip")
 
+#: 能在编辑器里打开的后缀。必须与 `核工坊Qt.可打开后缀` 一致 ——
+#: 项目树双击、拖放、「打开」对话框、这里四处各有一份判断，
+#: 差一个就会变成「树里看得见、快速打开搜不到」。
+#: 两边取值由 `测试/查健壮性.py` 第十二节交叉断言，防止以后再漂。
+可打开后缀 = (".xht", ".py", ".md", ".txt", ".json")
+
 
 def _子序列得分(词, 文):
     """词是不是 文 的子序列？是则返回得分（越大越好），否则返回 None。
@@ -91,7 +97,10 @@ class 快速打开(QDialog):
         # 长得像输入框、能点进去选中文字，用户会以为「这里也能打字过滤」，
         # 敲了半天没反应才发现上面那个才是输入框。
         self.提示 = QLabel("")
-        self.提示.setObjectName("crumb")
+        # 用 hintText 而不是 crumb：crumb 是顶栏面包屑的 12px，
+        # 其余对话框（版本控制、帮助、设置）的说明行统一是 hintText 的 11px。
+        # 同一个角色用两套样式，切主题/调字号时这两处就会差一档（UI 一致性）。
+        self.提示.setObjectName("hintText")
         布局.addWidget(self.提示)
 
         self._过滤("")
@@ -106,7 +115,12 @@ class 快速打开(QDialog):
                   Qt.Key_PageDown: 8, Qt.Key_PageUp: -8}.get(键)
             if 步 is not None and self.列表.count():
                 行 = self.列表.currentRow()
-                新 = max(0, min(self.列表.count() - 1, (行 if 行 >= 0 else 0) + 步))
+                if 行 < 0:
+                    # 没有选中项时，↓ 应该落到第 0 行、↑ 落到最后一行 ——
+                    # 以前一律从 0 加步长，按一下 ↓ 直接跳过了第一项。
+                    新 = 0 if 步 > 0 else max(0, self.列表.count() - 1)
+                else:
+                    新 = max(0, min(self.列表.count() - 1, 行 + 步))
                 self.列表.setCurrentRow(新)
                 return True
         return super().eventFilter(对象, 事件)
@@ -131,7 +145,7 @@ class 快速打开(QDialog):
                 # 不是给用户打开的入口，列出来只会干扰（P2-18）。
                 if 名.startswith("_"):
                     continue
-                if not 名.lower().endswith((".xht", ".py", ".md", ".txt", ".json")):
+                if not 名.lower().endswith(可打开后缀):
                     continue
                 全 = os.path.join(目录, 名)
                 结果.append((os.path.relpath(全, 根), 全))
@@ -200,8 +214,10 @@ class 快速打开(QDialog):
                     # 说了原因，这里保留对话框，别顺手关掉。
                     self.提示.setText("打不开：%s（不是文本文件或读不了）" % 相对)
                     return
-                # close() 让 exec() 正常返回，再交给事件循环回收。
-                # 直接 destroy() 在模态循环里可能卡住。
+                # close() 让模态的 exec() 正常返回。
+                # **不要**在这里再 deleteLater：调用方（主窗.快速打开）
+                # 在 exec() 返回之后有一句 deleteLater，两处都写等于
+                # 给同一个对象排两次删除 —— 第一次已把它销毁，
+                # 第二次拿到的 Python 包装对象底下已经没有 C++ 对象了。
                 self.close()
-                self.deleteLater()
                 return

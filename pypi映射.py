@@ -28,10 +28,39 @@ Python 库本身没有中文名，核语言要能用它们就得有个映射。
 这张表里的中文名是**公开契约**：用户写了 `核导入 核数值库`，
 改了就等于把别人的程序弄坏。要废弃一个名字应该保留它、指向新名字。
 """
-import io
 import sys
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+def 准备控制台():
+    """把标准输出/错误切到 UTF-8。**只在作为脚本直接运行时调用。**
+
+    以前这三行写在模块顶层：
+
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+    它有两个毛病，第二个是致命的：
+
+    ① 导入一张**映射表**顺手改掉全局 `sys.stdout` —— 调用方（比如界面
+       把输出重定向到日志窗口）再想接管输出就打架。
+    ② `pythonw.exe` / PyInstaller `--windowed` 下 `sys.stdout` 是 **None**，
+       `sys.stdout.buffer` 直接抛 AttributeError → 被 `核.py` 的
+       `_pypi英文` 的 `except` 吞掉 → **整张中文别名表静默失效**：
+       同一条 `核导入 核数值库`，命令行里正常，界面上报
+       ModuleNotFoundError，而两边都没有任何报错线索。
+
+    现在用 `reconfigure`（不换对象，只改编码），并且容忍 None / 没有
+    `reconfigure` 的流（被重定向到自定义对象时）。
+    """
+    for 流 in (sys.stdout, sys.stderr):
+        try:
+            if 流 is None or not hasattr(流, "reconfigure"):
+                continue
+            if 流.isatty():
+                流.reconfigure(errors="replace")
+            else:
+                流.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - 输出编码修不好也不该影响功能
+            pass
 
 #: 中文名 → PyPI 包名。只放**常用**的，别贪多。
 pypi映射 = {
@@ -109,18 +138,73 @@ def 英文名(中文名):
     return pypi映射.get(中文名)
 
 
+#: 英文**导入名** → pip 要装的**发行包名**（Dist-Name）。
+#:
+#: 为什么需要单独一张：`pip install` 认的是发行包名，`import` 认的是导入名，
+#: 两者经常不一样 —— 这张表里的三条就是实测会踩的：
+#:   · `import yaml` 的发行包叫 **PyYAML**；PyPI 上确实有个叫 `yaml` 的包，
+#:     但它是早已废弃的占位包，装上去 import 仍然失败。
+#:   · `import PIL` / `import pillow` 的发行包叫 **Pillow**（大小写不敏感，
+#:     但写成小写在某些索引镜像上会 404）。
+#:   · `核统计库` 映射到 `scipy.stats`，那是**子模块**，没有同名的发行包，
+#:     要装的是 `scipy`。
+#: 映射里没有的走默认：取第一段（`scipy.stats` → `scipy`）。
+pip包名 = {
+    "yaml": "PyYAML",
+    "pillow": "Pillow",
+    "PIL": "Pillow",
+}
+
+
+def 安装名(英文名):
+    """英文导入名 → pip 的发行包名（装/卸都用它）。
+
+    `核 安装 核配置库 --pip` 以前把导入名 `yaml` 直接丢给 pip，
+    装的是 PyPI 上那个废弃占位包 —— 装完 `import yaml` 依旧失败，
+    用户看到的是「装成功了但用不了」。现在统一换成 PyYAML。
+    """
+    名 = (英文名 or "").strip()
+    if not 名:
+        return 名
+    if 名 in pip包名:
+        return pip包名[名]
+    return 名.split(".")[0]
+
+
 def 说明(英文名):
     """英文包名 → 中文说明。"""
     return pypi说明.get(英文名, "")
 
 
+#: 3.10 以下没有 `sys.stdlib_module_names`，用这张手写表兜底
+#: （只列本表里出现过的标准库包，够用就行，不求全）。
+_标准库兜底 = frozenset((
+    "json", "datetime", "threading", "zipfile", "hashlib",
+    "random", "logging", "argparse", "re", "tkinter",
+    "urllib", "os", "sys", "math", "time",
+))
+
+
 def 是标准库(英文名):
-    """这个包是 Python 自带的吗（不用装）？"""
-    return 英文名 in (
-        "json", "datetime", "threading", "zipfile", "hashlib",
-        "random", "logging", "argparse", "re", "tkinter",
-        "urllib.request", "os", "sys", "math", "time",
-    )
+    """这个包是 Python 自带的吗（不用装）？
+
+    以前是一张手写的 15 项白名单，漏掉的 `csv` / `sqlite3` / `statistics`
+    这类照样被判成「第三方」，于是 `核 安装 csv --pip` 走到 pip 装一个
+    PyPI 上根本不存在的包，报一句「Could not find a version…」——
+    用户以为是网络问题。现在以 `sys.stdlib_module_names`（3.10+ 自带、
+    Python 自己的权威列表）为准，老版本退回手写表。
+
+    子模块按**顶层包**判：`urllib.request`、`scipy.stats` 都只取第一段 ——
+    前者能判对（urllib 是标准库），后者也判对（scipy 不在标准库里）。
+    """
+    名 = (英文名 or "").strip().lower().replace("-", "_")
+    if not 名:
+        return False
+    顶层 = 名.split(".")[0]
+    表 = getattr(sys, "stdlib_module_names", None)
+    if 表:
+        return 顶层 in 表
+    return 顶层 in _标准库兜底
 
 
 def 全部条目():
@@ -129,3 +213,10 @@ def 全部条目():
     for 中, 英 in sorted(pypi映射.items()):
         们.append((中, 英, 说明(英)))
     return 们
+
+
+if __name__ == "__main__":
+    准备控制台()
+    print("PyPI 中文名映射：%d 条" % len(pypi映射))
+    for 中, 英, 说 in 全部条目():
+        print("  %-12s → %-16s %s" % (中, 英, 说))

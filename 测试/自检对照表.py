@@ -138,6 +138,41 @@ def 主():
         print("       （还没生成 对照表.md）")
 
     print()
+    print("[表值有效性：翻译过去的名字在 Python 里真的存在吗]")
+    # 这一节防的是**手滑**：中文名对、英文名拼错（`sqr` 写成 `sqrt`、
+    # `readlines` 写成 `readlines_`）。这种错在运行前完全看不出来 ——
+    # 转译产物照样生成，直到用户真去用才 AttributeError，
+    # 而且报错指向的是用户那一行，不像语言表的问题。
+    import builtins
+    import importlib
+    import io
+
+    缺函 = sorted(v for v in 核.函数表.values() if not hasattr(builtins, v))
+    检查(not 缺函, "函数表的值都在 builtins 里%s" % (
+        "（找不到：%s）" % "、".join(缺函) if 缺函 else ""))
+
+    # 方法：容器 / 字符串 / 文件 三类对象的方法名合集
+    方法池 = set()
+    for 对象 in (list, str, dict, set, tuple, io.StringIO()):
+        方法池 |= set(dir(对象))
+    缺法 = sorted(v for v in 核.方法表.values() if v not in 方法池)
+    检查(not 缺法, "方法表的值都是容器/字符串/文件的方法%s" % (
+        "（找不到：%s）" % "、".join(缺法) if 缺法 else ""))
+
+    # 库成员：在 核.py 认识的任一模块里能找到即可（同一个英文名可能来自
+    # 多个模块，比如 time.time 与 datetime.time，只要有一个真的存在就行）
+    成员池 = set()
+    模块名们 = sorted({v for v in 核.模块表.values()})
+    for 模 in 模块名们:
+        try:
+            成员池 |= set(dir(importlib.import_module(模)))
+        except Exception:  # noqa: BLE001 - 某个平台没这个模块就跳过
+            continue
+    缺员 = sorted(v for v in 核.库成员表.values() if v not in 成员池)
+    检查(not 缺员, "库成员表的值都在对应模块里%s" % (
+        "（找不到：%s）" % "、".join(缺员) if 缺员 else ""))
+
+    print()
     if 失败:
         print("失败 %d 项：" % len(失败))
         for 项 in 失败:

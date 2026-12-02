@@ -594,8 +594,13 @@ QPushButton[primary="true"] {
     background: __按钮底__; color: #FFFFFF;
 }
 QPushButton[primary="true"]:hover { background: __按钮热__; }
-QPushButton:default { background: __按钮底__; color: #FFFFFF; }
-QPushButton:default:hover { background: __按钮热__; }
+/* **不要**再补 `QPushButton:default` 规则（0.3.2 删）。
+   上面那段注释说的就是它的毛病：Qt 显示对话框时会把「默认按钮」偷偷
+   转给焦点链里第一个 autoDefault 的按钮 —— 于是「更改…」这种次要按钮
+   被染成主色、看着像推荐操作，回车还会触发它。
+   两个规则同时存在时，属性选择器的优先级并不比 :default 高：
+   实测那些被 Qt 抢成 default 的普通按钮照样是蓝底白字，等于白写属性。
+   所有需要强调的按钮都由代码显式 setProperty("primary","true")。 */
 QCheckBox { color: __文本__; spacing: 8px; background: transparent; }
 /* 指示器由 _控件样式 自绘（见 核工坊Qt）：QSS 一旦写 ::indicator 的
    background，就把整个子控件接管了，而对勾是 QSS 画不出来的东西 ——

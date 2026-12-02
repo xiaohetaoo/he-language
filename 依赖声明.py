@@ -133,7 +133,11 @@ def 比较版本(甲, 乙):
                     数字 += 字
                 else:
                     break
-            出.append(int(数字) if 数字 else 0)
+            # 只取前 18 位：Python 3.11 起 int() 对超过 4300 位的十进制串
+            # 会抛 ValueError（防 DoS 的 digit limit）。依赖清单是手写文件，
+            # 粘进一串几千个数字完全可能 —— 那不该让整个「装依赖」崩掉。
+            # 版本号里没人会关心第 19 位之后的差别。
+            出.append(int(数字[:18]) if 数字 else 0)
         return 出
 
     a = 段们(甲)

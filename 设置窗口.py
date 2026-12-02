@@ -437,7 +437,7 @@ class 设置窗口(tk.Toplevel):
 
         tk.Label(
             self.内容,
-            text="%s %s · Python %s" % (内核.程序名, 内核.版本, __import__("sys").version.split()[0]),
+            text="%s %s · Python %s" % (内核.程序名, 内核.版本, sys.version.split()[0]),
             bg=主题["窗口"],
             fg=主题["次要文本"],
             font=界面字体,
@@ -656,7 +656,9 @@ class 设置窗口(tk.Toplevel):
     def 确定(self):
         self.应用()
         self.结果 = True
-        self.destroy()
+        # 走 销毁() 而不是直接 destroy()：它会把自绘下拉的 Tk 菜单等
+        # 子控件先拆掉再销毁窗口，少留 Tcl 命令引用（见 销毁 的注释）。
+        self.销毁()
 
     def 取消(self):
         """还原到最近一次「应用」时的主题/字号（没应用过就还原到打开时）。"""
@@ -710,4 +712,4 @@ class 设置窗口(tk.Toplevel):
         主窗.存配置()
         # 结果 不在这里置 False：用户可能先按过「应用」（已写盘），
         # 再按 Esc/取消；那部分提交过的东西不能算没保存。
-        self.destroy()
+        self.销毁()
