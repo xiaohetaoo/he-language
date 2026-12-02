@@ -70,9 +70,14 @@ pypi映射 = {
     "核科学库": "scipy",
     "核绘图库": "matplotlib",
     "核符号库": "sympy",
-    "核统计库": "scipy.stats",    # scipy 的子模块，不是独立包
+    # **标准库不放这张表**：datetime / hashlib / logging / re 这些都是
+    # 标准库，进 `模块表` 就够了。pypi映射 只管「要 pip 装」的第三方包。
+    # 放这里会让 `核 安装 核日期库 --pip` 去 PyPI 找一个叫 datetime 的包。
+
+    # `核统计库` / `核表格库` 让给**标准库**（statistics / csv）——
+    # 那两个不用装，而且普通用户直觉上就是它们。见文件末尾的说明。
+    "核统计分布库": "scipy.stats",   # scipy 的子模块，不是独立包
     "核数据框库": "pandas",
-    "核表格库": "pandas",
     # —— 网络 ——
     "核请求库": "requests",
     "核爬虫库": "requests",
@@ -89,14 +94,10 @@ pypi映射 = {
     "核配置库": "yaml",
     "核编解码库": "json",
     # —— 工具 / 其它 ——
-    "核日期库": "datetime",
     "核定时器库": "threading",
     "核压缩库": "zipfile",
-    "核哈希库": "hashlib",
     "核随机数库": "random",
-    "核日志库": "logging",
     "核命令行解析库": "argparse",
-    "核正则库": "re",
     "核界面库": "tkinter",
     "核绘图界面库": "PySide6",
 }
@@ -146,7 +147,7 @@ def 英文名(中文名):
 #:     但它是早已废弃的占位包，装上去 import 仍然失败。
 #:   · `import PIL` / `import pillow` 的发行包叫 **Pillow**（大小写不敏感，
 #:     但写成小写在某些索引镜像上会 404）。
-#:   · `核统计库` 映射到 `scipy.stats`，那是**子模块**，没有同名的发行包，
+#:   · `核统计分布库` 映射到 `scipy.stats`，那是**子模块**，没有同名的发行包，
 #:     要装的是 `scipy`。
 #: 映射里没有的走默认：取第一段（`scipy.stats` → `scipy`）。
 pip包名 = {

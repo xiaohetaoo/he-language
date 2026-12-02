@@ -19,7 +19,8 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import (QEvent, QObject, QRunnable, QSize, Qt,
+                            QThreadPool, QTimer, Signal)
 from PySide6.QtGui import (
     QAction, QBrush, QColor, QIcon, QKeySequence, QPixmap, QShortcut, QTextCursor,
 )
@@ -38,6 +39,7 @@ from 编辑器 import 编辑器
 这里 = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, 这里)
 
+import 静态检查  # noqa: E402
 import 核  # noqa: E402
 
 
@@ -1442,8 +1444,14 @@ class 主窗(QMainWindow):
         输入布局.addWidget(标)
         self.输入框 = QLineEdit()
         self.输入框.setObjectName("inputBox")
-        self.输入框.setPlaceholderText("程序运行时在这里输入，回车发送")
+        self.输入框.setPlaceholderText("程序运行时在这里输入，回车发送（↑↓ 翻历史，Tab 补全）")
         self.输入框.returnPressed.connect(self.发送输入)
+        # —— 输入历史与补全（任务 C）——
+        # 当前会话内的历史；不持久化（用户明确说不要求）。
+        self._控制台历史 = []
+        self._历史位置 = -1          # -1 = 不在翻历史（正常编辑）
+        self._历史草稿 = ""           # 开始翻历史前，用户没发出去的那行
+        self.输入框.installEventFilter(self)
         输入布局.addWidget(self.输入框, 1)
         布局.addWidget(输入行)
 
@@ -3125,6 +3133,160 @@ class 主窗(QMainWindow):
             self.竖条.设状态点("空闲")
             self.状态("已停止")
 
+    # —— 控制台历史与补全（任务 C）——
+    #
+    # 这两块都做成**纯方法**（不依赖事件对象），这样测试可以直接调，
+    # 不必用 QTest.keyClicks 模拟按键 —— 中文输入在离屏下会崩。
+
+    def _记控制台历史(self, 文):
+        """记一条输入历史。空行不记，连续重复的不记。"""
+        文 = (文 or "").strip()
+        if not 文:
+            return
+        if self._控制台历史 and self._控制台历史[-1] == 文:
+            return          # 连续重复：命令历史的老规矩，不记第二次
+        self._控制台历史.append(文)
+        # 上限：只留最近 200 条，防止长会话吃内存
+        if len(self._控制台历史) > 200:
+            del self._控制台历史[:-200]
+        self._历史位置 = -1
+
+    def 历史上一条(self):
+        """↑：翻到更早的一条。返回要显示在输入框里的文本。"""
+        if not self._控制台历史:
+            return self.输入框.text()
+        if self._历史位置 < 0:
+            # 第一次往上翻：先把当前没发出去的草稿存起来
+            self._历史草稿 = self.输入框.text()
+            self._历史位置 = len(self._控制台历史) - 1
+        elif self._历史位置 > 0:
+            self._历史位置 -= 1
+        # 已经到最老的，停在原地
+        文 = self._控制台历史[self._历史位置]
+        self.输入框.setText(文)
+        # 光标放末尾，方便接着改
+        self.输入框.setCursorPosition(len(文))
+        return 文
+
+    def 历史下一条(self):
+        """↓：翻到更近的一条；翻过最新一条就回到草稿。"""
+        if not self._控制台历史 or self._历史位置 < 0:
+            return self.输入框.text()
+        self._历史位置 += 1
+        if self._历史位置 >= len(self._控制台历史):
+            # 翻过最新 → 回到开始翻之前的那行草稿
+            self._历史位置 = -1
+            文 = self._历史草稿
+        else:
+            文 = self._控制台历史[self._历史位置]
+        self.输入框.setText(文)
+        self.输入框.setCursorPosition(len(文))
+        return 文
+
+    def 补全候选(self, 前缀=None):
+        """Tab 补全的候选集（去重、排序）。
+
+        来源三项（用户指定）：
+        1. **关键词**（`核` 关键字 + 函数名 + 方法名…）
+        2. **模块表 键**（`核正则库` / `正则库` …）
+        3. **当前文件顶层名**（编辑器里这篇的顶层定义）
+
+        `前缀` 为 None 时取输入框里「光标前那一段」。
+        """
+        if 前缀 is None:
+            前缀 = self._当前词()
+        池 = set()
+        # ① 关键词 / 函数 / 方法 / 模块成员
+        for 表名 in ("关键词表", "函数表", "方法表", "参数表",
+                     "异常表", "库成员表"):
+            表 = self._控制台补全表(表名)
+            池 |= set(表.keys())
+        # ② 模块表（标准库中文名）
+        池 |= set(self._控制台补全表("模块表").keys())
+        # ③ 当前文件顶层名
+        #
+        # 编辑器没有现成的「列出顶层名」接口，这里用它已读到的文本
+        # 喂给 `静态检查.收集定义` —— 那张表本来就在算「哪些名字被定义过」，
+        # 只是不区分层级。对补全来说够用（多几个局部名不影响，
+        # 反正还要按前缀过滤）。
+        try:
+            # `self.当前` 是当前文档编辑器；没有文档时是 None。
+            # 编辑器有 `取文本()`；空文档页只是个 QWidget，没有它 ——
+            # 所以先用 hasattr 挡一下，而不是靠 try 兜
+            # （那样会把真 bug 也一起吞掉）。
+            if self.当前 is not None and hasattr(self.当前, "取文本"):
+                定义 = 静态检查.收集定义(self.当前.取文本())
+                池 |= set(定义.keys())
+        except Exception:  # noqa: BLE001 - 编辑器内部出错不该拖垮补全
+            pass
+        if 前缀:
+            池 = {x for x in 池 if x.startswith(前缀) and x != 前缀}
+        return sorted(池)
+
+    def _控制台补全表(self, 表名):
+        """安全地取 核 里的某张表。拿不到返回空字典。"""
+        try:
+            return getattr(核, 表名, {}) or {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _当前词(self):
+        """输入框里光标前的那一段（补全的前缀）。
+
+        只补**最后一个词** —— 用户可能已经敲了 `核导入 核`，
+        补全该针对 `核` 而不是整行。
+        """
+        文 = self.输入框.text()
+        位 = self.输入框.cursorPosition()
+        前 = 文[:位]
+        # 往前找到不属于标识符的字符为止
+        i = len(前)
+        while i > 0 and (前[i - 1].isalnum() or 前[i - 1] == "_"
+                         or 前[i - 1].isidentifier()):
+            i -= 1
+        return 前[i:]
+
+    def 补全(self):
+        """Tab：补全当前词。
+
+        唯一候选 → 直接补上；多候选 → 列出全部，**输入框内容不动**。
+        返回 (候选列表, 是否已补上)。
+        """
+        前缀 = self._当前词()
+        候选 = self.补全候选(前缀)
+        if not 候选:
+            return [], False
+        if len(候选) == 1:
+            文 = self.输入框.text()
+            位 = self.输入框.cursorPosition()
+            新 = 文[:位 - len(前缀)] + 候选[0] + 文[位:]
+            self.输入框.setText(新)
+            self.输入框.setCursorPosition(位 - len(前缀) + len(候选[0]))
+            return 候选, True
+        # 多候选：列出来，输入框不动（用户接着看/接着敲）
+        return 候选, False
+
+    def eventFilter(self, 对象, 事件):
+        """拦 输入框 上的 ↑ / ↓ / Tab。
+
+        QLineEdit 自己会吃掉 Tab（焦点切换）和 Up/Down（光标移动），
+        所以必须在事件过滤器里拦下来。
+        """
+        if 对象 is self.输入框 and 事件.type() == QEvent.KeyPress:
+            键 = 事件.key()
+            if 键 == Qt.Key_Up:
+                self.历史上一条()
+                return True
+            if 键 == Qt.Key_Down:
+                self.历史下一条()
+                return True
+            if 键 == Qt.Key_Tab:
+                候选, 已补 = self.补全()
+                if 候选 and not 已补:
+                    self._写控制台("候选：" + "  ".join(候选[:40]) + "\n")
+                return True       # Tab 不再切焦点
+        return super().eventFilter(对象, 事件)
+
     def 发送输入(self):
         文 = self.输入框.text()
         if self.进程 is None or self.进程.poll() is not None:
@@ -3139,6 +3301,8 @@ class 主窗(QMainWindow):
             # 后面就该紧接着用户输入，appendPlainText 会把它挤到下一行。
             self._写控制台(文 + "\n")
             self.输入框.clear()
+            # 记历史（发送**成功**才记 —— 发失败的那句用户还要重发）。
+            self._记控制台历史(文)
         except (OSError, ValueError) as e:
             # 写失败也保留输入框内容，别让用户刚敲的一整行凭空消失。
             self._写控制台("发送失败：%s\n" % e)

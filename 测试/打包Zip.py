@@ -43,6 +43,7 @@ import zipfile
     "编译exe.py",
     # 作用域分析：绑定名按作用域区分（P1-2 补）
     "作用域.py",
+    "格式化.py",
 
     # 导出为 Python
     "导出.py",

@@ -25,7 +25,7 @@ import traceback
 import unicodedata
 
 #: 当前版本号。每次发布递增，并把整套源码归档到 版本/ 目录（见 版本记录.md）。
-版本 = "0.3.4"
+版本 = "0.3.5"
 程序名 = "核语言"
 
 扩展名 = ".xht"
@@ -38,6 +38,8 @@ import unicodedata
 关键词表 = {
     # —— 规则表原有 ——
     "核若": "if",
+    "核匹配": "match",
+    "核情况": "case",
     "又核若": "elif",
     "核否则": "else",
     "核用": "for",
@@ -149,7 +151,6 @@ import unicodedata
     "核字节数组": "bytearray",
     "核字节串": "bytes",
     "核类方法": "classmethod",
-    "核编译": "compile",
     "核内存视图": "memoryview",
     "核属性": "property",
     "核静态方法": "staticmethod",
@@ -253,20 +254,29 @@ import unicodedata
     # 参数只在 `名字=` 处生效，方法只在 `.` 之后生效，互不干扰。
     "核刷新": "flush",
     "核反序": "reverse",
+    # —— subprocess.run 的关键字参数 ——
+    "核捕获输出": "capture_output",
+    "核检查返回码": "check",
+    "核文本模式": "text",
 }
 
 #: 常见英文关键字参数；出现在 `名字=` 位置且没定义时也要记一笔。
-英文参数 = {"end", "sep", "file", "flush", "key", "reverse"}
+英文参数 = {"end", "sep", "file", "flush", "key", "reverse",
+             "capture_output", "check", "text"}
 
 #: 字符串前缀：核"..." 等价于 f"..."
 字符串前缀 = "核"
 
 # —— 英文侧清单：用于「中英都认」和识别未定义写法 ——
 
+#: Python 关键字。`match` / `case` 是 3.10+ 的**软关键字** ——
+#: `keyword.kwlist` 里没有它们（因为还能当变量名），但写进
+#: `核匹配` / `核情况` 的英文值时要算合法，所以手工列在这里。
 英文关键词 = set("""
 False None True and as assert async await break class continue def del elif else
 except finally for from global if import in is lambda nonlocal not or pass raise
 return try while with yield
+match case
 """.split())
 
 英文内置 = set("""
@@ -385,23 +395,112 @@ read readline readlines write writelines close seek tell flush
 #: `os.path.join` 也是合法引用。但**中文名必须是合法标识符**：
 #: 不能含空格或 ASCII 以外的标点，否则转译器的扫描器根本切不出这个名字。
 #: 所以是「核JSON库」而不是「核 JSON 库」。
+#: 按用途分组 —— 帮助和对照表按这个分组展示。
+#: 分组的键是**中文名**，值是组名；没登记的归「其他」。
+模块分组 = {
+    # —— 数学 ——
+    "核数学库": "数学", "数学库": "数学",
+    "核随机库": "数学", "随机库": "数学",
+    "核小数库": "数学", "小数库": "数学",
+    "核统计库": "数学", "统计库": "数学",
+    # —— 文本 ——
+    "核正则库": "文本", "正则库": "文本",
+    "核JSON库": "文本", "JSON库": "文本",
+    "核编码库": "文本", "编码库": "文本",
+    "核表格库": "文本", "表格库": "文本",
+    # —— 系统 ——
+    "核系统库": "系统", "系统库": "系统",
+    "核路径库": "系统", "路径库": "系统",
+    "核命令行库": "系统", "命令行库": "系统",
+    "核时间库": "系统", "时间库": "系统",
+    "核日期库": "系统", "日期库": "系统",
+    "核子进程库": "系统", "子进程库": "系统",
+    "核线程库": "系统", "线程库": "系统",
+    "核日志库": "系统", "日志库": "系统",
+    "核参数库": "系统", "参数库": "系统",
+    "核临时库": "系统", "临时库": "系统",
+    "核通配库": "系统", "通配库": "系统",
+    "核文件库": "系统", "文件库": "系统",
+    "核打包库": "系统", "打包库": "系统",
+    # —— 数据 ——
+    "核哈希库": "数据", "哈希库": "数据",
+    "核数据库": "数据", "数据库": "数据",
+    "核迭代库": "数据", "迭代库": "数据",
+    "核复制库": "数据", "复制库": "数据",
+    "核集合库": "数据", "集合库": "数据",
+    "核函数库": "数据", "函数库": "数据",
+    # —— 网络 ——
+    "核网络库": "网络", "网络库": "网络",
+}
+
+#: 分组展示顺序（帮助/对照表用）
+模块分组顺序 = ("数学", "文本", "系统", "网络", "数据", "其他")
+
+
 模块表 = {
+    # —— 数学 ——
     "核数学库": "math",
     "核随机库": "random",
-    "核时间库": "time",
-    "核路径库": "os.path",
-    "核系统库": "os",
-    "核命令行库": "sys",
+    "核小数库": "decimal",
+    "核统计库": "statistics",
+    # —— 文本 ——
+    "核正则库": "re",
     "核JSON库": "json",
+    "核编码库": "base64",
+    "核表格库": "csv",
+    # —— 系统 ——
+    "核系统库": "os",
+    "核路径库": "os.path",
+    "核命令行库": "sys",
+    "核时间库": "time",
+    "核日期库": "datetime",
+    "核子进程库": "subprocess",
+    "核线程库": "threading",
+    "核日志库": "logging",
+    "核参数库": "argparse",
+    "核临时库": "tempfile",
+    "核通配库": "glob",
+    "核文件库": "shutil",
+    "核打包库": "zipfile",
+    # —— 网络 ——
     "核网络库": "urllib.request",
+    # —— 数据 ——
+    "核哈希库": "hashlib",
+    "核数据库": "sqlite3",
+    "核迭代库": "itertools",
+    "核复制库": "copy",
+    "核集合库": "collections",
+    "核函数库": "functools",
+
+    # —— 省写（不带「核」前缀，同样认）——
     "数学库": "math",
     "随机库": "random",
-    "时间库": "time",
-    "路径库": "os.path",
-    "系统库": "os",
-    "命令行库": "sys",
+    "小数库": "decimal",
+    "统计库": "statistics",
+    "正则库": "re",
     "JSON库": "json",
+    "编码库": "base64",
+    "表格库": "csv",
+    "系统库": "os",
+    "路径库": "os.path",
+    "命令行库": "sys",
+    "时间库": "time",
+    "日期库": "datetime",
+    "子进程库": "subprocess",
+    "线程库": "threading",
+    "日志库": "logging",
+    "参数库": "argparse",
+    "临时库": "tempfile",
+    "通配库": "glob",
+    "文件库": "shutil",
+    "打包库": "zipfile",
     "网络库": "urllib.request",
+    "哈希库": "hashlib",
+    "数据库": "sqlite3",
+    "迭代库": "itertools",
+    "复制库": "copy",
+    "集合库": "collections",
+    "函数库": "functools",
 }
 
 #: 模块表里的英文名（math / os …），判断「点号左边是不是模块」时用。
@@ -542,6 +641,124 @@ _导入别名 = re.compile(
     # ===================== 核网络库（弱）=====================
     # —— 只读拉取 URL ——
     "核拉取URL": "urlopen",
+
+    # —— re（正则）——
+    "核查找全部": "findall",
+    "核查找": "search",
+    "核匹配串": "match",
+    "核替换": "sub",
+    "核分割": "split",
+    "核编译": "compile",
+    "核查找逐个": "finditer",
+    "核忽略大小写": "IGNORECASE",
+    "核多行模式": "MULTILINE",
+    "核点匹配换行": "DOTALL",
+
+    # —— collections（集合）——
+    "核计数器": "Counter",
+    "核默认字典": "defaultdict",
+    "核有序字典": "OrderedDict",
+    "核双向队列": "deque",
+    "核命名元组": "namedtuple",
+
+    # —— itertools（迭代）——
+    "核连成串": "chain",
+    "核组合": "combinations",
+    "核排列": "permutations",
+    "核笛卡尔积": "product",
+    "核循环取": "cycle",
+    "核按组": "groupby",
+    "核切片截取": "islice",
+    "核重复": "repeat",
+    "核累加": "accumulate",
+
+    # —— functools（函数）——
+    "核缓存": "lru_cache",
+    "核归约": "reduce",
+    "核偏函数": "partial",
+    "核逐项包裹": "wraps",
+    "核全序": "total_ordering",
+
+    # —— datetime（日期）——
+    "核日期": "date",
+    "核时间戳": "datetime",
+    "核时间差": "timedelta",
+    "核时区": "timezone",
+
+    # —— decimal（小数）——
+    "核小数": "Decimal",
+    "核精确上下文": "getcontext",
+
+    # —— statistics（统计）——
+    "核均值": "mean",
+    "核中位数": "median",
+    "核众数": "mode",
+    "核标准差": "stdev",
+    "核方差": "variance",
+
+    # —— copy（复制）——
+    "核浅复制": "copy",
+    "核深复制": "deepcopy",
+
+    # —— subprocess（子进程）——
+    "核运行命令": "run",
+    "核管道": "PIPE",
+    "核调起": "Popen",
+    "核检查输出": "check_output",
+
+    # —— threading（线程）——
+    "核线程对象": "Thread",
+    "核锁": "Lock",
+    "核事件": "Event",
+    "核当前线程": "current_thread",
+
+    # —— logging（日志）——
+    "核日志器": "getLogger",
+    "核基本信息": "info",
+    "核警告": "warning",
+    "核错误级": "error",
+    "核调试级": "debug",
+    "核基本配置": "basicConfig",
+
+    # —— argparse（参数）——
+    "核参数解析器": "ArgumentParser",
+
+    # —— tempfile（临时）——
+    "核临时文件": "NamedTemporaryFile",
+    "核临时目录": "TemporaryDirectory",
+    "核取临时目录": "gettempdir",
+
+    # —— glob（通配）——
+    "核通配匹配": "glob",
+    "核递归通配": "iglob",
+
+    # —— shutil（文件）——
+    "核拷贝文件": "copyfile",
+    "核拷贝目录树": "copytree",
+    "核移动": "move",
+    "核删目录树": "rmtree",
+    "核磁盘用量": "disk_usage",
+
+    # —— zipfile（打包）——
+    "核压缩包": "ZipFile",
+
+    # —— hashlib（哈希）——
+    "核SHA256": "sha256",
+    "核MD5": "md5",
+
+    # —— base64（编码）——
+    "核编码串": "b64encode",
+    "核解码串": "b64decode",
+    "核URL编码": "urlsafe_b64encode",
+
+    # —— sqlite3（数据库）——
+    "核连数据库": "connect",
+
+    # —— csv（表格）——
+    "核读表格": "reader",
+    "核写表格": "writer",
+    "核字典读表": "DictReader",
+    "核字典写表": "DictWriter",
 }
 
 #: 英文成员名 -> (模块中文名, 成员中文名)。
@@ -574,8 +791,15 @@ def _建库成员反查():
         模块 = 模块实例.get(模块英)
         if 模块 is None:
             continue
+        # 用 `dir(模块)` 而不是 `hasattr(模块, 名字)`：
+        #   · `dir()` 只返回名字清单，**不取属性值** —— 所以不会触发
+        #     `sys.version_info` 那种「一取就发 DeprecationWarning」的东西
+        #   · `hasattr` 会真的 `getattr`，Python 3.12 上每次启动都打一行
+        #     `DeprecationWarning: version_info is deprecated`，
+        #     用户看到莫名其妙（那是我们自己的探测引起的）
+        有 = set(dir(模块))
         for 成员中, 成员英 in 库成员表.items():
-            if hasattr(模块, 成员英):
+            if 成员英 in 有:
                 归属.setdefault(成员英, (模块中, 成员中))
     return 归属
 
@@ -2973,6 +3197,9 @@ def _左值目标名字(行文, 起, 止, 受保护):
 _块引导词 = (
     "核若", "又核若", "核否则", "核用", "核循环若", "核定义",
     "核类", "核试", "核异常", "核最终", "核带", "核异步",
+    # match/case（任务 B）：两个都是块头 ——
+    # `核匹配 值:` 开一层，`核情况 ...:` 在里面再开一层。
+    "核匹配", "核情况",
 )
 
 
@@ -4761,6 +4988,7 @@ def 交互模式():
   核补语言                     把未定义清单里的写法补进语言
   核查错 文件                  静态检查：未定义的名字/未用的变量/重名
   核编译 文件                  把程序编成独立 exe（目标机器不用装 Python）
+  核 格式化 文件 [--检查]       格式化：行尾空白 / Tab / 运算符空格
                               （「核 检查」查语法；「核查错」查语义）
   核 卸载 包名                卸掉装过的包
   核 包列表                   看装了什么
@@ -4904,6 +5132,9 @@ def 命令行(argv):
 
     if 首 in ("编译", "compile", "编译exe"):
         return _跑编译(argv[1:])
+
+    if 首 in ("格式化", "format", "fmt"):
+        return _跑格式化(argv[1:])
 
     if 首 in ("卸载", "uninstall", "remove"):
         return _跑卸载(argv[1:])
@@ -5331,6 +5562,75 @@ def _跑编译(参数):
     if not 好:
         return 1
     print("提示：目标机器不用装 Python，双击这个 exe 就能跑。")
+    return 0
+
+
+def _跑格式化(参数):
+    """`核 格式化 文件 [--检查]`：只做安全变换的格式化（任务 D）。"""
+    try:
+        import 格式化
+    except ImportError as e:
+        print("格式化模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    只检查 = "--检查" in 参数 or "--check" in 参数
+    路径们 = [x for x in 参数 if not x.startswith("-")]
+
+    if not 路径们:
+        print("用法：核 格式化 <文件%s> [--检查]" % 扩展名)
+        print("  --检查   只报告不改写（有差异时退出码 1）")
+        print()
+        print("只做安全变换：行尾空白、行首 Tab→4 空格、")
+        print("运算符两侧空格、文件末尾补换行。")
+        print("不动：字符串、注释、多行字符串、换行结构。")
+        return 0
+
+    有差异 = 0
+    出错 = 0
+    for 路径 in 路径们:
+        if not os.path.isfile(路径):
+            print("找不到文件：%s" % 路径, file=sys.stderr)
+            出错 += 1
+            continue
+        if not 路径.lower().endswith(扩展名):
+            # 只格式化 .xht —— 不去动别人的文件
+            print("跳过（不是 %s 文件）：%s" % (扩展名, 路径), file=sys.stderr)
+            continue
+        try:
+            源, 编码 = 读源码(路径, 返回编码=True)
+        except (OSError, UnicodeDecodeError) as e:
+            print("读不了 %s：%s" % (路径, e), file=sys.stderr)
+            出错 += 1
+            continue
+
+        得 = 格式化.格式化(源)
+        if not 得.有改动:
+            if not 只检查:
+                print("%s：已经是格式化过的样子。" % 路径)
+            continue
+
+        有差异 += 1
+        if 只检查:
+            print("%s：%d 处需要格式化" % (路径, len(得.改动们)))
+            for 行号, 说明 in 得.改动们[:10]:
+                print("  第 %d 行：%s" % (行号, 说明))
+            if len(得.改动们) > 10:
+                print("  …（还有 %d 处）" % (len(得.改动们) - 10))
+        else:
+            # 就地写回：走 写源码文件（原子替换 + 编码处理）。
+            # **行尾统一成 LF** —— 格式化就是把行尾规整掉，这是它的职责。
+            好, 实编码, 换编码, 错误 = 写源码文件(
+                路径, 得.新文, 编码=编码, 行尾="\n")
+            if 好:
+                print("%s：改了 %d 处。" % (路径, len(得.改动们)))
+            else:
+                print("写不进去 %s：%s" % (路径, 错误), file=sys.stderr)
+                出错 += 1
+
+    if 出错:
+        return 2
+    if 只检查 and 有差异:
+        return 1
     return 0
 
 
