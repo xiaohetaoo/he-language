@@ -16,7 +16,8 @@ import tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊帮助_"))
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, 根目录)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -54,8 +55,51 @@ except Exception as e:  # noqa: BLE001
     检("异常命名不抛异常", False, repr(e))
 
 print("== 二、真实归档目录 ==")
+# ⚠️ 不能硬要求「非空」：CI 用 actions/checkout 默认是 shallow clone
+# （fetch-depth: 1），**没有 tag**；`版本/` 也早就从版本控制里删了
+# （0.3.4，B-7）。那种环境下返回空是**正确行为**。
+# 这里只在「确实有数据源」时要求读得到。
+# `找版本根()` 返回的是「**可能**存在 版本/ 的目录」——
+# 不管它到底存不存在。所以不能拿它判「有没有数据」，
+# 要真去数一数里面有没有 vX.Y.Z 子目录。
+_有版本目录 = False
+for _根 in 帮助窗口.找版本根():
+    if os.path.isdir(_根):
+        try:
+            if any(n.startswith("v") and os.path.isdir(os.path.join(_根, n))
+                   for n in os.listdir(_根)):
+                _有版本目录 = True
+                break
+        except OSError:
+            continue
+# git tag 也是一条数据源
+_有tag = False
+try:
+    import subprocess as _sp
+    _r = _sp.run(["git", "tag", "-l", "v*"], cwd=根目录,
+                 capture_output=True, text=True, timeout=10)
+    _有tag = bool((_r.stdout or "").strip())
+except Exception:  # noqa: BLE001
+    _有tag = False
+_有tag = False
+try:
+    import subprocess as _sp
+    _r = _sp.run(["git", "tag", "-l", "v*"], cwd=根目录,
+                 capture_output=True, text=True, timeout=10)
+    _有tag = bool((_r.stdout or "").strip())
+except Exception:  # noqa: BLE001
+    _有tag = False
+
 版本们 = 帮助窗口.已归档版本()
-检("读到归档版本", len(版本们) > 0, "读到 %d 个" % len(版本们))
+if _有版本目录 or _有tag:
+    检("读到归档版本", len(版本们) > 0,
+       "读到 %d 个（版本目录=%s tag=%s）"
+       % (len(版本们), _有版本目录, _有tag))
+else:
+    # CI 的 shallow clone 就是这种情况 —— 空是正确答案
+    检("没有数据源时返回空表（CI 的 shallow clone）", 版本们 == [],
+       "读到 %d 个" % len(版本们))
+    print("       （当前仓库既无 版本/ 也无 git tag —— 空表是正确结果）")
 if 版本们:
     名们 = [x[0] for x in 版本们]
     检("按版本号从小到大", 名们 == sorted(名们, key=帮助窗口.版本排序键), "%r" % 名们)
@@ -96,10 +140,28 @@ try:
        帮助窗口.已归档版本(带git=False) == [])
     # **带 git** 时能列出 tag（0.3.4 起，B-7）——
     # 打包版 exe 里没有 版本/，但版本历史不该因此空白。
+    #
+    # ⚠️ 不能硬要求「非空」：CI 用 actions/checkout 默认是 shallow clone
+    # （fetch-depth: 1），**没有 tag** —— 那时返回空是**正确的**。
+    # 这里验的是「格式对、不崩」，以及「有这个仓库就看得到 tag」。
     _带 = 帮助窗口.已归档版本(带git=True)
-    检("空目录 + 带 git → 能列出 tag（%d 个）" % len(_带),
+    检("空目录 + 带 git → 返回格式正确（%d 个）" % len(_带),
        isinstance(_带, list) and all(len(x) == 3 for x in _带),
        repr(_带[:3]))
+    # 有 tag 的仓库（本地开发环境）应该真的列出来
+    _有tag = False
+    try:
+        import subprocess as _sp
+        _r = _sp.run(["git", "tag", "-l", "v*"], cwd=根目录,
+                     capture_output=True, text=True, timeout=10)
+        _有tag = bool((_r.stdout or "").strip())
+    except Exception:  # noqa: BLE001
+        _有tag = False
+    if _有tag:
+        检(len(_带) > 0, "这个仓库有 tag，版本历史应当列出来（%d 个）" % len(_带))
+    else:
+        # CI 的 shallow clone 就是这种情况 —— 空是正确答案
+        print("       （当前仓库没有 git tag，空表是正确结果 —— 跳过非空断言）")
     对2 = 帮助窗口.版本历史对话框(窗, 核工坊Qt.核.版本)
     空文本 = 对2._拼文本([])
     检("空表给出归档指引", "归档" in 空文本, 空文本[:120])
