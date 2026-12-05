@@ -36,13 +36,13 @@ def 主():
     窗.换主题("深色")
     窗.打开(os.path.join(根, "例子", "03_容器与函数.xht"))
     等(应用, 20)
-    窗.grab().toImage().save(os.path.join(根, "截图_核工坊.png"))
+    窗.grab().toImage().save(os.path.join(根, os.path.join(根, "截图", "截图_核工坊.png")))
     print("深色 ok", flush=True)
 
     # 行号对齐特写（用户报过「行标是歪的」，这里留一张能看清的证据图）
     if 窗.当前 is not None:
         窗.当前.grab().toImage().copy(0, 0, 560, 210).save(
-            os.path.join(根, "截图_行号对齐.png")
+            os.path.join(根, os.path.join(根, "截图", "截图_行号对齐.png"))
         )
         print("行号特写 ok", flush=True)
 
@@ -51,7 +51,7 @@ def 主():
     框.resize(760, 580)
     框.show()
     等(应用, 15)
-    框.grab().toImage().save(os.path.join(根, "截图_设置.png"))
+    框.grab().toImage().save(os.path.join(根, os.path.join(根, "截图", "截图_设置.png")))
     print("设置 ok", flush=True)
     框.close()
     等(应用, 5)
@@ -59,7 +59,7 @@ def 主():
     # 浅色
     窗.换主题("浅色")
     等(应用, 20)
-    窗.grab().toImage().save(os.path.join(根, "截图_核工坊_浅色.png"))
+    窗.grab().toImage().save(os.path.join(根, os.path.join(根, "截图", "截图_核工坊_浅色.png")))
     print("浅色 ok", flush=True)
 
     # 欢迎页：关掉全部文档
@@ -68,7 +68,7 @@ def 主():
         编.已改 = False
         窗.关闭文档(编, 强制=True)
     等(应用, 15)
-    窗.grab().toImage().save(os.path.join(根, "截图_欢迎页.png"))
+    窗.grab().toImage().save(os.path.join(根, os.path.join(根, "截图", "截图_欢迎页.png")))
     print("欢迎页 ok", flush=True)
 
     窗.close()

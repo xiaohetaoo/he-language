@@ -20,6 +20,55 @@ import os
 import shutil
 import subprocess
 import sys
+
+
+_BUILD说明 = """# build/
+
+PyInstaller 的**中间文件** —— 可以随时删掉重建。
+
+## 里面有什么
+
+`核工坊Qt/` —— PyInstaller 打包时的工作目录：
+- 分析出的依赖清单
+- 收集的二进制资源
+- 生成的启动代码
+
+## 为什么要它
+
+PyInstaller 打包要几分钟，其中大部分时间花在「分析依赖 + 收集资源」上。
+保留 `build/` 的话下次打包能复用这部分结果，快一些。
+
+## 什么时候该删
+
+- **打包报错之后**：中间文件可能已损坏，删掉重打更干净
+- **磁盘紧张时**：约 100 MB，删了不影响任何功能（`dist/` 里的产物不受影响）
+- **发版归档前**：`测试/归档版本.py` 会指纹校验源码树，
+  `build/` 里的东西不该混进去
+
+清理命令：
+
+```bash
+Remove-Item -Recurse -Force build
+```
+
+删掉是安全的 —— 下次 `python 测试/打包Qt.py` 会自动重建。
+本文件由打包脚本自动生成（目录被清掉后重新放一份）。
+"""
+
+
+def _写build说明():
+    """build/ 被清掉后重新放一份 说明.md（约定 2：每个目录都要有）。"""
+    目录 = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "build")
+    if not os.path.isdir(目录):
+        return          # 还没打包过，目录不存在是正常的
+    try:
+        with open(os.path.join(目录, "说明.md"), "w",
+                  encoding="utf-8", newline="\n") as f:
+            f.write(_BUILD说明)
+    except OSError:
+        pass            # 写不了不该让打包失败
+
 import tempfile
 
 这里 = os.path.dirname(os.path.abspath(__file__))
@@ -88,6 +137,7 @@ def 跑回归():
 
 
 def 主():
+    _写build说明()
     参数 = sys.argv[1:]
     单文件 = "--目录" not in 参数
     控制台 = "--控制台" in 参数
