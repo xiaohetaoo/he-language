@@ -358,6 +358,10 @@ class 省略标签(QLabel):
         # 这里再判一次，省掉一次无谓的调用。
         if getattr(self, "标签栏", None) is not None:
             self._调标签截断()      # 窗口变窄要换截断方式
+        # 状态栏路径的显隐也要跟着窗口宽度走（窄窗口要让路给「提示」）
+        路径控件 = getattr(self, "状态路径", None)
+        if 路径控件 is not None:
+            路径控件.setVisible(self.width() >= 1100)
         self._重排()
 
     def _重排(self):
@@ -846,14 +850,25 @@ class 左竖条(QWidget):
         self.状态点.setPixmap(画图标("圆点", 色))
 
     def 刷新图标(self, 主题表=None):
-        """按当前主题重画竖条图标。"""
+        """按当前主题重画竖条图标。
+
+        **图标用单色**（PyCharm New UI 的做法）：
+        以前三个按钮各用一种彩色（蓝/紫/绿），活动栏看起来像玩具，
+        而且彩色和编辑器里的语法高亮抢注意力。PyCharm 的活动栏图标
+        是单色的 —— 未选中是次要文本色，选中才变亮，彩色只留给语法高亮。
+
+        选中态靠 QSS 的 `:checked` 规则变色（见 主题.py 的 #actBtn），
+        所以这里只管「未选中」那一档的颜色。
+        """
         表 = 主题表 or getattr(self.主窗, "主题", {}) or {}
         取 = lambda 键, 备: 表.get(键, 备)
         形状表 = {键: 形状 for 键, 形状, _, _, _ in self._图标表}
-        self.钮们["项目"].setIcon(QIcon(画图标(形状表["项目"], 取("图标项目", "#3574F0"))))
-        self.钮们["结构"].setIcon(QIcon(画图标(形状表["结构"], 取("图标结构", "#B58EF8"))))
-        self.钮们["运行"].setIcon(QIcon(画图标(形状表["运行"], 取("图标运行", "#4CAF6E"))))
-        self.钮们["设置"].setIcon(QIcon(画图标("齿轮", 取("图标设置", "#9DA0A8"))))
+        # 单色：统一用次要文本色（主题里没有就退回 PyCharm 的 #6F737A）
+        单色 = 取("活动栏图标", 取("次要文本", "#6F737A"))
+        self.钮们["项目"].setIcon(QIcon(画图标(形状表["项目"], 单色)))
+        self.钮们["结构"].setIcon(QIcon(画图标(形状表["结构"], 单色)))
+        self.钮们["运行"].setIcon(QIcon(画图标(形状表["运行"], 单色)))
+        self.钮们["设置"].setIcon(QIcon(画图标("齿轮", 单色)))
         # 状态点的颜色由运行状态决定，不能在这里无条件重置成空闲色
         self.设状态点(getattr(self, "_状态", "空闲"))
 
@@ -1230,6 +1245,11 @@ class 主窗(QMainWindow):
         收起.setToolTip("全部收起")
         收起.mousePressEvent = lambda e: self.收起项目树()
         头布局.addWidget(收起)
+        # **图标 + 名称**（PyCharm New UI 的工具窗口标题都带图标）
+        项目图标 = QLabel()
+        项目图标.setPixmap(画图标("文件夹", "#6F737A"))
+        项目图标.setFixedSize(16, 16)
+        头布局.addWidget(项目图标)
         标 = QLabel("项目")
         标.setObjectName("crumb")
         头布局.addWidget(标)
@@ -1365,6 +1385,11 @@ class 主窗(QMainWindow):
         头布局 = QHBoxLayout(头)
         头布局.setContentsMargins(主题.内边距, 0, 主题.内边距, 0)
         头布局.setSpacing(主题.间距_紧)
+        # **图标 + 名称**（与「项目」「运行」两个面板头保持一致）
+        对照图标 = QLabel()
+        对照图标.setPixmap(画图标("列表", "#6F737A"))
+        对照图标.setFixedSize(16, 16)
+        头布局.addWidget(对照图标)
         标 = QLabel("语法对照表")
         头布局.addWidget(标)
         头布局.addStretch(1)
@@ -1449,6 +1474,14 @@ class 主窗(QMainWindow):
         头布局 = QHBoxLayout(头)
         头布局.setContentsMargins(主题.内边距, 0, 主题.内边距, 0)
         头布局.setSpacing(主题.间距)
+
+        # **图标 + 名称**（PyCharm New UI 的工具窗口标题就是这样）。
+        # 以前只有纯文字「运行」，和右侧的「语法对照表」一样 —
+        # 工具窗口标题在 PyCharm 里都带图标，一眼能认出是哪个窗口。
+        运行图标 = QLabel()
+        运行图标.setPixmap(画图标("终端", "#6F737A"))
+        运行图标.setFixedSize(16, 16)
+        头布局.addWidget(运行图标)
 
         self.运行标题 = QLabel("运行")
         self.运行标题.setObjectName("runTitle")
@@ -1537,8 +1570,35 @@ class 主窗(QMainWindow):
         self.状态项目.setTextInteractionFlags(Qt.NoTextInteraction)
         self.状态左 = 省略标签("")
         self.状态左.setObjectName("statusLeft")
+        # **面包屑路径放状态栏**（PyCharm New UI 的做法）：
+        # 新 UI 把导航栏从顶部移到了状态栏 —— 顶部那一行留给标签，
+        # 状态栏放「当前文件在项目里的路径」，信息密度更高。
+        #
+        # 以前状态栏中间一大片空白（只有偶尔的「已保存」提示），
+        # 路径只在顶部的 屑 里显示一次。
+        self.状态路径 = 省略标签("")
+        self.状态路径.setObjectName("statusPath")
+        self.状态路径.setToolTip("当前文件在项目里的位置（PyCharm 的导航栏）")
+        # **必须配 Fixed 策略**（和上面的 状态项目 同一个坑）：
+        # 省略标签 横向是 Ignored —— 布局把它的 sizeHint 当 0，
+        # 不设策略的话实测 width() 就是 0，文字完全看不见。
+        # 240px ≈ 20 个中文字符，够放「目录 › 文件名」；
+        # 更长的路径由 省略标签 自己省略成 …。
+        self.状态路径.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        self.状态路径.setFixedWidth(240)
+        # **窄窗口下必须让路**（实测踩到的）：
+        # 状态栏现在有四块（项目名 140 + 提示 + 路径 240 + 右侧 260）。
+        # 窗口收到 760 宽时 140+240+260 已经占满，「提示」那块分到 **0 宽**，
+        # 于是 `状态(长文本)` 设进去的文字完全看不见 ——
+        # 「长状态文本被省略」那条测试就是这么红的（实测宽度 0、文本空）。
+        #
+        # 路径是**锦上添花**（顶部面包屑已经给了父目录 › 文件名），
+        # 提示是**用户刚做的动作反馈**，后者优先级高得多。
+        # 所以窄的时候隐藏路径，把空间还给提示。
+        self._状态路径可用 = True
         布局.addWidget(self.状态项目)
         布局.addWidget(self.状态左, 1)
+        布局.addWidget(self.状态路径)
         self.状态右 = QLabel("核语言   空格 4   UTF-8")
         self.状态右.setObjectName("statusRight")
         # 右侧信息不许被挤掉：给它一个最小宽度（内容大约 260px）
@@ -4338,11 +4398,35 @@ class 主窗(QMainWindow):
         if self.当前 and self.当前.文件路径:
             父 = os.path.basename(os.path.dirname(self.当前.文件路径))
             屑文 = "  %s › %s" % (父, 名)
+            # 状态栏的路径给**相对项目的完整路径**（信息比顶部的面包屑多）：
+            # 顶部那行只留「父目录 › 文件名」省空间，
+            # 状态栏空间大，写完整的 `例子 › 03_容器与函数.xht`。
+            try:
+                相对 = os.path.relpath(self.当前.文件路径, self.项目目录)
+            except ValueError:      # 跨盘符时 relpath 会抛
+                相对 = self.当前.文件路径
+            路径文 = 相对.replace(os.sep, " › ")
         else:
             屑文 = "  "
+            路径文 = ""
         # 同上：每次按键都会进来，内容没变就别碰标签，省一次重排。
         if self.屑.text() != 屑文:
             self.屑.setText(屑文)
+        路径控件 = getattr(self, "状态路径", None)
+        if 路径控件 is not None:
+            # **窄窗口下让路给「提示」**（实测踩到的）：
+            # 状态栏四块（项目名 140 + 提示 + 路径 240 + 右侧 260）在 760 宽的
+            # 窗口里放不下，提示那块会分到 0 宽 —— 用户刚做的动作反馈
+            # （「已保存」「找到 3 处」）直接看不见。
+            # 路径是锦上添花（顶部面包屑已经有父目录 › 文件名），让路。
+            #
+            # 阈值 1100：低于它就隐藏。760 是已知会挤爆的宽度，
+            # 1500（默认）要留出余量给「已选 N 字符」那种变长的右侧信息。
+            可用 = self.width() >= 1100
+            if 路径控件.isVisible() != 可用:
+                路径控件.setVisible(可用)
+            if 可用 and 路径控件.text() != 路径文:
+                路径控件.setText(路径文)
 
     def _看起来最大化(self):
         """是否处于最大化/全屏。

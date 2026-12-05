@@ -344,7 +344,10 @@ QSplitter::handle:pressed { background: __强调__; }
 
 /* 面板头 */
 #panelHeader {
-    background: __窗口__; color: __次要文本__;
+    /* **透明底**（PyCharm New UI 的工具窗口标题就是这样）：
+       以前用 __窗口__ 实心底，标题栏像一条横杠压在内容上。
+       PyCharm 的工具窗口标题和内容区是同一个底色，只有文字和图标。 */
+    background: transparent; color: __次要文本__;
     font-size: 12px; border-bottom: 1px solid __边框__;
 }
 /* 侧边面板容器（项目树所在的那一列、设置窗口左侧分类栏）。
@@ -431,8 +434,12 @@ QTabBar::tab {
     max-width: 260px;
 }
 QTabBar::tab:selected {
+    /* 选中标签 = **整块亮起来** + 底部 2px 强调线（PyCharm New UI 的做法）。
+       以前只有蓝下划线、底色不变 —— 选中态太弱，多个标签时
+       一眼看不出当前是哪个。字重也加粗一档。 */
     background: __编辑器__; color: __文本__;
     border-bottom: 2px solid __强调__;
+    font-weight: 600;
 }
 QTabBar::tab:hover:!selected { background: __悬停__; color: __文本__; }
 QTabBar::close-button {
@@ -543,15 +550,22 @@ QPlainTextEdit#refTable QScrollBar:horizontal { background: __面板__; }
 #leftRail {
     background: __窗口__; border-right: 1px solid __边框__;
 }
-#railBtn {
-    color: __次要文本__; background: transparent;
+#railBtn { color: __次要文本__; background: transparent;
     font-size: 16px; border: 0; border-radius: 8px;
 }
+/* 左侧竖条指示器：PyCharm 选中活动栏按钮的标志特征。
+   未选中时透明（宽度仍占着，图标位置不会跳），选中时显出强调色。
+   没有它的话，选中态只有底色变化 —— 图标是单色 pixmap，
+   不会跟着 QSS 的 color 变，区分度不够。 */
+#railBtn { border-left: 2px solid transparent; }
 #railBtn:hover { background: __悬停__; color: __文本__; }
 #railBtn:pressed { background: __边框__; }
-/* 三个开关按钮（QToolButton，可勾选）：开着的那个留底色。
+/* 三个开关按钮（QToolButton，可勾选）：开着的那个留底色 + 左侧竖条。
    以前这三条是「写了但不可能生效」——按钮那时是 QLabel，没有 :checked。 */
-#railBtn:checked { background: __悬停__; color: __强调__; }
+#railBtn:checked {
+    background: __悬停__; color: __强调__;
+    border-left: 2px solid __强调__;
+}
 
 /* 顶部单行（新 UI 合并式） */
 #topRow { background: __窗口__; border-bottom: 1px solid __边框__; }
@@ -569,7 +583,17 @@ QPlainTextEdit#refTable QScrollBar:horizontal { background: __面板__; }
 
 /* 状态栏 */
 #statusBar { background: __面板__; border-top: 1px solid __边框__; }
-#statusLeft, #statusRight { color: __次要文本__; font-size: 11px; background: transparent; }
+#statusLeft, #statusRight {
+    color: __次要文本__; font-size: 11px; background: transparent;
+    padding-right: 10px;
+}
+/* 状态栏中间的路径（PyCharm New UI 把导航栏放在状态栏）。
+   用 __次要文本__ 而不是 __禁用文本__ —— 禁用色（#6F737A）在深色底上
+   几乎看不见，路径是常驻信息，不该比临时提示还淡。 */
+#statusPath {
+    color: __次要文本__; font-size: 11px; background: transparent;
+    padding-left: 10px; padding-right: 10px;
+}
 
 /* 菜单 */
 QMenu {
