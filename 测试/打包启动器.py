@@ -114,40 +114,121 @@ def 验一个(exe, 参数, 期望词, 要输出=True):
 
 
 def _zip清单里的py():
-    """从 `测试/打包Zip.py` 的 `文件清单` 里读出源码包会装哪些 .py。
+    """启动器验证该拷哪些模块 —— 从 `测试/文件清单.py` 派生。
 
-    **直接 import 那个元组**，不用正则去猜 ——
-    正则版漏了 `查找对话框.py` / `_启动Qt.py`（下划线开头被过滤规则误伤），
-    而清单里明明有。
-
-    为什么要跟 zip 清单走：
-    这个函数给 `验界面` 拷试验目录用，清单漏一个模块，界面就在 pythonw
-    （无控制台）里静默退出 —— 启动器返回 0 看着像成功，其实界面没起来。
-    实测漏了 `静态检查.py` 就这样（`核工坊Qt.py` 现在 import 它）。
-
-    读不到就退回一份兜底清单（核心模块必须有）。
+    **为什么要有唯一来源**：以前这里手写 13 个模块名，
+    这几轮新增了 9 个模块没跟上，`核工坊Qt.py` 现在 `import 静态检查`，
+    缺了就在 pythonw（无控制台）里静默退出 —— 启动器返回 0 看着像成功，
+    其实界面根本没起来。
     """
-    import importlib.util
-    路径 = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "测试", "打包Zip.py")
-    名们 = []
     try:
-        spec = importlib.util.spec_from_file_location("_打包Zip清单", 路径)
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
-        清单 = getattr(m, "文件清单", ())
-        名们 = [x for x in 清单
-                if isinstance(x, str) and x.endswith(".py")]
-    except Exception:  # noqa: BLE001 - 读不到就用兜底
-        名们 = []
-    # 保底：核心模块一定要有（读不到清单时至少不误报）
-    for 必须 in ("核.py", "核工坊Qt.py", "编辑器.py", "主题.py", "配置.py",
-                 "设置窗口Qt.py", "查找对话框.py", "快速打开.py",
-                 "帮助窗口.py", "版本控制.py", "版本控制窗口.py",
-                 "启动器.py", "_启动Qt.py", "静态检查.py", "作用域.py"):
-        if 必须 not in 名们:
-            名们.append(必须)
-    return 名们
+        from 文件清单 import 启动器验证清单
+    except ImportError:
+        import os as _os
+        import sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+        from 文件清单 import 启动器验证清单
+    return list(启动器验证清单())
+
+
+def _pythonw进程表():
+    """返回 [(进程号, 命令行), …] —— 当前所有 pythonw.exe。
+
+    **用 PowerShell 的 `Get-CimInstance`，不是 `wmic`** ——
+    `wmic` 在 Windows 11 已被移除（这台机器上就没有），
+    用它的话这个函数永远返回空表，「确认是我们这个界面」的检查必然失败。
+    实测踩过：启动器退出码 0、界面确实起来了，检查却报「没找到进程」。
+
+    两种手段都拿不到时返回 `None`（不是空表）—— 调用方据此降级成
+    「只查进程名」的弱检查并**明确说一声**，不能静默降级。
+    """
+    import json
+    import subprocess
+
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" "
+          "| Select-Object ProcessId,CommandLine "
+          "| ConvertTo-Json -Compress")
+    try:
+        查 = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=25)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    出文本 = (查.stdout or "").strip()
+    if 查.returncode != 0 or not 出文本:
+        return None
+    try:
+        数据 = json.loads(出文本)
+    except (ValueError, TypeError):
+        return None
+    # 单个结果时 ConvertTo-Json 给的是对象不是数组
+    if isinstance(数据, dict):
+        数据 = [数据]
+    出 = []
+    for 项 in 数据:
+        if not isinstance(项, dict):
+            continue
+        号 = str(项.get("ProcessId", "")).strip()
+        命令行 = str(项.get("CommandLine") or "")
+        if 号.isdigit():
+            出.append((号, 命令行))
+    return 出
+
+
+def _查界面进程(试验目录):
+    """试验目录里那个 核工坊Qt.py 界面进程活着吗？
+
+    判定标准（三条都要满足）：
+      · 是 pythonw.exe
+      · 命令行里有 `核工坊Qt.py`
+      · 命令行里有**试验目录**（是这次验证拉起的，不是别处的）
+
+    这样才叫「确认真的做到了」—— 启动器退出码 0 不代表界面起来了
+    （pythonw 无控制台，出了错也是静默的）。
+    """
+    试验目录 = os.path.normcase(os.path.abspath(试验目录))
+    表 = _pythonw进程表()
+    if 表 is None:
+        # **拿不到命令行 → 降级成「只查进程名」并明确说一声**。
+        # 不能静默降级成弱检查（那正是我们要修的问题）。
+        print("     （注意：拿不到进程命令行，只能查进程名 —— 弱检查）")
+        import subprocess
+        try:
+            查 = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq pythonw.exe"],
+                capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return "pythonw.exe" in (查.stdout or "")
+    for 号, 命令行 in 表:
+        命令行 = os.path.normcase(命令行)
+        if "核工坊qt.py" in 命令行 and 试验目录 in 命令行:
+            return True
+    return False
+
+
+def _杀界面进程(试验目录):
+    """只杀试验目录里那个界面进程。
+
+    **不能** `taskkill /IM pythonw.exe /F` —— 那会把用户机器上
+    **别的** pythonw 进程一起杀掉（可能是用户正在跑的别的程序）。
+    """
+    import subprocess
+    试验目录 = os.path.normcase(os.path.abspath(试验目录))
+    表 = _pythonw进程表()
+    if 表 is None:
+        # 拿不到命令行就没法精确杀 —— 宁可留着（用户自己关），
+        # 也不能 `taskkill /IM pythonw.exe /F` 误杀别的程序。
+        return
+    for 号, 命令行 in 表:
+        命令行 = os.path.normcase(命令行)
+        if "核工坊qt.py" in 命令行 and 试验目录 in 命令行:
+            try:
+                subprocess.run(["taskkill", "/PID", 号, "/F"],
+                               capture_output=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
 
 def 验界面(exe):
@@ -191,22 +272,27 @@ def 验界面(exe):
             print("     %r" % 错[:300])
             return False
         time.sleep(10)
-        查 = subprocess.run(["tasklist", "/FI", "IMAGENAME eq pythonw.exe"],
-                            capture_output=True, text=True, timeout=15)
-        活 = "pythonw.exe" in (查.stdout or "")
-        print("  核工坊.exe → %s（启动器退出 0，界面进程%s）"
-              % ("ok" if 活 else "!!",
-                 "在跑" if 活 else "没起来（pythonw 静默退出）"))
+        # **确认真的做到了**，不能只看「有 pythonw.exe 在跑」：
+        #
+        # ① 用户机器上可能有**别的** pythonw 进程（另一个 Python 程序），
+        #    只查进程名会把「别人的进程」当成「我们的界面」，误报成功。
+        # ② 所以要拿**命令行**确认：这个进程跑的是 核工坊Qt.py，
+        #    而且路径在试验目录里（是这次验证拉起的，不是别处的）。
+        活 = _查界面进程(试验)
+        if 活:
+            print("  核工坊.exe → ok（启动器退出 0，界面进程在跑且确认是我们的）")
+        else:
+            print("  核工坊.exe → !!（启动器退出 0，但没找到跑 核工坊Qt.py 的进程）")
+            print("     可能原因：模块缺失导致 pythonw 静默退出")
+            print("     排查：跑 测试/清单一致性.py 看清单有没有漏")
         return 活
     except subprocess.TimeoutExpired:
         print("  核工坊.exe → !! 超时")
         return False
     finally:
-        try:
-            subprocess.run(["taskkill", "/IM", "pythonw.exe", "/F"],
-                           capture_output=True, timeout=15)
-        except Exception:
-            pass
+        # **只杀自己拉起的那个**，不能 `taskkill /IM pythonw.exe /F` ——
+        # 那会把用户机器上**别的** pythonw 进程一起杀掉。
+        _杀界面进程(试验)
         shutil.rmtree(试验, ignore_errors=True)
 
 

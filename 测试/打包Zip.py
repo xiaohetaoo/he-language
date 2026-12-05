@@ -29,30 +29,17 @@ import zipfile
 # 源码版跑起来需要的东西：界面 13 个模块 + 内核 + 启动脚本 + 资源 + 文档。
 # 对照 打包Qt.py 的 --add-data 清单（那里是 exe 的最小集），这里多给了
 # 核.cmd / 核工坊.cmd / README.md / 启动器.py —— 源码版用户要靠它们启动。
-文件清单 = (
-    "核.py", "核工坊Qt.py", "编辑器.py", "主题.py", "设置窗口Qt.py",
-    "查找对话框.py", "配置.py", "快速打开.py", "帮助窗口.py",
-    "版本控制.py", "版本控制窗口.py", "启动器.py", "_启动Qt.py",
-    # 包管理器：装第三方 .xht 包要用它（核 安装 / 核 卸载 / 核 包列表）
-    "包管理器.py",
-    # PyPI 库的中文名映射表
-    "pypi映射.py",
-    "依赖声明.py",
-    "补语言.py",
-    "静态检查.py",
-    "编译exe.py",
-    # 作用域分析：绑定名按作用域区分（P1-2 补）
-    "作用域.py",
-    "格式化.py",
+# **从 测试/文件清单.py 派生**（唯一来源，不再手写）——
+# 以前这里、归档版本.py、打包启动器.py 各写一份，加模块就会漏。
+# 实测漏过 `静态检查.py`，启动器在 pythonw 里静默退出。
+try:
+    from 文件清单 import 源码包清单 as 文件清单
+except ImportError:
+    import os as _os
+    import sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    from 文件清单 import 源码包清单 as 文件清单
 
-    # 导出为 Python
-    "导出.py",
-    "核.cmd", "核工坊.cmd",
-    "说明.md", "README.md", "LICENSE", "对照表.md", "版本记录.md",
-    "requirements.txt",
-    # exe 启动器（可选附件）：由 测试/打包启动器.py 先打好。
-    # 没有它们时打包 Zip 不失败 —— 走 _可选文件 分支给出提示。
-)
 #: 可选文件：存在才打进去，不存在给一句提示（不报错）。
 #: 启动器是 7 MB 的 PyInstaller 产物，不进 git；只有本地先跑过
 #: 打包启动器.py 才会有。
@@ -122,7 +109,9 @@ def 版本号():
 def 收集清单():
     """返回 (文件们, 目录文件们, 可选文件们)；缺必选文件直接报错，不静默跳过。"""
     文件们 = []
-    for 名 in 文件清单:
+    # `文件清单` 是从 测试/文件清单.py 导入的**函数**（源码包清单()），
+    # 不是元组 —— 导入时写了 `as 文件清单`，所以这里要调用它。
+    for 名 in 文件清单():
         路径 = os.path.join(根目录, 名)
         if not os.path.isfile(路径):
             raise SystemExit("缺少文件：%s" % 名)

@@ -406,15 +406,20 @@ p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "卸载",
 print("--- 源码包（zip）里也要能装包 ---")
 # 打包脚本的文件清单里必须有 包管理器.py ——
 # 否则用户拿到源码包却发现「核 安装」说找不到模块。
-打包脚本 = os.path.join(根目录, "测试", "打包Zip.py")
-with open(打包脚本, encoding="utf-8") as f:
-    打包源码 = f.read()
-检('"包管理器.py"' in 打包源码, "打包Zip.py 的清单里有 包管理器.py")
+# 清单的**唯一来源**是 测试/文件清单.py —— 打包Zip.py / 归档版本.py 都从
+# 它派生。所以查真实来源，而不是查某个脚本里有没有那串文字
+# （清单搬走之后脚本里就没有那个字面量了，但源码包照样带这个模块）。
+import importlib.util as _ilu  # noqa: E402
 
-归档脚本 = os.path.join(根目录, "测试", "归档版本.py")
-with open(归档脚本, encoding="utf-8") as f:
-    归档源码 = f.read()
-检('"包管理器.py"' in 归档源码, "归档版本.py 的清单里有 包管理器.py")
+_清单路径 = os.path.join(根目录, "测试", "文件清单.py")
+_spec = _ilu.spec_from_file_location("_文件清单查", _清单路径)
+_清单 = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_清单)
+
+检("包管理器.py" in _清单.源码包清单(),
+   "源码包清单里有 包管理器.py（否则用户拿到包却装不了）")
+检("包管理器.py" in _清单.归档清单(),
+   "归档清单里有 包管理器.py")
 
 帮助源码 = open(os.path.join(根目录, "核.py"), encoding="utf-8").read()
 检("核 安装" in 帮助源码 and "核 包列表" in 帮助源码,
