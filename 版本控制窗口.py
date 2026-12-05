@@ -122,6 +122,12 @@ class 版本控制窗口(QDialog):
         分栏.addWidget(self.差异)
         分栏.setSizes([200, 260])
         分栏.setChildrenCollapsible(False)
+        # **文件树要有最小高度**（深度审查 D1 发现的问题）：
+        # 原来没设，窗口小的时候 diff 面板把文件列表挤到只剩 5 行半，
+        # 第 6 个文件被裁一半 —— 用户看不到完整的改动清单。
+        # 150px ≈ 6~7 行，够看清列表；再挤就该滚动而不是被裁。
+        self.树.setMinimumHeight(150)
+        self.差异.setMinimumHeight(120)
         布局.addWidget(分栏, 1)
         self._分栏 = 分栏
 

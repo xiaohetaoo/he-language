@@ -422,6 +422,13 @@ QTabBar::tab {
     padding: 8px 18px; margin-right: 2px;
     border-top-left-radius: 8px; border-top-right-radius: 8px;
     font-size: 13px;
+    /* **最小宽度**：标签再多也保证能显示五六个字。
+       深度审查发现 30 个标签时每个只分到约 50px，
+       加上 padding 后文字区只剩一两个字符 —— 全部显示「未...」。
+       Qt 的 QTabBar 没有 setMinimumTabSize API，只能走样式表。
+       120px ≈ 6 个中文字符 + 两侧 padding，够认出文件名。 */
+    min-width: 120px;
+    max-width: 260px;
 }
 QTabBar::tab:selected {
     background: __编辑器__; color: __文本__;

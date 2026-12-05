@@ -354,6 +354,10 @@ class 省略标签(QLabel):
 
     def resizeEvent(self, 事件):
         super().resizeEvent(事件)
+        # 构造期 `标签栏` 可能还没建好，_调标签截断 内部会自己防御；
+        # 这里再判一次，省掉一次无谓的调用。
+        if getattr(self, "标签栏", None) is not None:
+            self._调标签截断()      # 窗口变窄要换截断方式
         self._重排()
 
     def _重排(self):
@@ -1280,12 +1284,11 @@ class 主窗(QMainWindow):
         self.标签栏.setContextMenuPolicy(Qt.CustomContextMenu)
         self.标签栏.customContextMenuRequested.connect(self._标签右键)
         self.标签栏.mousePressEvent = self._标签按下
-        # **结尾截断，不是中间截断**（截图审查发现的问题）：
-        # QTabBar 默认 `ElideMiddle`，`视觉审查_坏.xht` 会变成
-        # 「视觉审查_坏」—— 中间截断看不出是哪个文件。
-        # 结尾截断是「视觉审查_坏.xh…」，扩展名还在，好认得多。
-        # 完整名字由 tooltip 给出（见 刷新标签）。
-        self.标签栏.setElideMode(Qt.ElideRight)
+        # 截断方式**按可用宽度自适应**（见 _调标签截断）：
+        #   标签够宽 → ElideRight（保留开头，扩展名在 tooltip）
+        #   标签很窄 → ElideMiddle（保留扩展名，能区分文件类型）
+        # 写死任何一种都会在另一种场景下失效 ——
+        # 上一轮写死 ElideRight，深度审查发现 30 个标签时全部变成「未...」。
         布局.addWidget(self.标签栏)
 
         self.屑 = QLabel("  ")
@@ -2037,6 +2040,8 @@ class 主窗(QMainWindow):
                 名 = "● " + 名
             if self.标签栏.tabText(i) != 名:
                 self.标签栏.setTabText(i, 名)
+            # 标签数/宽度变了要重新决定截断方式
+            self._调标签截断()
             # **tooltip 给全名**（截图审查发现的问题）：
             # 标签窄的时候 Qt 会把文字截断，`视觉审查_坏.xht` 变成
             # 「视觉审查_坏」—— 中间截断比结尾截断更难认（看不出是哪个文件）。
@@ -2045,6 +2050,34 @@ class 主窗(QMainWindow):
             提示 = 全名 or self._文件名(d)
             if self.标签栏.tabToolTip(i) != 提示:
                 self.标签栏.setTabToolTip(i, 提示)
+
+    def _调标签截断(self):
+        """按「平均每个标签能分到多宽」决定截断方式。
+
+        窄的时候 ElideRight 只留开头几个字符，而开头往往相同
+        （「未命名」「视觉审查」…）→ 全部显示「未...」，一个都认不出。
+        中间截断至少保留扩展名。
+
+        阈值取「8 个中文字符宽」—— 低于它，开头截断已经认不出文件名了。
+        """
+        # **构造期防御**：`resizeEvent` 在主窗还没建完时就会触发，
+        # 那时 `self.标签栏` 可能还不存在 —— 直接访问会 AttributeError，
+        # 属性存在但内部未就绪时更是段错误（实测退出码 -1073741819）。
+        条 = getattr(self, "标签栏", None)
+        if 条 is None:
+            return
+        数量 = max(1, 条.count())
+        if 数量 <= 1:
+            条.setElideMode(Qt.ElideRight)
+            return
+        # 滚动箭头出现时会占掉宽度，粗略留 60px
+        可用 = max(0, 条.width() - 60)
+        每标签 = 可用 / 数量
+        # 注意：fontMetrics() 在窗口未 show 时也能调，安全
+        字宽 = 7
+        阈值 = 字宽 * 14          # 约 7 个中文字符
+        条.setElideMode(
+            Qt.ElideRight if 每标签 >= 阈值 else Qt.ElideMiddle)
 
     def _文件名(self, 编):
         """标签上显示的名字。
@@ -2673,8 +2706,14 @@ class 主窗(QMainWindow):
         # 还是「加载失败」。对照表有内容、运行窗有「就绪」，
         # 只有项目树空着不解释，看起来像坏了。
         if not 有内容:
-            提示 = QTreeWidgetItem(节点, ["（这个文件夹里没有可显示的文件）"])
-            提示.setToolTip(0, "项目树只显示 .xht / .py / .txt / .md / .json 与子文件夹")
+            # **文字要短**（深度审查 D3 发现的问题）：
+            # 项目树窄的时候「（这个文件夹里没有可显示的文件）」会被截成
+            # 「（这个文件夹里没有可显示的...」—— 用户看不到关键信息。
+            # 短的版本在 200px 宽的树里也放得下；完整说明放 tooltip。
+            提示 = QTreeWidgetItem(节点, ["（空文件夹）"])
+            提示.setToolTip(
+                0, "这个文件夹里没有可显示的文件。\n"
+                   "项目树只显示 .xht / .py / .txt / .md / .json 与子文件夹。")
             提示.setData(0, Qt.UserRole + 1, "占位")   # 标记：不可双击打开
             提示.setForeground(0, QBrush(QColor(self.主题["禁用文本"])))
 

@@ -127,6 +127,16 @@ class 查找对话框(QDialog):
             self.查找框.setText(self._初选)
             self.查找框.selectAll()
         self.查找框.setFocus()
+        # **固定尺寸，不让用户拉伸**（深度审查 D1 发现的问题）。
+        #
+        # 这个框的内容是固定的（两个输入框 + 三个按钮 + 一行选项），
+        # 拉大只会让控件散架 —— 实测拉到 760×600 时按钮和选项被甩到
+        # 上下两端，中间大片空白，看着像布局坏了。
+        #
+        # 必须在**建完界面之后**才调：sizeHint() 要等所有子控件
+        # 都加进布局才有正确值。
+        提示 = self.sizeHint()
+        self.setFixedSize(max(440, 提示.width()), max(150, 提示.height()))
 
     def _当前编辑器(self):
         if self.主窗.当前 is not None:
@@ -192,6 +202,9 @@ class 跳转对话框(QDialog):
         self.resize(260, 90)
         self.setStyleSheet(主窗.styleSheet())
         self.跟主题 = True
+        # 内容固定（一个标签 + 一个输入框 + 两个按钮），拉伸只会散架。
+        # 和 查找对话框 同一个道理。
+        self.setFixedSize(260, 90)
 
         布局 = QHBoxLayout(self)
         布局.setContentsMargins(主题.内边距, 主题.内边距, 主题.内边距, 主题.内边距)

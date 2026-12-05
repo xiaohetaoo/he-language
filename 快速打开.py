@@ -149,7 +149,15 @@ class 快速打开(QDialog):
                     continue
                 全 = os.path.join(目录, 名)
                 结果.append((os.path.relpath(全, 根), 全))
-        return sorted(结果, key=lambda x: x[0].lower())
+        # 按**拼音**排，不是按码点（深度审查 D1 发现的问题）：
+        # 原来 `key=lambda x: x[0].lower()` 会把所有中文文件名甩到最后
+        # （中文字符的码点远大于 ASCII），而中文之间又是按码点排的
+        # —— 用户眼里就是乱序。对照表上一轮已经为同一个毛病改过，这里统一口径。
+        try:
+            from 核工坊Qt import _按拼音排
+        except Exception:  # noqa: BLE001 - 核工坊Qt 不可用时退回旧排序
+            return sorted(结果, key=lambda x: x[0].lower())
+        return list(_按拼音排(结果))
 
     def _过滤(self, 词):
         词 = 词.strip().lower()
