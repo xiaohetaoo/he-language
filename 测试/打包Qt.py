@@ -137,7 +137,6 @@ def 跑回归():
 
 
 def 主():
-    _写build说明()
     参数 = sys.argv[1:]
     单文件 = "--目录" not in 参数
     控制台 = "--控制台" in 参数
@@ -381,6 +380,9 @@ def 校验产物(产物, 根目录):
             print("  × %s" % 项)
         return 1
     print("\n自检通过，资源完整。")
+    # 打包**完成后**才写 build/说明.md —— 主() 开头调的话 build/ 还不存在
+    # （PyInstaller 跑到一半才建），函数会直接 return。
+    _写build说明()
     return 0
 
 

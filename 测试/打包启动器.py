@@ -113,6 +113,43 @@ def 验一个(exe, 参数, 期望词, 要输出=True):
     return 好
 
 
+def _zip清单里的py():
+    """从 `测试/打包Zip.py` 的 `文件清单` 里读出源码包会装哪些 .py。
+
+    **直接 import 那个元组**，不用正则去猜 ——
+    正则版漏了 `查找对话框.py` / `_启动Qt.py`（下划线开头被过滤规则误伤），
+    而清单里明明有。
+
+    为什么要跟 zip 清单走：
+    这个函数给 `验界面` 拷试验目录用，清单漏一个模块，界面就在 pythonw
+    （无控制台）里静默退出 —— 启动器返回 0 看着像成功，其实界面没起来。
+    实测漏了 `静态检查.py` 就这样（`核工坊Qt.py` 现在 import 它）。
+
+    读不到就退回一份兜底清单（核心模块必须有）。
+    """
+    import importlib.util
+    路径 = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "测试", "打包Zip.py")
+    名们 = []
+    try:
+        spec = importlib.util.spec_from_file_location("_打包Zip清单", 路径)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        清单 = getattr(m, "文件清单", ())
+        名们 = [x for x in 清单
+                if isinstance(x, str) and x.endswith(".py")]
+    except Exception:  # noqa: BLE001 - 读不到就用兜底
+        名们 = []
+    # 保底：核心模块一定要有（读不到清单时至少不误报）
+    for 必须 in ("核.py", "核工坊Qt.py", "编辑器.py", "主题.py", "配置.py",
+                 "设置窗口Qt.py", "查找对话框.py", "快速打开.py",
+                 "帮助窗口.py", "版本控制.py", "版本控制窗口.py",
+                 "启动器.py", "_启动Qt.py", "静态检查.py", "作用域.py"):
+        if 必须 not in 名们:
+            名们.append(必须)
+    return 名们
+
+
 def 验界面(exe):
     """核工坊.exe 的验证：在**完整 zip 布局**下跑，确认界面进程活着。
 
@@ -124,10 +161,15 @@ def 验界面(exe):
     import time
     环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
     试验 = tempfile.mkdtemp(prefix="启动器验证_")
-    模块 = ("核.py", "配置.py", "主题.py", "编辑器.py", "核工坊Qt.py",
-            "设置窗口Qt.py", "查找对话框.py", "快速打开.py",
-            "帮助窗口.py", "版本控制.py", "版本控制窗口.py",
-            "_启动Qt.py", "启动器.py")
+    # **从 打包Zip.py 的真实清单派生**，不手写。
+    #
+    # 原来这里手写了 13 个模块名，后来几轮新增了 作用域 / 静态检查 /
+    # 格式化 / 补语言 / 编译exe / 依赖声明 / pypi映射 / 导出 / 包管理器
+    # 九个模块，清单没跟上 —— `核工坊Qt.py` 现在 `import 静态检查`，
+    # 缺了就在 pythonw（无控制台）里静默退出。
+    # 实测：启动器退出码 0、界面进程没起来，而直接 `py -3 核工坊Qt.py`
+    # 完全正常 —— 不是代码问题，是验证环境缺文件。
+    模块 = _zip清单里的py()
     for 名 in 模块:
         shutil.copy2(os.path.join(根目录, 名), 试验)
     for 子 in ("素材", "例子"):
