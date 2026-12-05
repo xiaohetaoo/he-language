@@ -2869,6 +2869,8 @@ class 主窗口:
             if not messagebox.askyesno(
                 "确认覆盖", "“%s”已经存在，要覆盖吗？" % os.path.basename(路径),
                 parent=self.根,
+                # 默认「否」：回车不该等于确认覆盖（与 Qt 版一致）。
+                default=messagebox.NO,
             ):
                 return False
         # 先把归属记下来：保存失败要**整个还原**。
@@ -3154,30 +3156,100 @@ class 主窗口:
         else:
             起 = 止 = 首
         行集 = [文本.get("%d.0" % i, "%d.end" % i) for i in range(起, 止 + 1)]
-        有内容 = [s for s in 行集 if s.strip()]
+        # 三引号串里的行一个字符都不能动（与 Qt 版同一条规矩）：
+        # 只选中串中间几行时，从选区第一行起扫会把它们当成普通代码，
+        # 插进去的「核核 」直接改掉程序输出。起点要先从文首扫到选区前，
+        # 才知道选区第一行开头是不是已经在串里。
+        起始 = None
+        for i in range(1, 起):
+            _, _, 起始 = 内核.扫描行(
+                文本.get("%d.0" % i, "%d.end" % i), 起始)
+        受保护 = set()
+        for i, s in zip(range(起, 止 + 1), 行集):
+            串区, _, 未闭合 = 内核.扫描行(s, 起始)
+            if 起始 or 未闭合 or 串区:
+                # 保守口径与 Qt 版一致：这一行含有字符串就整行不动。
+                受保护.add(i)
+            起始 = 未闭合
+        有内容 = [
+            s for i, s in zip(range(起, 止 + 1), 行集)
+            if s.strip() and i not in 受保护
+        ]
         if not 有内容:
             return
         # 用内核的判定，而不是只认「核核 + 空格」：`核核这是一条注释`
         # 同样是注释，以前 Tk 版切注释时既不认它、也不会去掉它。
-        全注释 = all(
-            内核.是核核注释(s, len(s) - len(s.lstrip()))
-            for s in 有内容
-        )
-        for i, s in zip(range(起, 止 + 1), 行集):
-            if 全注释:
-                缩进 = len(s) - len(s.lstrip())
-                余下 = s[缩进:]
-                删 = "核核 " if 余下.startswith("核核 ") else ("核核" if 余下.startswith("核核") else "")
-                新 = s[:缩进] + 余下[len(删):] if 删 else s
-            else:
-                if not s.strip():
+        #
+        # **必须先确认真的是「核核」开头**：内核.是核核注释(s, 0) 假定
+        # s[0:2] 就是「核核」，随便传一行 `核说(1)` 进去，它看到第三个
+        # 字符是 `(` 就回 True。以前这里无条件传，于是任何以「核」开头的
+        # 普通代码都被当成注释行：全注释 判定被带偏，选中三行代码切注释
+        # 会一行都不动（实测）。
+        def 是注释行(s):
+            剥 = s.lstrip()
+            if 剥.startswith("核核"):
+                return 内核.是核核注释(剥, 0)
+            return 剥.startswith("#")
+
+        # 整段切换合成一次撤销（与 Qt 版的 beginEditBlock 对齐）：
+        # 以前逐行 delete/insert 各成一步，切十行后 Ctrl+Z 只还原最后一行。
+        #
+        # **只加 edit_separator 不够**：Tk Text 默认 autoseparators=True，
+        # 每个 insert/delete 前后都会自动插分隔符，撤销仍然只退最后一步
+        # （实测两行切注释后 Ctrl+Z 得到「第一行还是注释、第二行空白」）。
+        # 必须临时关掉自动分隔，让整段编辑落进同一个撤销单元。
+        全注释 = all(是注释行(s) for s in 有内容)
+        自动分隔 = True
+        try:
+            自动分隔 = bool(int(文本.cget("autoseparators")))
+        except (tk.TclError, ValueError):
+            pass
+        try:
+            文本.edit_separator()
+            文本.configure(autoseparators=False)
+        except tk.TclError:
+            pass
+        改过 = False
+        try:
+            for i, s in zip(range(起, 止 + 1), 行集):
+                if i in 受保护:
                     continue
-                缩进 = len(s) - len(s.lstrip())
-                新 = s[:缩进] + "核核 " + s[缩进:]
-            文本.delete("%d.0" % i, "%d.end" % i)
-            文本.insert("%d.0" % i, 新)
-        编.已改 = True
-        self.刷新标签(编)
+                if 全注释:
+                    缩进 = len(s) - len(s.lstrip())
+                    余下 = s[缩进:]
+                    if 余下.startswith("核核"):
+                        删 = "核核 " if 余下.startswith("核核 ") else "核核"
+                    elif 余下.startswith("#"):
+                        # 与 Qt 版一致：`# 注释` 只去掉「# 」，
+                        # 光秃秃的 `#` 去掉一个字符。
+                        删 = "# " if 余下.startswith("# ") else "#"
+                    else:
+                        删 = ""
+                    新 = s[:缩进] + 余下[len(删):] if 删 else s
+                else:
+                    if not s.strip():
+                        continue
+                    # 已经是注释的行不要再套一层（与 Qt 版一致）：
+                    # `核核 甲 = 1` 再套一次会变成 `核核 核核 甲 = 1`，
+                    # 之后切两次才去得干净，看起来像注释越切越深。
+                    if 是注释行(s):
+                        continue
+                    缩进 = len(s) - len(s.lstrip())
+                    新 = s[:缩进] + "核核 " + s[缩进:]
+                if 新 == s:
+                    continue
+                文本.delete("%d.0" % i, "%d.end" % i)
+                文本.insert("%d.0" % i, 新)
+                改过 = True
+        finally:
+            try:
+                文本.configure(autoseparators=自动分隔)
+                文本.edit_separator()
+            except tk.TclError:
+                pass
+        if 改过:
+            编.已改 = True
+            self.刷新标签(编)
 
     def 缩进行(self, 方向):
         编 = self.当前编辑器()

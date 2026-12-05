@@ -181,6 +181,20 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
         return False, "转译/语法有问题，没打包：%s" % e
 
     产物路径 = 产物路径 or os.path.splitext(源路径)[0] + ".exe"
+    # **绝不能把 exe 写到源文件上**：`核编译 甲.xht -o 甲.xht` 以前会
+    # 一路走到 shutil.copy2，把源码换成一堆二进制，源文件不可逆地没了。
+    # 输出后缀是 .xht 也一并拦住 —— 那多半是选错了目标，不该覆盖别人的源码。
+    同文件 = False
+    try:
+        同文件 = os.path.exists(产物路径) and os.path.samefile(源路径, 产物路径)
+    except OSError:
+        同文件 = (os.path.normcase(os.path.abspath(产物路径))
+                  == os.path.normcase(os.path.abspath(源路径)))
+    if 同文件 or 产物路径.lower().endswith(核.扩展名):
+        return False, (
+            "输出文件不能是 .xht 源文件（%s）。\n"
+            "        请换成 .exe 结尾的名字，否则源码会被 exe 覆盖掉。"
+            % 产物路径)
     产物目录 = os.path.dirname(os.path.abspath(产物路径))
     if 产物目录 and not os.path.isdir(产物目录):
         os.makedirs(产物目录, exist_ok=True)

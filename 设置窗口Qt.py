@@ -362,6 +362,11 @@ class 设置对话框(QDialog):
         链 = QLabel("查看最新版本与下载 → github.com/xiaohetaoo/he-language/releases")
         链.setObjectName("linkLabel")
         链.setCursor(Qt.PointingHandCursor)
+        # 必须允许换行：这条链接不换行时「关于」页的 sizeHint 宽 702，
+        # 加上左栏 160 + 边距 24 = 886，而对话框只开 720 ——
+        # 页面被压到最小宽度以下，右侧统计数字和链接会被裁掉。
+        # 允许换行后页面宽度回落到正常值，窄屏也不会裁。
+        链.setWordWrap(True)
         链.mousePressEvent = lambda e: self._打开发布页()
         布局.addWidget(链)
 

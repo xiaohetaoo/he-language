@@ -74,6 +74,47 @@ s3 = 版本控制.状态("")
 s4 = 版本控制.状态(os.path.join(tempfile.gettempdir(), "绝对不存在的目录_x9"))
 检("不存在目录不崩", isinstance(s4, dict) and not s4["可用"])
 
+print("== 四之二、git status 失败不能伪装成「工作区干净」==")
+# 回归（第八轮）：status 超时/失败时改动列表是空的，面板以前照样显示
+# 「0 个文件有改动 · 工作区干净」，用户会以为可以放心提交。
+from unittest import mock  # noqa: E402
+
+import 版本控制窗口  # noqa: E402
+
+
+def _假跑(_目录, 参数):
+    if 参数 and 参数[0] == "status":
+        return 1, ""
+    if 参数 and 参数[0] == "rev-parse":
+        if "--is-inside-work-tree" in 参数:
+            return 0, "true\n"
+        return 0, "main\n"
+    return 0, ""
+
+
+with mock.patch.object(版本控制, "_跑", side_effect=_假跑):
+    s5 = 版本控制.状态(tempfile.gettempdir())
+    检("分支仍可用", s5["可用"] and s5["分支"] == "main", "状态=%r" % s5)
+    检("标出改动读取失败", s5.get("改动读失败") is True, "状态=%r" % s5)
+    检("给出失败原因", "status" in (s5.get("原因") or ""), "原因=%r" % s5.get("原因"))
+    检("摘要带警告标记", "⚠" in 版本控制.摘要(s5), "摘要=%r" % 版本控制.摘要(s5))
+    _原目录 = 窗.项目目录
+    try:
+        窗.项目目录 = tempfile.gettempdir()
+        窗._版本状态好了(s5, 窗.项目目录)
+        检("按钮提示说明改动读取失败",
+           "读取失败" in 窗.顶行.版本钮.toolTip(),
+           "提示=%r" % 窗.顶行.版本钮.toolTip())
+    finally:
+        窗.项目目录 = _原目录
+    _面板 = 版本控制窗口.版本控制窗口(窗, tempfile.gettempdir())
+    检("面板不显示「工作区干净」", "工作区干净" not in _面板.空提示.text(),
+       "提示=%r" % _面板.空提示.text())
+    检("面板明确说读不到改动", "读不到改动列表" in _面板.概要.text()
+       or "读不到改动列表" in _面板.空提示.text(),
+       "概要=%r 提示=%r" % (_面板.概要.text(), _面板.空提示.text()))
+    _面板.close()
+
 print("== 五、状态码翻译（两列含义不同）==")
 for 码, 期望 in (
     ("??", "未跟踪"),

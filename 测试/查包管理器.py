@@ -492,13 +492,40 @@ with open(_同名, "w", encoding="utf-8") as f:
 包管理器.卸("占用名")
 
 print()
+print("== 换包搬到一半失败：旧包必须回来，不能只留半个新包 ==")
+# 跨盘安装时 _移目录 会退化成 shutil.move；复制到一半失败（磁盘满/权限）
+# 会在落点留下半成品。以前只在「落点不存在」时还原旧包，于是旧包永远
+# 停在 `.旧`、落点却是坏的。现在先清半成品再还原。
+包管理器.装("回滚包", 本地=套层)
+_回滚点 = os.path.join(库目录, "回滚包")
+_旧内容 = open(os.path.join(_回滚点, "__init__.xht"), encoding="utf-8").read()
+_原移目录 = 包管理器._移目录
+
+
+def _坏搬(源, 目标):
+    os.makedirs(目标, exist_ok=True)
+    with open(os.path.join(目标, "半个.xht"), "w", encoding="utf-8") as f:
+        f.write("搬了一半\n")
+    raise OSError("模拟磁盘满")
+
+
+包管理器._移目录 = _坏搬
+try:
+    好, 说明 = 包管理器.装("回滚包", 本地=套层)
+finally:
+    包管理器._移目录 = _原移目录
+检(not 好, "搬到一半失败要报错")
+检(open(os.path.join(_回滚点, "__init__.xht"), encoding="utf-8").read() == _旧内容,
+   "失败后旧包内容原样回来")
+检(not os.path.exists(_回滚点 + ".旧"), "失败后不把旧包留在 .旧")
+包管理器.卸("回滚包")
+
+print()
 print("== 装进来的包能按「包.子模块」导入 ==")
 # 布局是 库目录/包名/包名.xht + 库目录/包名/子模块.xht。
 # 以前 加载器 没有 is_package，importlib 不给包挂 __path__ ——
 # `核导入 数学工具.高级` 直接报 '数学工具' is not a package，
 # 包目录里躺着的 高级.xht 一辈子导入不到。
-import 核  # noqa: E402
-
 _包目录 = os.path.join(库目录, "数学工具")
 _子模块 = os.path.join(_包目录, "高级.xht")
 if os.path.isdir(_包目录):

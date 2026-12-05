@@ -9,7 +9,6 @@
 
 用法：python 测试/查导出.py
 """
-import io
 import os
 import shutil
 import subprocess
@@ -201,6 +200,40 @@ p3 = subprocess.run([sys.executable, os.path.join(根目录, "核.py"),
                     timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
 检(p3.returncode == 0, "核 转译 -o 成功：%s" % (p3.stdout or "").strip())
 检(os.path.isfile(os.path.join(工作区, "命令行.py")), "命令行也写出了文件")
+
+
+# ---------------------------------------------------------------------------
+print("--- 防呆：目标 .py 已存在时必须先问，答「否」不覆盖 ---")
+# 回归（第七轮）：界面导出原来直接写出，系统保存框在 Qt 非原生实现下
+# 不一定问「要覆盖吗」—— 覆盖别人的 .py 不能只靠对话框的实现细节。
+from PySide6.QtWidgets import QFileDialog, QMessageBox  # noqa: E402
+from unittest import mock  # noqa: E402
+
+已有 = os.path.join(工作区, "已有.py")
+with open(已有, "w", encoding="utf-8") as f:
+    f.write("旧内容\n")
+_编2 = 窗.新建()
+_编2.insertPlainText('核说("新内容")\n')
+_问参 = []
+
+
+def _答否(*参数, **关键词):
+    _问参.append((参数, 关键词))
+    return QMessageBox.No
+
+
+with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(已有, "")), \
+        mock.patch.object(QMessageBox, "question", side_effect=_答否):
+    _结果 = 窗.导出为Python()
+with open(已有, encoding="utf-8") as f:
+    _旧文 = f.read()
+检(_结果 is False and _旧文 == "旧内容\n",
+   "答「否」时原 .py 一个字节都没动（%r）" % _旧文)
+# 回归（第八轮）：覆盖确认以前不传 defaultButton，Qt 自动挑第一个（Yes），
+# 用户随手回车就把别人的 .py 盖了。现在显式默认「否」。
+检(_问参 and _问参[0][0][-1] == QMessageBox.No,
+   "覆盖确认的默认按钮是「否」（回车不覆盖）")
+窗.关闭文档(_编2, 强制=True)
 
 
 # ---------------------------------------------------------------------------

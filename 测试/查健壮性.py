@@ -476,8 +476,6 @@ else:
     print("  -- 这台机器没有 Qt 中文翻译文件，按设计退化为英文（不算失败）")
 
 print("== 十八、Ctrl+A 跟着焦点走（控制台/输入框不该选走源码）==")
-from PySide6.QtWidgets import QPlainTextEdit  # noqa: E402
-
 _窗 = 核工坊Qt.主窗()
 _窗.resize(1000, 700)
 _窗.show()
@@ -678,6 +676,71 @@ _全 = 窗.补全候选("核若")
 # 收尾：把输入框清干净，别影响后面的断言
 窗.输入框.clear()
 窗.新建()
+
+print()
+print("--- 对话框尺寸：默认大小装得下内容 ---")
+# 回归（第七轮）：「关于」页那条下载链接不换行，页面 sizeHint 宽 702，
+# 加上左栏 160 + 边距 = 886，而设置窗口只开 720 —— 右侧统计和链接
+# 会被压到最小宽度以下裁掉。修法是给链接 setWordWrap(True)。
+import 设置窗口Qt  # noqa: E402
+
+_设 = 设置窗口Qt.设置对话框(窗)
+_设.show()
+应用.processEvents()
+检(_设.sizeHint().width() <= _设.width(),
+   "设置窗口：内容宽度装得下（hint %d ≤ %d）"
+   % (_设.sizeHint().width(), _设.width()))
+检(_设.sizeHint().height() <= _设.height(),
+   "设置窗口：内容高度装得下（hint %d ≤ %d）"
+   % (_设.sizeHint().height(), _设.height()))
+_设.取消()
+_设.deleteLater()
+
+_查 = 查找对话框.查找对话框(窗, 窗.当前)
+_查.show()
+应用.processEvents()
+检(_查.sizeHint().width() <= _查.width(),
+   "查找窗口：内容宽度装得下（hint %d ≤ %d）"
+   % (_查.sizeHint().width(), _查.width()))
+_查.close()
+_查.deleteLater()
+
+print()
+print("--- 最近打开：本次会话里新存的文件当场出现在菜单里 ---")
+# 回归（第七轮）：加最近() 以前只改 self.最近，菜单是启动时建的一次性
+# 快照 —— 打开/保存三个文件后去看「最近打开」，还是老样子，得重启。
+_近 = os.path.join(tempfile.gettempdir(), "最近菜单_临时.xht")
+with open(_近, "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+窗._建主菜单()
+窗.加最近(_近)
+应用.processEvents()
+_近文 = [a.text() for a in 窗._最近菜单.actions()]
+检("最近菜单_临时.xht" in _近文, "加最近后菜单立刻更新", repr(_近文[:5]))
+
+print()
+print("--- 控制台 ↑/↓/Tab：唯一的 eventFilter 里还生效 ---")
+# 回归（第七轮）：主窗里曾有两个同名 eventFilter，后一个（无边框拖边）
+# 悄悄盖掉了前一个（控制台历史/补全），↑ 按下去纹丝不动、Tab 还会
+# 把焦点切走。现在合并成一个，这里从按键层面验一遍。
+from PySide6.QtCore import Qt as _Qt  # noqa: E402
+from PySide6.QtTest import QTest as _QTest  # noqa: E402
+
+窗._记控制台历史("核说(1)")
+窗.输入框.setText("草稿")
+窗.输入框.setFocus()
+_QTest.keyClick(窗.输入框, _Qt.Key_Up)
+检(窗.输入框.text() == "核说(1)", "↑ 取到上一条历史")
+_QTest.keyClick(窗.输入框, _Qt.Key_Down)
+检(窗.输入框.text() == "草稿", "↓ 翻回原来的草稿")
+窗.输入框.setText("核ASCI")
+_QTest.keyClick(窗.输入框, _Qt.Key_Tab)
+检(窗.输入框.text() == "核ASCII", "Tab 补全唯一候选")
+# 空行按 Tab：不列四百多个候选，只提示先打字
+窗.输入框.clear()
+_空候选, _空补 = 窗.补全()
+检(_空候选 == [] and not _空补, "空行 Tab 不刷候选")
+窗.输入框.clear()
 
 print()
 print("健壮性：%d 处问题" % len(坏))

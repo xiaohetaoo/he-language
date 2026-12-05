@@ -26,9 +26,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProxyStyle, QSizePolicy,
-    QSplitter, QStyle, QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProxyStyle, QPushButton,
+    QSizePolicy, QSplitter, QStyle, QTabBar, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import 主题
@@ -296,6 +296,35 @@ def 安装控件样式():
     应用.setStyle(样式)
     应用._核控件样式 = 样式
     return 样式
+
+
+def _按拼音排(条目们):
+    """把 [(中文, 英文), …] 按中文的**拼音**排序。
+
+    用 `locale.strxfrm` —— Windows 上默认区域设置就是中文拼音序，
+    不用额外依赖（pypinyin 不能引入）。
+
+    设不上 locale 就退回 Unicode 码点序 —— 至少不崩，
+    只是顺序没拼音那么顺。
+    """
+    try:
+        import locale
+        # 「Chinese」是 Windows 的区域名；「zh_CN」是 POSIX 的。
+        # 两个都试，哪个成功用哪个。
+        for 名 in ("Chinese", "zh_CN.UTF-8", "zh_CN"):
+            try:
+                locale.setlocale(locale.LC_COLLATE, 名)
+                键 = locale.strxfrm
+                break
+            except locale.Error:
+                continue
+        else:
+            键 = None
+    except Exception:  # noqa: BLE001 - locale 不可用不该让界面崩
+        键 = None
+    if 键 is None:
+        return sorted(条目们)
+    return sorted(条目们, key=lambda kv: 键(kv[0]))
 
 
 class 省略标签(QLabel):
@@ -1251,6 +1280,12 @@ class 主窗(QMainWindow):
         self.标签栏.setContextMenuPolicy(Qt.CustomContextMenu)
         self.标签栏.customContextMenuRequested.connect(self._标签右键)
         self.标签栏.mousePressEvent = self._标签按下
+        # **结尾截断，不是中间截断**（截图审查发现的问题）：
+        # QTabBar 默认 `ElideMiddle`，`视觉审查_坏.xht` 会变成
+        # 「视觉审查_坏」—— 中间截断看不出是哪个文件。
+        # 结尾截断是「视觉审查_坏.xh…」，扩展名还在，好认得多。
+        # 完整名字由 tooltip 给出（见 刷新标签）。
+        self.标签栏.setElideMode(Qt.ElideRight)
         布局.addWidget(self.标签栏)
 
         self.屑 = QLabel("  ")
@@ -1387,7 +1422,11 @@ class 主窗(QMainWindow):
         ):
             行.append("%s (%d)" % (标题, len(表)))
             行.append("")
-            for 中, 英 in sorted(表.items()):
+            # **按拼音排序**（截图审查 H 发现的乱序）：
+            # 原来 `sorted(表.items())` 按 Unicode 码点排，中文没有字母序，
+            # 结果「又核若」排最前、「核匹配」夹在「核删」和「核匿名」之间
+            # —— 用户根本找不着。Windows 上 locale 默认就是中文拼音序。
+            for 中, 英 in _按拼音排(表.items()):
                 行.append("  %s = %s" % (self._补到宽(中, 宽), 英))
             行.append("")
         self.对照.setPlainText("\n".join(行))
@@ -1420,10 +1459,21 @@ class 主窗(QMainWindow):
             ("清空", self.清空控制台),
             ("未定义清单", self.打开未定义清单),
         ):
-            钮 = QLabel(文本)
+            # **用真正的 QPushButton，不是伪装的 QLabel**
+            # （截图审查 I 发现的问题）：
+            # 原来用 QLabel + mousePressEvent 冒充按钮，视觉上是纯文本，
+            # 用户看不出这里能点。而且没有键盘焦点、不能按回车触发、
+            # 也没有按钮的按下反馈。
+            #
+            # setFlat(True) 让它保持面板头那种「不抢眼」的观感，
+            # 但悬停/按下仍有 Qt 的反馈。
+            钮 = QPushButton(文本)
             钮.setObjectName("toolBtn")
+            钮.setFlat(True)
             钮.setCursor(Qt.PointingHandCursor)
-            钮.mousePressEvent = lambda e, c=命令: c()
+            # 面板头很矮，固定高度让两个按钮一样高、不会顶破布局
+            钮.setFixedHeight(主题.高_状态栏 - 6)
+            钮.clicked.connect(命令)
             头布局.addWidget(钮)
         布局.addWidget(头)
 
@@ -1666,6 +1716,22 @@ class 主窗(QMainWindow):
             )
             return False
 
+        # 目标已经存在时确认一次。系统的保存对话框多数会自己问，
+        # 但 Qt 的非原生实现不一定问 —— 覆盖别人的 .py 是破坏性的，
+        # 不该只靠对话框的实现细节（另存为那条路也是这么兜的）。
+        if os.path.exists(目标):
+            答 = QMessageBox.question(
+                self, "确认覆盖",
+                "「%s」已经存在，要覆盖吗？" % os.path.basename(目标),
+                QMessageBox.Yes | QMessageBox.No,
+                # 默认必须落在「否」：不传 defaultButton 时 Qt 会自动挑一个
+                # （通常是第一个 Yes），用户随手一回车就把别人的 .py 盖了。
+                QMessageBox.No,
+            )
+            if 答 != QMessageBox.Yes:
+                self.状态("已取消导出")
+                return False
+
         源码 = 编.取文本()
         报告 = self.内核.取报告(
             self.内核.默认报告路径(源路径) if 源路径
@@ -1811,6 +1877,12 @@ class 主窗(QMainWindow):
                 except (OSError, UnicodeDecodeError):
                     # 读不了（二进制、权限、编码都猜不中）就跳过并计数，
                     # 不崩、也不把它当成「没命中」悄悄吞掉。
+                    跳过.append(os.path.relpath(全, self.项目目录))
+                    continue
+                # 含 NUL 的是二进制（exe/png 被误命名成 .xht）。UTF-8
+                # 解码本身不拒绝 NUL，不挡的话会把整段乱码当「行」
+                # 往控制台里灌。口径与 打开()/`核 运行` 的守卫一致。
+                if "\x00" in 内容:
                     跳过.append(os.path.relpath(全, self.项目目录))
                     continue
                 for 号, 行 in enumerate(内容.splitlines(), 1):
@@ -1965,6 +2037,14 @@ class 主窗(QMainWindow):
                 名 = "● " + 名
             if self.标签栏.tabText(i) != 名:
                 self.标签栏.setTabText(i, 名)
+            # **tooltip 给全名**（截图审查发现的问题）：
+            # 标签窄的时候 Qt 会把文字截断，`视觉审查_坏.xht` 变成
+            # 「视觉审查_坏」—— 中间截断比结尾截断更难认（看不出是哪个文件）。
+            # tooltip 让鼠标悬停能看到完整的名字。
+            全名 = getattr(d, "文件路径", None)
+            提示 = 全名 or self._文件名(d)
+            if self.标签栏.tabToolTip(i) != 提示:
+                self.标签栏.setTabToolTip(i, 提示)
 
     def _文件名(self, 编):
         """标签上显示的名字。
@@ -2445,6 +2525,8 @@ class 主窗(QMainWindow):
             答 = QMessageBox.question(
                 self, "确认覆盖", "「%s」已经存在，要覆盖吗？" % os.path.basename(路径),
                 QMessageBox.Yes | QMessageBox.No,
+                # 默认「否」：另存为覆盖是破坏性的，回车不该等于确认覆盖。
+                QMessageBox.No,
             )
             if 答 != QMessageBox.Yes:
                 return False
@@ -3253,6 +3335,11 @@ class 主窗(QMainWindow):
         返回 (候选列表, 是否已补上)。
         """
         前缀 = self._当前词()
+        # 空行按 Tab 不列候选：池子里有四百多个名字，列出来既刷屏
+        # 又看不出该选哪个。提示一句「先打字」比列 40 个更有用。
+        if not 前缀:
+            self._写控制台("先在输入框里写几个字，再按 Tab 补全\n")
+            return [], False
         候选 = self.补全候选(前缀)
         if not 候选:
             return [], False
@@ -3266,11 +3353,13 @@ class 主窗(QMainWindow):
         # 多候选：列出来，输入框不动（用户接着看/接着敲）
         return 候选, False
 
-    def eventFilter(self, 对象, 事件):
-        """拦 输入框 上的 ↑ / ↓ / Tab。
+    def _控制台按键(self, 对象, 事件):
+        """输入框上的 ↑ / ↓ / Tab：历史与补全。
 
-        QLineEdit 自己会吃掉 Tab（焦点切换）和 Up/Down（光标移动），
-        所以必须在事件过滤器里拦下来。
+        以前这里是一个**独立的 eventFilter**，但同一个类里后面又定义了
+        一个（无边框窗口拖边缩放那个），Python 只保留最后一个 ——
+        于是这段历史/补全的拦截从来没生效过（↑ 不动、Tab 切焦点）。
+        现在由唯一的 eventFilter 转调，不要再写成同名方法。
         """
         if 对象 is self.输入框 and 事件.type() == QEvent.KeyPress:
             键 = 事件.key()
@@ -3285,7 +3374,7 @@ class 主窗(QMainWindow):
                 if 候选 and not 已补:
                     self._写控制台("候选：" + "  ".join(候选[:40]) + "\n")
                 return True       # Tab 不再切焦点
-        return super().eventFilter(对象, 事件)
+        return False
 
     def 发送输入(self):
         文 = self.输入框.text()
@@ -3669,9 +3758,15 @@ class 主窗(QMainWindow):
         原因 = 状态.get("原因") or ""
         提示 = "版本控制"
         if 状态.get("可用"):
-            提示 = "分支 %s　·　%d 个文件有改动（点击查看）" % (
-                状态.get("分支") or "?", len(状态.get("改动") or [])
-            )
+            if 状态.get("改动读失败"):
+                # 摘要已经带 ⚠，提示里也要说清楚，不能还写「0 个改动」。
+                提示 = "分支 %s　·　改动列表读取失败：%s（点击查看）" % (
+                    状态.get("分支") or "?", 原因 or "未知原因"
+                )
+            else:
+                提示 = "分支 %s　·　%d 个文件有改动（点击查看）" % (
+                    状态.get("分支") or "?", len(状态.get("改动") or [])
+                )
         elif 原因:
             提示 = "版本控制未启用：%s" % 原因
         按钮.setToolTip(提示)
@@ -4000,10 +4095,17 @@ class 主窗(QMainWindow):
 
     def 弹主菜单(self, 锚):
         菜单 = self._建主菜单()
-        菜单.exec(锚.mapToGlobal(锚.rect().bottomLeft()))
-        # 菜单用完即弃：里面的 QAction 都以菜单为父对象，
-        # 菜单一销毁，它们跟着回收，不会在主窗里越堆越多。
-        菜单.deleteLater()
+        self._最近菜单 = 菜单
+        try:
+            菜单.exec(锚.mapToGlobal(锚.rect().bottomLeft()))
+        finally:
+            # 菜单用完即弃：里面的 QAction 都以菜单为父对象，
+            # 菜单一销毁，它们跟着回收，不会在主窗里越堆越多。
+            # **指针也要清掉**：deleteLater 之后 self._最近菜单 就是
+            # 一个已删除的 C++ 对象，之后 加最近() 再往里填会抛
+            # RuntimeError（窗口看起来「保存没反应」）。
+            self._最近菜单 = None
+            菜单.deleteLater()
 
     def _建主菜单(self):
         """把主菜单建好并返回（不弹出）。
@@ -4037,29 +4139,16 @@ class 主窗(QMainWindow):
             文件.addAction(self._加动作(文件, 名, 命令, 键=键))
 
         最近 = 文件.addMenu("最近打开")
+        self._最近菜单 = 最近
         # 只列**磁盘上真的还在**的路径（P2-27）。
         # 配置里那份 self.最近 是跨会话累积的：临时文件被删、U 盘拔掉、
         # 项目改名之后，那里的条目就成了死链接 —— 点开只会弹「文件不存在」。
         # 这里顺手把失效项从内存里摘掉（下次 存配置 就落盘清理了），
         # 并在菜单底部给一个明确的清理入口，不用用户自己去翻配置文件。
-        存活 = [p for p in self.最近 if isinstance(p, str) and os.path.isfile(p)]
-        失效数 = len(self.最近) - len(存活)
-        self.最近 = 存活
-        for 路径 in self.最近[:10]:
-            最近.addAction(
-                self._加动作(最近, os.path.basename(路径), lambda p=路径: self.打开(p), 路径)
-            )
-        if 失效数:
-            最近.addSeparator()
-            清 = QAction("清理失效项（%d 条）" % 失效数, 最近)
-            清.setEnabled(False)
-            最近.addAction(清)
-            if hasattr(self, "状态左"):
-                self.状态("已从「最近打开」里清理 %d 条失效路径" % 失效数)
-        if not 最近.actions():
-            空 = QAction("（空）", 最近)
-            空.setEnabled(False)
-            最近.addAction(空)
+        #
+        # 填充逻辑抽成方法：加最近() 会延后重填一次，否则本次会话里
+        # 新保存/新打开的文件要等重启才出现在「最近打开」里。
+        self._填最近菜单(说失效=True)
         菜单.addSeparator()
 
         编 = 菜单.addMenu("编辑")
@@ -4351,15 +4440,15 @@ class 主窗(QMainWindow):
         super().showEvent(事件)
 
     def eventFilter(self, 部件, 事件):
-        """应用级过滤器：让无边框窗口真正能从任何子控件上拖边缩放。
+        """唯一的应用级过滤器：控制台输入 + 无边框窗口拖边缩放。
 
-        QMainWindow.event() 只收得到发给窗口自己的鼠标事件；中央区域被
-        编辑器、项目树、顶栏这些子控件盖住，边缘按下会被它们先吃掉。
-        这里只在「鼠标落在本窗口 6px 边内」时截住并转交系统缩放，
-        其余事件原样放行，不影响正常点击。
+        QLineEdit 自己会吃掉 Tab（焦点切换）和 Up/Down（光标移动），
+        控制台那三条键必须先在这里拦（见 `_控制台按键`）。
         """
         from PySide6.QtCore import QEvent
 
+        if self._控制台按键(部件, 事件):
+            return True
         if 事件.type() == QEvent.MouseButtonPress and 事件.button() == Qt.LeftButton:
             try:
                 属于本窗口 = 部件.window() is self
@@ -4505,11 +4594,62 @@ class 主窗(QMainWindow):
         })
         配置.存配置(self.配置)
 
+    def _填最近菜单(self, 说失效=True, 清理=True):
+        """按 self.最近 重填「最近打开」菜单（失效路径按需摘掉）。
+
+        点菜单项会走 打开() → 加最近()。若在信号处理当中立刻
+        clear() 掉这个 QAction，等于把正在发信号的 C++ 对象当场删掉；
+        所以 加最近() 用 QTimer.singleShot(0, …) 延后到这里执行。
+
+        `清理=False` 用于会话中途刷新：只在**显示**时滤掉失效路径，
+        不动 self.最近 —— 否则用户只是打开一个文件，就会把配置里
+        别的失效项一起删掉（下次启动才清理，口径与以前一致）。
+        """
+        菜单 = getattr(self, "_最近菜单", None)
+        if 菜单 is None:
+            return
+        try:
+            菜单.clear()
+        except RuntimeError:
+            # 菜单已经被 deleteLater 回收（弹主菜单 退出后）。
+            # 下次 _建主菜单 会按 self.最近 重建，这里直接作废指针。
+            self._最近菜单 = None
+            return
+        存活 = [p for p in self.最近 if isinstance(p, str) and os.path.isfile(p)]
+        失效数 = len(self.最近) - len(存活)
+        if 清理:
+            self.最近 = 存活
+        for 路径 in 存活[:10]:
+            菜单.addAction(
+                self._加动作(菜单, os.path.basename(路径),
+                             lambda p=路径: self.打开(p), 路径)
+            )
+        if 失效数:
+            菜单.addSeparator()
+            清 = QAction(
+                ("清理失效项（%d 条）" % 失效数) if 清理
+                else ("另有 %d 条失效路径未显示" % 失效数),
+                菜单,
+            )
+            清.setEnabled(False)
+            菜单.addAction(清)
+            if 说失效 and hasattr(self, "状态左"):
+                self.状态("已从「最近打开」里清理 %d 条失效路径" % 失效数)
+        if not 菜单.actions():
+            空 = QAction("（空）", 菜单)
+            空.setEnabled(False)
+            菜单.addAction(空)
+
     def 加最近(self, 路径):
         路径 = os.path.abspath(路径)
         self.最近 = [p for p in self.最近 if os.path.normcase(p) != os.path.normcase(路径)]
         self.最近.insert(0, 路径)
         self.最近 = self.最近[:12]
+        # 菜单在本次会话里也要跟着变：以前只改 self.最近，用户打开
+        # 三个文件后去看「最近打开」，还是启动时那一份（P3-?）。
+        # 延后一拍，避免正在响应菜单项时把它自己删掉。
+        QTimer.singleShot(
+            0, lambda: self._填最近菜单(说失效=False, 清理=False))
 
     def 退出(self):
         """顶栏 ✕ 按钮走的路径：先问要不要保存，再关窗口。

@@ -59,8 +59,25 @@ def 读依赖(目录):
     路径 = 依赖文件路径(目录)
     if not os.path.isfile(路径):
         return []
-    with open(路径, encoding="utf-8-sig") as f:
-        文本 = f.read()
+    try:
+        with open(路径, "rb") as f:
+            原始 = f.read()
+    except OSError as e:
+        raise 依赖错误("依赖清单读不出来：%s" % e)
+    # 记事本在中文 Windows 上默认可能存成 GBK。只按 UTF-8 解码会让
+    # `核 安装 --依赖` 直接甩 UnicodeDecodeError 堆栈；这里和读源码
+    # 一样留 GB18030 退路，两种都不行才报可读的「读不出来」。
+    文本 = None
+    for 编码 in ("utf-8-sig", "gb18030"):
+        try:
+            文本 = 原始.decode(编码)
+            break
+        except UnicodeDecodeError:
+            continue
+    if 文本 is None:
+        raise 依赖错误(
+            "依赖清单不是 UTF-8 或 GB18030 文本：%s\n"
+            "        请用记事本另存为 UTF-8 后再试。" % 路径)
     条目们 = []
     for 号, 行 in enumerate(文本.splitlines(), 1):
         去注释 = 行.split("#", 1)[0].strip()

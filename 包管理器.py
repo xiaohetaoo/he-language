@@ -516,7 +516,19 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         try:
             _移目录(源目录, 落点)
         except Exception:
-            # 新包没搬进去 —— 把旧版本挪回来，别让用户两头落空
+            # 新包没搬进去 —— 把旧版本挪回来，别让用户两头落空。
+            #
+            # 跨盘时 `_移目录` 会退化成 shutil.move；复制到一半失败
+            # （磁盘满、权限）会在落点留下**半个新包**。以前只判断
+            # 「落点不存在」才还原，于是旧版本永远停在 `.旧`、落点
+            # 却是坏的 —— 用户既没有旧包也没有新包。先把半成品清掉。
+            try:
+                if os.path.isdir(落点):
+                    shutil.rmtree(落点, ignore_errors=True)
+                elif os.path.exists(落点):
+                    os.remove(落点)
+            except OSError:
+                pass
             if os.path.exists(旧的) and not os.path.exists(落点):
                 try:
                     os.replace(旧的, 落点)

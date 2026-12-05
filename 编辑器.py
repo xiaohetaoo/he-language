@@ -491,6 +491,24 @@ class 编辑器(QPlainTextEdit):
     def __init__(self, 主窗, 父=None):
         super().__init__(父)
         self.主窗 = 主窗
+        # 空文件时的占位引导（截图审查 B 发现的空白问题）。
+        #
+        # 以前新建文件后编辑区只有行号「1」和光标，用户面对一片空白
+        # 不知道该做什么。Qt 的 `setPlaceholderText` 在文档为空时显示
+        # 一行灰字，一打字就消失 —— 原生支持，不用自己画。
+        #
+        # **只放在 编辑器 类里**（QPlainTextEdit 子类才有这个方法）。
+        # 第一次改的时候误加进了 高亮器（QSyntaxHighlighter），
+        # 那边没有这个方法，启动直接 AttributeError。
+        #
+        # 只放一行、最要紧的两件事（怎么写、怎么跑）；
+        # 其余快捷键去「关闭所有标签」时的欢迎页看。
+        self.setPlaceholderText(
+            "在这里写核语言代码，F5 运行。Ctrl+N 新建，Ctrl+O 打开。"
+        )
+        # 用覆盖层显示（QPlainTextEdit 不绘制 placeholder，
+        # paintEvent 里画又会被 Qt 盖掉 —— 见 _建占位层 的说明）
+        self._建占位层()
         self.文件路径 = None
         self.已改 = False
         # 文件的原始编码（由 核.读源码(路径, 返回编码=True) 给出）。
@@ -523,6 +541,8 @@ class 编辑器(QPlainTextEdit):
         self.updateRequest.connect(self._更新行号区)
         self.cursorPositionChanged.connect(self._当前行变化)
         self.textChanged.connect(self._文本变化)
+        # 占位层也要跟着刷新：文档一有内容就该消失
+        self.textChanged.connect(self._刷新占位)
 
         self.高亮 = 高亮器(self.document(), 主窗)
 
@@ -1436,6 +1456,7 @@ class 编辑器(QPlainTextEdit):
 
     def resizeEvent(self, 事件):
         super().resizeEvent(事件)
+        self._摆占位层()      # 视口大小变了，占位层要重新摆
         区 = self.contentsRect()
         self.行号.setGeometry(QRect(区.left(), 区.top(), self.行号.宽度, 区.height()))
 
@@ -1634,6 +1655,55 @@ class 编辑器(QPlainTextEdit):
         # 而且每次重绘都读一次属性、勾选框关掉后要等下一帧才生效。
         if getattr(self, "_缩进线开", getattr(self.主窗, "显示缩进线", True)):
             self._画缩进线()
+
+    def _建占位层(self):
+        """建占位提示的覆盖层（截图审查 B 发现的空白问题）。
+
+        **为什么不能用 `setPlaceholderText`**：
+        Qt 的 `QPlainTextEdit` **不绘制** placeholder ——
+        `placeholderText()` 能存住值，但官方文档写明该属性对
+        QPlainTextEdit 无效（QLineEdit / QTextEdit 才有）。
+
+        **为什么不能在 `paintEvent` 里画**：
+        实测画了但看不见 —— Qt 自己的后续绘制会盖掉它。
+        离屏下 `repaint()` 能看到、真实平台 `grab()` 看不到，
+        两个平台表现不一致，说明这个方案不稳。
+
+        所以用**覆盖层 QLabel**（Qt 社区的标准做法）：
+        独立的子控件挂在 viewport 上，Qt 不会去盖它。
+
+        `WA_TransparentForMouseEvents` 是关键 —— 不设的话鼠标点编辑区
+        点不到（点在了标签上）。
+        """
+        from PySide6.QtWidgets import QLabel
+        self._占位 = QLabel(self.viewport())
+        self._占位.setObjectName("editorPlaceholder")
+        self._占位.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._占位.setWordWrap(False)
+        self._占位.show()
+        self._摆占位层()
+
+    def _摆占位层(self):
+        """把占位层摆到第一行的位置。"""
+        占 = getattr(self, "_占位", None)
+        if 占 is None:
+            return
+        占.setText(self.placeholderText())
+        边距 = self.documentMargin() if hasattr(self, "documentMargin") else 4
+        行高 = self.fontMetrics().height()
+        偏移 = self.contentOffset()
+        视 = self.viewport()
+        占.move(int(边距 + 2), int(偏移.y() + 1))
+        占.resize(max(0, 视.width() - int(边距 * 2) - 4), 行高 + 4)
+        # 文档空才显示；一打字就消失
+        占.setVisible(not self.toPlainText())
+
+    def _刷新占位(self):
+        """文档内容变了之后刷新占位层的可见性。"""
+        占 = getattr(self, "_占位", None)
+        if 占 is None:
+            return
+        占.setVisible(not self.toPlainText())
 
     def _补当前行边(self):
         """把当前行高亮带补到视口左右两端，让它和行号栏那条接上。
@@ -2211,7 +2281,17 @@ class 编辑器(QPlainTextEdit):
         与语法高亮、转译器用的是同一套判定。
         """
         结果 = {}
+        # **起点不能假设是 None**：用户可能只选中三引号串中间的一行，
+        # 那一块的「开头」其实已经在字符串里了。以前从 None 起扫，
+        # 这一行就被当成普通代码 —— 切一次注释会往字符串里插
+        # 「核核 」，直接把程序输出改掉（实测）。
+        # `_串态表()` 本来就是「每块开头所处的三引号」，按它取起点。
+        表 = self._串态表()
         起始 = None
+        if 块们:
+            号 = 块们[0].blockNumber()
+            if 0 <= 号 < len(表):
+                起始 = 表[号]
         核 = self.主窗.内核
         for 块 in 块们:
             文本 = 块.text()
