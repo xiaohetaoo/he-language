@@ -1650,6 +1650,9 @@ class 编辑器(QPlainTextEdit):
 
     def paintEvent(self, 事件):
         super().paintEvent(事件)
+        # 占位提示画在 super() **之后** —— 画在之前会被 Qt 盖掉。
+        # 文档为空时没有正文，所以盖在上面不会遮住任何东西。
+        self._画占位提示()
         self._补当前行边()
         # 用本地缓存，不直接读主窗：设置对话框里切线时主窗可能还没同步，
         # 而且每次重绘都读一次属性、勾选框关掉后要等下一帧才生效。
@@ -1657,53 +1660,66 @@ class 编辑器(QPlainTextEdit):
             self._画缩进线()
 
     def _建占位层(self):
-        """建占位提示的覆盖层（截图审查 B 发现的空白问题）。
+        """占位提示的初始化 —— 现在用 QPainter 画，不需要建层。
+
+        保留这个方法名是为了不改动调用点（`__init__` 里还在调它）。
+        """
+        # 以前这里建了一个 QLabel 覆盖层，但用户指出文字明显往下偏：
+        # QLabel 有自己的内边距和基线算法，和 QPlainTextEdit 的行布局
+        # **不是同一套** —— 字底超出高亮带下沿，行号也跟着不对齐。
+        # 现在改由 `_画占位提示` 用 QPainter 按 `cursorRect()` 画
+        # （那是渲染后的真实行矩形，和高亮带同心）。
+        pass
+
+    def _摆占位层(self):
+        """占位提示要重画（视口大小变了）。"""
+        self.viewport().update()
+
+    def _刷新占位(self):
+        """文档内容变了之后刷新占位提示（文档一有内容就该消失）。"""
+        self.viewport().update()
+
+    def _画占位提示(self):
+        """文档为空时画一行灰字占位提示。
 
         **为什么不能用 `setPlaceholderText`**：
         Qt 的 `QPlainTextEdit` **不绘制** placeholder ——
         `placeholderText()` 能存住值，但官方文档写明该属性对
         QPlainTextEdit 无效（QLineEdit / QTextEdit 才有）。
 
-        **为什么不能在 `paintEvent` 里画**：
-        实测画了但看不见 —— Qt 自己的后续绘制会盖掉它。
-        离屏下 `repaint()` 能看到、真实平台 `grab()` 看不到，
-        两个平台表现不一致，说明这个方案不稳。
+        **为什么不能用 QLabel 覆盖层**（第一版，用户指出问题）：
+        QLabel 有自己的内边距和基线算法，和 QPlainTextEdit 的行布局
+        **不是同一套** —— 文字整体下移，字底超出高亮带下沿。
 
-        所以用**覆盖层 QLabel**（Qt 社区的标准做法）：
-        独立的子控件挂在 viewport 上，Qt 不会去盖它。
+        **为什么不能用 `blockBoundingGeometry` 算理论位置**（第二版）：
+        实测理论值和实际渲染差 3px：
+          理论：高亮带 y 4~22（18px），字形 y 6~20（14px）—— 居中
+          实测：高亮带 y 6~26（21px），文字 y 11~27（17px）—— 都多 3px
+        `QPlainTextEdit` 内部有额外偏移（行间距/margin），理论值算不准。
 
-        `WA_TransparentForMouseEvents` 是关键 —— 不设的话鼠标点编辑区
-        点不到（点在了标签上）。
+        所以用 `cursorRect()` —— 它返回**渲染后的实际矩形**，
+        和高亮带（Qt 自己画的 ExtraSelection）同心。
         """
-        from PySide6.QtWidgets import QLabel
-        self._占位 = QLabel(self.viewport())
-        self._占位.setObjectName("editorPlaceholder")
-        self._占位.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._占位.setWordWrap(False)
-        self._占位.show()
-        self._摆占位层()
-
-    def _摆占位层(self):
-        """把占位层摆到第一行的位置。"""
-        占 = getattr(self, "_占位", None)
-        if 占 is None:
+        if self.toPlainText():
+            return                      # 有内容就不画
+        文字 = self.placeholderText()
+        if not 文字:
             return
-        占.setText(self.placeholderText())
-        边距 = self.documentMargin() if hasattr(self, "documentMargin") else 4
-        行高 = self.fontMetrics().height()
-        偏移 = self.contentOffset()
-        视 = self.viewport()
-        占.move(int(边距 + 2), int(偏移.y() + 1))
-        占.resize(max(0, 视.width() - int(边距 * 2) - 4), 行高 + 4)
-        # 文档空才显示；一打字就消失
-        占.setVisible(not self.toPlainText())
-
-    def _刷新占位(self):
-        """文档内容变了之后刷新占位层的可见性。"""
-        占 = getattr(self, "_占位", None)
-        if 占 is None:
+        游 = QTextCursor(self.document())
+        游.movePosition(QTextCursor.Start)
+        矩 = self.cursorRect(游)
+        if 矩.height() <= 0:
             return
-        占.setVisible(not self.toPlainText())
+        边距 = self.document().documentMargin()
+        色 = getattr(self.主窗, "主题", None) or {}
+        绘 = QPainter(self.viewport())
+        绘.setPen(QColor(色.get("次要文本", "#888888")))
+        绘.setFont(self.font())
+        目标 = QRect(int(边距), int(矩.top()),
+                     max(0, self.viewport().width() - int(边距) * 2),
+                     int(矩.height()))
+        绘.drawText(目标, Qt.AlignLeft | Qt.AlignVCenter, 文字)
+        绘.end()
 
     def _补当前行边(self):
         """把当前行高亮带补到视口左右两端，让它和行号栏那条接上。
