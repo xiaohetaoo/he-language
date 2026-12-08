@@ -42,8 +42,12 @@ def 默认导出名(源路径, 扩展名=".xht"):
     if not 源路径:
         return "未命名.py"
     基 = os.path.basename(源路径)
-    if 基.lower().endswith(扩展名):
-        基 = 基[:-len(扩展名)]
+    # 打开的是 .md/.py/.txt 时，默认导出名不能再保留原后缀，
+    # 否则会得到 `说明.md.py` 这种看起来像「多打了一段」的名字。
+    # 对 .xht 来说行为和以前完全一样（只去掉 .xht）。
+    根, 后缀 = os.path.splitext(基)
+    if 后缀:
+        基 = 根
     if not 基:
         基 = "未命名"
     return 基 + ".py"

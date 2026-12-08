@@ -12,20 +12,18 @@
 
 import os
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout,
 )
 
 import 主题
+from 界面核心 import 可打开后缀, 项目隐藏项
 
-跳过目录 = {"__pycache__", "build", "dist", "版本", ".git", ".idea", ".vscode"}
+跳过目录 = set(项目隐藏项) | {
+    "版本", ".git", ".idea", ".vscode",
+}
 跳过后缀 = (".pyc", ".pkg", ".pyz", ".toc", ".exe", ".zip")
-
-#: 能在编辑器里打开的后缀。必须与 `核工坊Qt.可打开后缀` 一致 ——
-#: 项目树双击、拖放、「打开」对话框、这里四处各有一份判断，
-#: 差一个就会变成「树里看得见、快速打开搜不到」。
-#: 两边取值由 `测试/查健壮性.py` 第十二节交叉断言，防止以后再漂。
-可打开后缀 = (".xht", ".py", ".md", ".txt", ".json")
 
 
 def _子序列得分(词, 文):
@@ -86,10 +84,13 @@ class 快速打开(QDialog):
         布局.addWidget(self.输入框)
 
         self.列表 = QListWidget()
-        # 行高收到 24px（P2-18）。默认继承主题里的 padding 后每行 31px，
-        # 420px 高的窗口只能放十来行，找个文件要滚半天。
+        # 行高按当前字体量出来，不能写死 22px（P2-18）：
+        # 默认字体下行高约 18px，22px 足够紧凑；但把界面字号调到 24/40 时，
+        # 固定 22px 会把文件名裁掉一半，列表和其他对话框的字号表现不一致。
+        # 仍保留 22px 下限，避免小字号下行距过密。
+        _行高 = max(22, self.列表.fontMetrics().height() + 4)
         self.列表.setStyleSheet(
-            "QListWidget::item { min-height: 22px; padding: 0px 6px; }")
+            "QListWidget::item { min-height: %dpx; padding: 0px 6px; }" % _行高)
         self.列表.itemActivated.connect(lambda _: self._打开选中())
         布局.addWidget(self.列表, 1)
 
@@ -101,6 +102,10 @@ class 快速打开(QDialog):
         # 其余对话框（版本控制、帮助、设置）的说明行统一是 hintText 的 11px。
         # 同一个角色用两套样式，切主题/调字号时这两处就会差一档（UI 一致性）。
         self.提示.setObjectName("hintText")
+        # 错误提示里可能带完整项目路径/文件名，窄窗口必须允许换行；
+        # 同时按纯文本显示，避免路径里的 < > & 被 QLabel 当成富文本标签。
+        self.提示.setWordWrap(True)
+        self.提示.setTextFormat(Qt.PlainText)
         布局.addWidget(self.提示)
 
         self._过滤("")
@@ -134,12 +139,15 @@ class 快速打开(QDialog):
         结果 = []
         if not 根 or not os.path.isdir(根):
             return 结果
+        # 与项目树共用同一份隐藏清单：`工坊配置.json`、`未定义.txt`
+        # 在树里不显示，快速打开里却列出来，用户会以为树漏了文件。
+        # 直接读 界面核心 的常量，不再反向依赖 核工坊Qt。
         for 目录, 子目录, 文件 in os.walk(根):
             子目录[:] = [d for d in 子目录 if d not in 跳过目录 and not d.startswith(".")]
             for 名 in 文件:
                 # 后缀比较按小写：Windows 上 A.PYC 与 a.pyc 是同一个文件，
                 # 只按小写模式匹配会让大写后缀的编译产物混进可打开列表。
-                if 名.startswith(".") or 名.lower().endswith(跳过后缀):
+                if 名 in 项目隐藏项 or 名.startswith(".") or 名.lower().endswith(跳过后缀):
                     continue
                 # 下划线开头的是内部文件（_启动Qt.py、_忽略.py 之类），
                 # 不是给用户打开的入口，列出来只会干扰（P2-18）。

@@ -1,9 +1,9 @@
 name: 回归测试
 
 # 为什么要有这个文件：
-# 仓库里有 43 套测试、全量跑一遍约 60 秒，但此前没有任何自动化的
-# 入口 —— 全靠人记得在本地敲 `py -3 测试/跑全部.py`。
-# 一次「我记得跑过了」就可能把没验证的改动推上 main。
+# 仓库里的测试由 `测试/跑全部.py` 的 `测试集` 登记表统一驱动，
+# 此前没有任何自动化入口 —— 全靠人记得在本地敲
+# `py -3 测试/跑全部.py`。一次「我记得跑过了」就可能把没验证的改动推上 main。
 #
 # 这个工作流只做一件事：**每次 push / PR 都真跑一遍全量回归**。
 # 不打包、不发版 —— 那是本地用 测试/打包Qt.py + 测试/发布Release.py 做的，
@@ -48,7 +48,7 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: 跑全量回归
         # offscreen：CI 机器没有交互式桌面，Qt 默认的 windows 平台插件
@@ -97,7 +97,7 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
 
       - name: 跑全量回归（真实平台）
         # **故意不设 QT_QPA_PLATFORM** —— 走真实的 windows 平台插件。

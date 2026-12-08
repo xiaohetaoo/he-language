@@ -144,16 +144,41 @@ def 读索引(路径=None):
     return 包们
 
 
+def _写JSON原子(路径, 数据):
+    """把 JSON 原子写进 `路径`。
+
+    临时名由 `mkstemp` 唯一生成，不再固定成 `路径 + ".tmp"`：
+    用户如果恰好有一个 `已装.json.tmp`，固定名会先把它截断，
+    哪怕后面的替换失败也已经把用户文件毁了。
+    """
+    目标目录 = os.path.dirname(路径) or "."
+    _确保目录(目标目录)
+    临时 = None
+    try:
+        文件号, 临时 = tempfile.mkstemp(
+            prefix="." + os.path.basename(路径) + ".",
+            suffix=".tmp", dir=目标目录,
+        )
+        with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(数据, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(临时, 路径)
+        临时 = None
+    except Exception:
+        # 写一半失败（磁盘满 / 索引目录只读 / 数据里混进不可序列化对象）
+        # 只清理这次自己生成的临时文件，不碰用户原有的同名文件。
+        if 临时 is not None:
+            try:
+                os.remove(临时)
+            except OSError:
+                pass
+        raise
+
+
 def 写索引(包们, 路径=None):
     路径 = 索引路径(路径)
-    _确保目录(os.path.dirname(路径))
-    数据 = {"包": 包们}
-    临时 = 路径 + ".tmp"
-    with open(临时, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(数据, f, ensure_ascii=False, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(临时, 路径)
+    _写JSON原子(路径, {"包": 包们})
 
 
 def 读记录():
@@ -171,13 +196,7 @@ def 读记录():
 
 def 写记录(记录):
     路径 = 记录路径()
-    _确保目录(os.path.dirname(路径))
-    临时 = 路径 + ".tmp"
-    with open(临时, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(记录, f, ensure_ascii=False, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(临时, 路径)
+    _写JSON原子(路径, 记录)
 
 
 def _确保目录(路径):
@@ -208,8 +227,18 @@ def 安全包名(包名):
         return False
     if ":" in 包名:            # 盘符 / NTFS 数据流（`a:b`）
         return False
+    # 换行/制表等控制字符在 Windows 路径里不合法，来自
+    # `核依赖.txt` 时还可能把一行拆成两个包名，必须在拼路径前拒绝。
+    if any(ord(字) < 32 for 字 in 包名):
+        return False
     名 = 包名.strip()
     if 名 != 包名 or 名.endswith("."):   # Windows 会悄悄去掉结尾的点
+        return False
+    # 包管理器自己在库目录里放的记录/索引文件不能当包名：
+    # `装 已装.json` 会先把记录文件挪到 .旧，再把包目录放到记录路径上，
+    # 之后 写记录 直接撞目录，已装清单就丢了。Windows 不区分大小写，
+    # 这里统一按小写比较。
+    if 名.lower() in (记录文件名.lower(), 索引文件名.lower(), "__pycache__"):
         return False
     # Windows 设备名：叫 CON 的目录建不出来，报错还很难懂
     if 名.upper().split(".")[0] in {
@@ -497,20 +526,24 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
             源目录 = os.path.join(暂存, 顶层[0])
         # 包目录名：用包名本身（而不是 zip 文件名），免得下载的文件名乱
         落点 = os.path.join(目录, 包名)
-        旧的 = 落点 + ".旧"
         # 落点可能是个**文件**：0.2 时期允许单文件包 `库/工具.xht`，
         # 老用户手上就有这种包。此时 os.replace 目录到文件在 Windows 上
         # 直接报 WinError，装第二次就失败，还留一句看不懂的系统错误。
-        # 一律先挪去 `.旧`（目录/文件都行），装完再统一删掉。
+        # 一律先挪去备份路径（目录/文件都行），装完再统一删掉。
+        #
+        # 备份名不能固定 `落点 + ".旧"` 并直接删掉同名旧文件：用户可能
+        # 恰好有一个叫 `包名.旧` 的包/文件，那会被当成上次的残留删掉。
+        # 只有落点真的存在时才备份；备份名被占用就换一个唯一后缀。
+        旧的 = None
         if os.path.exists(落点):
-            if os.path.exists(旧的):
-                if os.path.isdir(旧的):
-                    shutil.rmtree(旧的, ignore_errors=True)
-                else:
-                    try:
-                        os.remove(旧的)
-                    except OSError:
-                        pass
+            旧的 = 落点 + ".旧"
+            基 = 旧的
+            序号 = 1
+            while os.path.exists(旧的):
+                旧的 = "%s.%d" % (基, 序号)
+                序号 += 1
+                if 序号 > 1000:
+                    return False, "库目录里 .旧 备份太多了，先清理一下再装。"
             os.replace(落点, 旧的)
         _确保目录(os.path.dirname(落点))
         try:
@@ -529,15 +562,15 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
                     os.remove(落点)
             except OSError:
                 pass
-            if os.path.exists(旧的) and not os.path.exists(落点):
+            if 旧的 and os.path.exists(旧的) and not os.path.exists(落点):
                 try:
                     os.replace(旧的, 落点)
                 except OSError:
                     pass
             raise
-        if os.path.isdir(旧的):
+        if 旧的 and os.path.isdir(旧的):
             shutil.rmtree(旧的, ignore_errors=True)
-        elif os.path.exists(旧的):
+        elif 旧的 and os.path.exists(旧的):
             try:
                 os.remove(旧的)
             except OSError:
@@ -556,7 +589,14 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         "来源": 来源,
         "安装时间": _现在(),
     }
-    写记录(记录)
+    try:
+        写记录(记录)
+    except OSError as e:
+        # 包已经搬进库目录了，不能假装整件事失败让用户重复安装；
+        # 但记录没写下来，下次列表/卸载会找不到它，必须说清楚。
+        return False, (
+            "包文件已经装进库目录，但已装记录写不进去：%s\n"
+            "        下次卸载前先把这个问题解决，否则列表里可能看不到它。" % e)
 
     提示 = "已装好「%s」%s%s" % (
         包名, 要装版本, ("——" + 简介) if 简介 else "")
@@ -618,21 +658,39 @@ def 卸(包名):
     目录 = 库目录()
     落点 = os.path.join(目录, 包名)
     记录 = 读记录()
-    if 包名 not in 记录 and not os.path.isdir(落点):
+    # 0.2 时期的单文件包放在 `库/工具.xht`，不是 `库/工具/`。
+    # 只检查 落点 会让这种包装不上卸不掉：记录被抹了，文件还在。
+    候选 = [落点, 落点 + ".xht"]
+    实际 = next((x for x in 候选 if os.path.isdir(x) or os.path.isfile(x)), None)
+    if 包名 not in 记录 and 实际 is None:
         return False, "没装过「%s」" % 包名
-    if os.path.isdir(落点):
-        shutil.rmtree(落点, ignore_errors=True)
+    if 实际 is not None and os.path.isdir(实际):
+        shutil.rmtree(实际, ignore_errors=True)
         # **删完要复查**（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
         # 于是「文件正被占用 / 没权限」时目录还在，记录却被抹了 ——
         # 用户看到「已卸掉」，`核 列表` 里也没了，可包文件还在库里：
         # `核导入` 仍然成功，下次安装还报「已经装过」。两处口径对不上。
-        if os.path.isdir(落点):
+        if os.path.isdir(实际):
             return False, (
                 "「%s」的目录删不掉（可能正被别的程序占用，或者没有权限）：\n"
                 "        %s\n"
-                "        关掉占用它的程序后再试一次。" % (包名, 落点))
+                "        关掉占用它的程序后再试一次。" % (包名, 实际))
+    elif 实际 is not None:
+        # 0.2 时期的单文件包（库/工具.xht）：不是目录，rmtree 不适用，
+        # 以前会跳过删除却把记录抹掉，留下一个仍然能被导入的包。
+        try:
+            os.remove(实际)
+        except OSError as e:
+            return False, "「%s」的文件删不掉：%s" % (包名, e)
+        if os.path.exists(实际):
+            return False, "「%s」的文件删不掉（可能正被占用）" % 包名
     记录.pop(包名, None)
-    写记录(记录)
+    try:
+        写记录(记录)
+    except OSError as e:
+        return False, (
+            "「%s」的文件已经删掉，但已装记录写不进去：%s\n"
+            "        列表里可能还会显示它，重启或修好权限后再确认为好。" % (包名, e))
     return True, "已卸掉「%s」" % 包名
 
 

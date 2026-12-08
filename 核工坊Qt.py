@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 import 主题
 import 配置
 import 版本控制
+import 界面核心
 from 编辑器 import 编辑器
 
 这里 = os.path.dirname(os.path.abspath(__file__))
@@ -344,6 +345,9 @@ class 省略标签(QLabel):
         # 创建的标签在第一次 设全文 之前没有 tooltip —— 被省略号截掉
         # 的用户看不到全文，而这正是这个类存在的意义。
         self.setToolTip(self._全文)
+        # 文件名/分支名里可能带 < > & 等字符，QLabel 默认 AutoText
+        # 会把它们当富文本标签吃掉。这里明确按纯文本显示。
+        self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(0)
 
@@ -352,20 +356,39 @@ class 省略标签(QLabel):
         self.setToolTip(self._全文)
         self._重排()
 
+    def setText(self, 文本):  # noqa: N802 - 覆盖 QLabel.setText，语义是「改全文」
+        """直接 setText 也同步 `_全文`。
+
+        以前只有 设全文 会更新 `_全文`；调用方图省事写 `标签.setText(...)`，
+        显示先对了，但下一次 resizeEvent 走到 `_重排` 又用旧全文盖回去
+        —— 典型症状是状态栏路径缩放一次就变空。把入口收在这里，
+        以后不管谁用哪种写法都不会再踩。
+        """
+        self.设全文(文本)
+
     def resizeEvent(self, 事件):
         super().resizeEvent(事件)
-        # 构造期 `标签栏` 可能还没建好，_调标签截断 内部会自己防御；
-        # 这里再判一次，省掉一次无谓的调用。
-        if getattr(self, "标签栏", None) is not None:
-            self._调标签截断()      # 窗口变窄要换截断方式
-        # 状态栏路径的显隐也要跟着窗口宽度走（窄窗口要让路给「提示」）
-        路径控件 = getattr(self, "状态路径", None)
-        if 路径控件 is not None:
-            路径控件.setVisible(self.width() >= 1100)
         self._重排()
 
+    def changeEvent(self, 事件):
+        """字号或样式变了也要重新省略。
+
+        以前只在 resizeEvent 里重排：用户把界面字号从 13px 调到 40px，
+        标签宽度没变，旧显示文本却还是按 13px 算出来的 —— 字变大了，
+        省略号还停在原来的位置，文字直接顶出标签或被硬裁。字号变化
+        和 QSS 内边距变化 Qt 会发 FontChange / StyleChange，这里补一次
+        重排。构造期间事件可能早于 `_全文` 初始化，先判存在性。
+        """
+        super().changeEvent(事件)
+        if (事件.type() in (QEvent.FontChange, QEvent.StyleChange)
+                and hasattr(self, "_全文")):
+            self._重排()
+
     def _重排(self):
-        可用 = max(0, self.width())
+        # 必须按内容区算，不能按整个控件宽度：状态栏 QSS 给了
+        # padding-right: 10px（状态路径左右各 10px），按 width() 省略出来的
+        # 文本会多出这 10px，末尾的省略号正好被 QSS 的内边距裁掉。
+        可用 = max(0, self.contentsRect().width())
         显示 = self.fontMetrics().elidedText(
             self._全文, Qt.ElideRight, 可用)
         # 用 super 直接写，避免 setText 递归
@@ -382,18 +405,10 @@ def 图标路径(名):
     return os.path.join(这里, "素材", 名)
 
 
-#: 项目树里不显示的条目。
-#: `_启动Qt.py` 是打包脚本自动生成的临时入口（已在 .gitignore 里），
-#: 留在项目树里只会让用户困惑「这个文件是干什么的」。
-_隐藏项 = (
-    "__pycache__", "build", "dist", "build_v001", "release",
-    "_启动Qt.py", "工坊配置.json", "未定义.txt",
-)
-
-#: 界面上「能当文本打开」的后缀：项目树列它、拖放认它、快速打开也列它。
-#: 以前这三处各写一份，弹出放只认 .xht —— 拖一个 说明.md 进去毫无反应，
-#: 而同一份文件在项目树里双击却能打开，同一个动作两套规则。
-可打开后缀 = (".xht", ".py", ".txt", ".md", ".json")
+#: 项目树里不显示的条目、能当文本打开的后缀都收在 界面核心：
+#: Qt/Tk/快速打开共用一份，避免加一个后缀或隐藏项时漏掉一处。
+_隐藏项 = 界面核心.项目隐藏项
+可打开后缀 = 界面核心.可打开后缀
 
 
 def _默认项目目录():
@@ -522,21 +537,41 @@ class 顶行(QWidget):
         布局.addWidget(self.菜单钮)
         布局.addSpacing(4)
 
-        self.项目名 = QLabel("核语言")
+        self.项目名 = 省略标签("核语言")
         self.项目名.setObjectName("projectName")
+        # 项目名也走省略：目录名可能很长，裸 QLabel 会把搜索框挤到右边，
+        # 窄窗口甚至挤出可视区。50px 是能放下三个汉字的底宽，120px 上限
+        # 保证它不会无限抢空间，也给版本钮/搜索框留出余量。
+        self.项目名.setMinimumWidth(50)
+        self.项目名.setMaximumWidth(120)
+        # 宽窗口把它从最小 50px 撑到 120px，能多显示几个字；
+        # 窄窗口没有余量时仍会回落到 50px 并自动省略。
+        self.项目名.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.项目名.setCursor(Qt.PointingHandCursor)
         self.项目名.mousePressEvent = lambda e: 主窗.弹出项目菜单(self.项目名)
-        布局.addWidget(self.项目名)
+        # 给项目名一个拉伸因子：顶行右侧已有 addStretch，若这里不抢，
+        # 宽窗口多出来的空间全被空白吃掉，项目名永远只有 sizeHint 的 52px
+        # （实测 1400px 窗口仍然只显示三个字）。有拉伸因子后它会长到
+        # 120px 上限；窄窗口先满足固定宽度的版本钮/搜索框，不会被挤爆。
+        布局.addWidget(self.项目名, 1)
 
         布局.addSpacing(10)
         # 版本控制：显示当前分支和改动数，点开看具体改了哪些文件。
         # 原来这里是个死的占位标签，点一下只弹一句「尚未接入 git」。
-        self.版本钮 = QLabel("⎇ 版本控制")
+        # 分支名也可能很长（feature/xxx…），用省略标签封顶，避免把
+        # 顶行搜索框挤出去；150px 在 760 宽窗口里仍能完整放下摘要，
+        # 且不会把最右侧的关闭按钮挤出 760px 边界（160px 实测会多 8px）。
+        self.版本钮 = 省略标签("⎇ 版本控制")
         self.版本钮.setObjectName("topBtn")
+        self.版本钮.setMinimumWidth(150)
+        self.版本钮.setMaximumWidth(220)
+        self.版本钮.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.版本钮.setCursor(Qt.PointingHandCursor)
         self.版本钮.setToolTip("版本控制（只读：分支与改动文件）")
         self.版本钮.mousePressEvent = lambda e: 主窗.版本控制面板()
-        布局.addWidget(self.版本钮)
+        # 窄窗口保底 150px（760px 下不会把关闭按钮挤出边界）；
+        # 宽窗口最多长到 220px，完整摘要（约 195px）终于不用一直省略。
+        布局.addWidget(self.版本钮, 1)
 
         布局.addStretch(1)
 
@@ -602,7 +637,8 @@ class 顶行(QWidget):
     def 设项目名(self, 文本):
         # 每敲一个字都会走 _刷新标题；项目名几乎从不变化，
         # 每次 setText 都会触发一次标签重排，白白增加 IME 组字期间的重绘。
-        if self.项目名.text() != 文本:
+        # 项目名现在是 省略标签，必须比较完整文本，不能比较带 … 的显示文本。
+        if self.项目名.全文() != 文本:
             self.项目名.setText(文本)
             self.项目名.setToolTip(文本)
 
@@ -1075,9 +1111,17 @@ class 主窗(QMainWindow):
             # 长文件名再原样拼进去会写不出去，反而丢掉恢复副本。
             标记 = 标记[:80]
             名 = "恢复_%s_%s.xht" % (时刻, 标记)
-            # 标题里可能有空格/序号，去掉路径非法字符
+            # 标题里可能有空格/序号/控制字符；控制字符在 Windows 上
+            # 会让 open 直接失败，恢复副本就悄悄丢了。先逐字替换，
+            # 再清掉尾部空格和点（Windows 同样不允许）。
+            名 = "".join(
+                "_" if ord(字) < 32 else 字 for 字 in 名
+            )
             for 字 in '<>:"/\\|?*':
                 名 = 名.replace(字, "_")
+            名 = 名.rstrip(" .")
+            if not 名:
+                名 = "恢复_%s_未命名.xht" % 时刻
             路径 = os.path.join(目录, 名)
             # 同一秒里恢复多份同名文档时不能互相覆盖
             序 = 2
@@ -1085,9 +1129,11 @@ class 主窗(QMainWindow):
             while os.path.exists(路径):
                 路径 = "%s_%d%s" % (基名, 序, 后缀)
                 序 += 1
-            with open(路径, "w", encoding="utf-8", newline="\n") as f:
-                f.write(编.取文本())
-            return 路径
+            # 恢复文件本身也要原子写：写到一半断电/崩溃留下半截文件，
+            # 下次用户按这个路径找回内容时反而更糟。走内核的原子写，
+            # 编码固定 UTF-8、行尾固定 LF（恢复副本不是用户原文件）。
+            好, _实, _换, _错 = 核.写源码文件(路径, 编.取文本(), "utf-8", "\n")
+            return 路径 if 好 else None
         except (OSError, RuntimeError):
             return None
 
@@ -1304,6 +1350,10 @@ class 主窗(QMainWindow):
         self.标签栏.setContextMenuPolicy(Qt.CustomContextMenu)
         self.标签栏.customContextMenuRequested.connect(self._标签右键)
         self.标签栏.mousePressEvent = self._标签按下
+        # QTabBar 的宽度由主窗布局稍后分配，主窗 resizeEvent 里读到的
+        # 还是旧宽度；装一个事件过滤器，等标签栏自己收到 Resize 再算，
+        # 截断方式才不会慢一拍。
+        self.标签栏.installEventFilter(self)
         # 截断方式**按可用宽度自适应**（见 _调标签截断）：
         #   标签够宽 → ElideRight（保留开头，扩展名在 tooltip）
         #   标签很窄 → ElideMiddle（保留扩展名，能区分文件类型）
@@ -1311,7 +1361,7 @@ class 主窗(QMainWindow):
         # 上一轮写死 ElideRight，深度审查发现 30 个标签时全部变成「未...」。
         布局.addWidget(self.标签栏)
 
-        self.屑 = QLabel("  ")
+        self.屑 = 省略标签("  ")
         self.屑.setObjectName("panelHeader")
         self.屑.setFixedHeight(主题.高_状态栏)
         布局.addWidget(self.屑)
@@ -1358,11 +1408,17 @@ class 主窗(QMainWindow):
         主提示 = QLabel("按 Ctrl+N 新建文件，或按 Ctrl+O 打开 .xht")
         主提示.setAlignment(Qt.AlignCenter)
         主提示.setObjectName("crumb")
+        # 欢迎页在 760px 窗口的编辑区只有约 320px 宽：
+        # 「按 Ctrl+N…」要约 372px，「F5 运行…」要约 600px。不换行时
+        # QLabel 会把文字直接裁掉，用户看不到后半截快捷键。允许换行后
+        # 窄窗口变成两行/三行，宽窗口仍然是一行。
+        主提示.setWordWrap(True)
         欢迎.addWidget(主提示)
 
         键 = QLabel("F5 运行      Ctrl+S 保存      Ctrl+F 查找      Ctrl+, 设置")
         键.setAlignment(Qt.AlignCenter)
         键.setObjectName("crumb")
+        键.setWordWrap(True)
         欢迎.addWidget(键)
         欢迎.addStretch(1)
 
@@ -1507,8 +1563,11 @@ class 主窗(QMainWindow):
             钮.setObjectName("toolBtn")
             钮.setFlat(True)
             钮.setCursor(Qt.PointingHandCursor)
-            # 面板头很矮，固定高度让两个按钮一样高、不会顶破布局
-            钮.setFixedHeight(主题.高_状态栏 - 6)
+            # 面板头很矮，固定高度让两个按钮一样高、不会顶破布局。
+            # 不能用 高_状态栏 - 6（20px）：QSS 里 #toolBtn 有上下各 6px
+            # padding，20px 连 13px 的字形都放不下（sizeHint 25px），
+            # 实测文字被裁。按面板头高度留 6px 后是 26px，刚好装下。
+            钮.setFixedHeight(max(24, 主题.高_面板头 - 6))
             钮.clicked.connect(命令)
             头布局.addWidget(钮)
         布局.addWidget(头)
@@ -1595,7 +1654,6 @@ class 主窗(QMainWindow):
         # 路径是**锦上添花**（顶部面包屑已经给了父目录 › 文件名），
         # 提示是**用户刚做的动作反馈**，后者优先级高得多。
         # 所以窄的时候隐藏路径，把空间还给提示。
-        self._状态路径可用 = True
         布局.addWidget(self.状态项目)
         布局.addWidget(self.状态左, 1)
         布局.addWidget(self.状态路径)
@@ -1647,7 +1705,7 @@ class 主窗(QMainWindow):
         self.标签栏.setCurrentIndex(新)
 
     @staticmethod
-    def _合法文件名(新名, 扩展名=".xht"):
+    def _合法文件名(新名, 扩展名=".xht", 补后缀=True):
         """把用户输入的文件名清洗成一个**纯文件名**，不合法就返回 (None, 原因)。
 
         F2 重命名以前直接把输入拼进目录（P1-9）：
@@ -1660,6 +1718,9 @@ class 主窗(QMainWindow):
 
         规则：只接受纯文件名 —— 不含路径分隔符、不是 . / ..、不是绝对路径。
         没写后缀的自动补上（这样重命名之后项目树仍然认得它）。
+
+        `补后缀=False` 供重命名使用：打开的是 .md/.py/.txt 时不能被
+        强行改成 .xht；调用方会按原文件后缀补默认值。
         """
         名 = (新名 or "").strip('"')
         if not 名.strip():
@@ -1701,7 +1762,7 @@ class 主窗(QMainWindow):
         # 「文件名、目录名或卷标语法不正确」，看不出到底哪儿错了。
         if any(ord(字) < 32 for 字 in 名):
             return None, "文件名里不能有换行、制表符这类控制字符"
-        if not 名.lower().endswith(扩展名.lower()):
+        if 补后缀 and not 名.lower().endswith(扩展名.lower()):
             名 += 扩展名
         # 单个文件名上限 255 个字符（NTFS 组件长度）。超了同样是系统报错，
         # 这里提前说清楚。要放在补后缀**之后**量，否则 255 个字的名字
@@ -1749,6 +1810,23 @@ class 主窗(QMainWindow):
         if not 目标:
             return False
         目标 = os.path.abspath(目标)
+        # 目录检查必须在补 .py **之前**：选中的 `D:\导出` 若先被补成
+        # `D:\导出.py`，isdir 为假，文件会写到文件夹旁边。
+        if os.path.isdir(目标):
+            self.状态("导出失败：目标是文件夹")
+            QMessageBox.warning(
+                self, "导出失败",
+                "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 目标,
+            )
+            return False
+        if 目标.endswith((".", " ")):
+            self.状态("导出失败：文件名结尾是点或空格")
+            QMessageBox.warning(
+                self, "导出失败",
+                "文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。\n"
+                "请换一个名字。",
+            )
+            return False
         # **先判 .xht，再补 .py**（本轮修顺序）。
         #
         # 以前顺序反了：先把「不以 .py 结尾」的一律补成 .py，于是用户
@@ -1765,6 +1843,14 @@ class 主窗(QMainWindow):
         # 后缀补齐
         if not 目标.lower().endswith(".py"):
             目标 += ".py"
+        # 保留一次复查：补后缀/规范化后仍可能指向目录。
+        if os.path.isdir(目标):
+            self.状态("导出失败：目标是文件夹")
+            QMessageBox.warning(
+                self, "导出失败",
+                "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 目标,
+            )
+            return False
 
         # **绝不能覆盖 .xht 源码**。用户手滑把源文件选成输出目标，
         # 结果就是源码被 Python 代码覆盖掉 —— 不可逆。
@@ -1841,7 +1927,14 @@ class 主窗(QMainWindow):
         输入, 确定 = QInputDialog.getText(self, "重命名", "新文件名：", text=旧名)
         if not 确定 or not 输入:
             return
-        新名, 原因 = self._合法文件名(输入, self.内核.扩展名)
+        旧后缀 = os.path.splitext(旧名)[1] or self.内核.扩展名
+        # 打开的是 .md / .py / .txt 时，F2 不能把名字强行改成 .xht：
+        # 先按「纯文件名」校验，用户没写后缀时再补回原后缀。
+        新名, 原因 = self._合法文件名(输入, 补后缀=False)
+        if 新名 is not None and not os.path.splitext(新名)[1]:
+            新名 += 旧后缀
+        if 新名 is not None and len(新名) > 255:
+            新名, 原因 = None, "文件名太长（连后缀最多 255 个字符）"
         if 新名 is None:
             # 说清楚为什么不行，不要走到 os.rename 再报「重命名失败」
             self.状态("重命名失败：%s" % 原因)
@@ -1866,7 +1959,13 @@ class 主窗(QMainWindow):
                 # 必须绕一圈：先改成一个临时名，再改成目标名。
                 # 第二步失败时必须改回去 —— 否则文件停在 `<旧名>.renaming`，
                 # 项目树里看不到它，用户会以为文件丢了。
+                # 固定 `.renaming` 也可能撞上用户自己的文件；撞了就换唯一后缀，
+                # 不能让 os.rename 把它覆盖掉。
                 临时 = 旧路径 + ".renaming"
+                序 = 1
+                while os.path.exists(临时):
+                    临时 = 旧路径 + ".renaming.%d" % 序
+                    序 += 1
                 os.rename(旧路径, 临时)
                 try:
                     os.rename(临时, 新路径)
@@ -1897,7 +1996,7 @@ class 主窗(QMainWindow):
         self.状态("已重命名为 %s" % 新名)
 
     def 在项目中查找(self):
-        """Ctrl+Shift+F：在项目所有 .xht 里搜索文字，结果列在控制台。"""
+        """Ctrl+Shift+F：在项目可编辑文本里搜索文字，结果列在控制台。"""
         from PySide6.QtWidgets import QInputDialog
 
         词, 确定 = QInputDialog.getText(self, "在项目中查找", "要查找的文字：")
@@ -1919,14 +2018,26 @@ class 主窗(QMainWindow):
         上限 = 2000
         截了 = False
         for 目录, 子目录, 文件 in os.walk(self.项目目录):
+            # 目录过滤也走同一份隐藏清单，不能各写一份：
+            # 以前这里只写了 __pycache__/build/dist/版本，漏了
+            # build_v001、release —— 项目树和快速打开不显示的构建目录，
+            # Ctrl+Shift+F 仍会进去搜，搜出来的命中点开却没有文件。
             子目录[:] = [
                 d for d in 子目录
-                if not d.startswith(".") and d not in ("__pycache__", "build", "dist", "版本")
+                # `版本` 是历史归档目录，不在 _隐藏项 里（项目树要能看到），
+                # 但全文搜索不应把归档副本当成当前源码搜出来。
+                if not d.startswith(".") and d not in _隐藏项 and d != "版本"
             ]
             for 名 in 文件:
-                # 项目内查找也只认小写比较：树和拖放都接受 .XHT，
-                # 这里若区分大小写，同一份文件会「树里看得见、搜不到」。
-                if not 名.lower().endswith(".xht"):
+                # 与项目树共用隐藏清单：`工坊配置.json`、`未定义.txt`
+                # 在树里不显示，项目内查找也不该把它们的 JSON/报告内容
+                # 当用户源码搜出来。
+                if 名 in _隐藏项 or 名.startswith("."):
+                    continue
+                # 与项目树/拖放/打开对话框/快速打开共用同一份后缀表。
+                # 以前这里写死 .xht：核.py、说明.md 在树里看得见、双击能开，
+                # 但 Ctrl+Shift+F 永远搜不到，用户以为文件内容没写。
+                if not 名.lower().endswith(可打开后缀):
                     continue
                 全 = os.path.join(目录, 名)
                 # **用内核的编码探测，不要用 errors="replace" 假装读到了**（P1-13）。
@@ -2212,19 +2323,8 @@ class 主窗(QMainWindow):
         return ";;".join(过滤)
 
     def _规范路径(self, 路径):
-        """比较两个路径「是不是同一个文件」用的规范形式。
-
-        **必须 abspath + normcase 一起用**（P1-27）：
-        以前只 normcase 原始字符串，于是 `D:\\项目\\a.xht` 和
-        `a.xht`（或 `..\\项目\\a.xht`）被当成两个不同文件，
-        同一个文件在标签栏里开出两个编辑器 —— 后存的那个把先存的覆盖掉，
-        用户以为改的是「另一份」。
-        Windows 不区分大小写，normcase 顺便把大小写也抹平。
-        """
-        try:
-            return os.path.normcase(os.path.abspath(路径))
-        except (TypeError, ValueError):
-            return None
+        """比较两个路径「是不是同一个文件」用的规范形式。"""
+        return 界面核心.规范路径(路径)
 
     def _另一个标签占了这路径(self, 路径, 排除=None):
         """这个路径是不是已经被**另一个**标签打开？是就返回那个文档。
@@ -2266,18 +2366,12 @@ class 主窗(QMainWindow):
 
     @staticmethod
     def _取磁盘签名(路径):
-        """磁盘上这个文件的 (mtime_ns, 大小)；拿不到（不存在/无权限）返回 None。
+        """磁盘上这个文件的 (mtime_ns, 大小)；拿不到返回 None。
 
-        **必须带 ns，也必须带 size**（P1-5）：
-        只比 mtime 的话，同一秒内被外部改写就看不出来 ——
-        st_mtime 是浮点秒，文件系统实际精度可能只有 1s 或 2s。
-        st_mtime_ns 是纳秒整数，再加大小兜一层，日常场景足够。
+        口径统一在 `界面核心.取磁盘签名`，Tk 版也走同一处：
+        只比 mtime 秒级精度不够，同一秒内被外部改写看不出来。
         """
-        try:
-            状 = os.stat(路径)
-        except (OSError, TypeError, ValueError):
-            return None
-        return (状.st_mtime_ns, 状.st_size)
+        return 界面核心.取磁盘签名(路径)
 
     def _问覆盖外部修改(self, 编):
         """磁盘上的文件在编辑期间被别人改过了 —— 问用户怎么办（P1-5）。
@@ -2378,19 +2472,15 @@ class 主窗(QMainWindow):
     def _认行尾(内容):
         """这份文件原本用的是 CRLF 还是 LF。
 
-        编辑器内部一律 LF（QPlainTextEdit 本来就只认 \\n），
-        但**保存时要按原样写回去**。以前固定 newline="\\n"：
-        在 Windows 上打开一个 CRLF 的 .xht，改一个字保存，
-        整个文件的行尾全被换成 LF —— git diff 显示「每一行都改了」，
-        而用户只动了一个字。本仓库的 .gitattributes 明确容忍 CRLF
-        （cr-at-eol），所以这种整文件改写是实打实的噪声。
+        编辑器内部一律 LF，保存时按原行尾写回。判断口径统一在
+        `界面核心.认行尾`，避免 Qt/Tk 各写一份后行为漂移。
         """
-        return "\r\n" if "\r\n" in 内容 else "\n"
+        return 界面核心.认行尾(内容)
 
     def _重新加载(self, 编, 路径):
         """把磁盘上的内容重新读进编辑器，并刷新磁盘签名（P2-1）。"""
         try:
-            内容, 编码 = self.内核.读源码(路径, 返回编码=True)
+            内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
         except (OSError, UnicodeDecodeError) as e:
             self.状态("重新加载失败：" + self.内核.读失败说明(e, 路径))
             return False
@@ -2438,7 +2528,7 @@ class 主窗(QMainWindow):
             self.状态("文件不存在：%s" % 路径)
             return None
         try:
-            内容, 编码 = self.内核.读源码(路径, 返回编码=True)
+            内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
         except (OSError, UnicodeDecodeError) as e:
             self.状态(self.内核.读失败说明(e, 路径))
             return None
@@ -2564,22 +2654,42 @@ class 主窗(QMainWindow):
             原目录 = os.path.dirname(编.文件路径) if 编.文件路径 else ""
             默认目录 = 原目录 if 原目录 and os.path.isdir(原目录) else os.path.expanduser("~")
         建议 = os.path.join(默认目录, self._文件名(编))
-        if not 建议.endswith(self.内核.扩展名):
-            建议 += self.内核.扩展名
+        # 打开的是 .md/.py/.txt 时，另存为不能强行变成 .md.xht：
+        # 用户没写后缀就沿用原文件后缀；已经写了别的后缀则尊重用户输入。
+        原后缀 = os.path.splitext(编.文件路径 or "")[1] or self.内核.扩展名
+        if not os.path.splitext(建议)[1]:
+            建议 += 原后缀
         路径, _ = QFileDialog.getSaveFileName(
             self, "保存核语言文件", 建议,
-            "核语言源文件 (*%s);;所有文件 (*.*)" % self.内核.扩展名,
+            "核语言源文件 (*%s);;可编辑的文本 (*.py *.md *.txt *.json);;所有文件 (*.*)"
+            % self.内核.扩展名,
         )
         if not 路径:
             return False
+        # 目录检查必须在补后缀**之前**：用户选中一个已存在的文件夹
+        # `D:\资料` 时，先补后缀会变成 `D:\资料.xht`，isdir 为假，
+        # 于是「目标是文件夹」的拦截被绕过，文件被写到文件夹旁边。
+        if os.path.isdir(路径):
+            QMessageBox.warning(
+                self, "保存失败",
+                "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 路径,
+            )
+            self.状态("保存失败：目标是文件夹")
+            return False
+        if 路径.endswith((".", " ")):
+            QMessageBox.warning(
+                self, "保存失败",
+                "文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。\n"
+                "请换一个名字。",
+            )
+            self.状态("保存失败：文件名结尾是点或空格")
+            return False
         # 用户没写后缀就自动补上 —— 否则存成无后缀的文件，
         # 项目树里不显示、双击也不会被关联打开。
-        if not 路径.lower().endswith(self.内核.扩展名.lower()):
-            路径 += self.内核.扩展名
+        if not os.path.splitext(路径)[1]:
+            路径 += 原后缀
         路径 = os.path.abspath(路径)
-        # 目标是目录时直接拦掉：继续走下去会弹「要覆盖吗」，
-        # 用户点「是」之后 os.replace 到目录上抛 PermissionError，
-        # 得到的是「保存失败」这种语焉不详的提示。
+        # 保留一次复查：路径在补后缀/规范化后仍可能指向目录。
         if os.path.isdir(路径):
             QMessageBox.warning(
                 self, "保存失败",
@@ -2631,13 +2741,25 @@ class 主窗(QMainWindow):
         旧路径 = 编.文件路径
         旧签名 = getattr(编, "_磁盘签名", None)
         旧编码 = getattr(编, "编码", "utf-8")
+        旧已改 = 编.已改
         编.文件路径 = 路径
         # 换了目标路径，旧的磁盘签名不再对应任何文件；
         # 清掉它，免得下一次保存拿它去比新路径、误报「外部已修改」。
         # 但如果「另存为」选的就是原路径（只是大小写/写法不同），签名仍然
         # 有效：保留它，保存前的「磁盘被外部改过」询问才不会被绕过。
         编._磁盘签名 = 旧签名 if 同一文件 else None
-        ok = self.保存(编)
+        try:
+            ok = self.保存(编)
+        except Exception:
+            # 保存过程抛出未预期异常时，文档归属也必须还原：
+            # 否则标签和下一次 Ctrl+S 会指向一个根本没写成功的新路径。
+            编.文件路径 = 旧路径
+            编._磁盘签名 = 旧签名
+            编.编码 = 旧编码
+            编.已改 = 旧已改
+            self.刷新标签(编)
+            self._刷新标题()
+            raise
         if ok:
             self.刷新标签(编)
             self.加最近(路径)
@@ -2658,6 +2780,7 @@ class 主窗(QMainWindow):
             编.文件路径 = 旧路径
             编._磁盘签名 = 旧签名
             编.编码 = 旧编码
+            编.已改 = 旧已改
             self.刷新标签(编)
             self._刷新标题()
         return ok
@@ -3214,6 +3337,14 @@ class 主窗(QMainWindow):
         但从 exe 里运行时必须用 taskkill /T 连整棵树一起杀。
         这里统一按「打包模式优先用 taskkill，失败再退回 kill」处理。
         """
+        # 进程已经自己结束、只是 _检查进程 还没来得及收尸时，PID 可能
+        # 已被系统复用。此时再 taskkill /PID 会误杀一个无关的新进程。
+        # 先 poll 一次，确认它还活着才动刀。
+        try:
+            if 进程.poll() is not None:
+                return
+        except (OSError, ValueError):
+            return
         码 = None
         if sys.platform == "win32":
             try:
@@ -3460,7 +3591,7 @@ class 主窗(QMainWindow):
         于是这段历史/补全的拦截从来没生效过（↑ 不动、Tab 切焦点）。
         现在由唯一的 eventFilter 转调，不要再写成同名方法。
         """
-        if 对象 is self.输入框 and 事件.type() == QEvent.KeyPress:
+        if 对象 is getattr(self, "输入框", None) and 事件.type() == QEvent.KeyPress:
             键 = 事件.key()
             if 键 == Qt.Key_Up:
                 self.历史上一条()
@@ -4114,7 +4245,9 @@ class 主窗(QMainWindow):
         # 走 设全文：长文本由 省略标签 按可用宽度省略，全文进 tooltip。
         设 = getattr(self.状态左, "设全文", None)
         if 设 is not None:
-            设(文本)
+            # 内容没变就不重排；否则每次保存/查找都白做一次省略计算。
+            if self.状态左.全文() != 文本:
+                设(文本)
         else:
             self.状态左.setText(文本)
 
@@ -4384,6 +4517,23 @@ class 主窗(QMainWindow):
 
     # ================= 标题与外观 =================
 
+    def _更新状态路径可见性(self):
+        """窄窗口隐藏状态栏路径，把宽度让给「提示」。
+
+        以前这段判断误写在 `省略标签.resizeEvent` 里，而 `省略标签` 自己
+        并没有 `状态路径` 属性 —— 窗口缩放时这段永远不执行，路径一直占着
+        240px，760 宽时「已保存」这类提示被挤成 0 宽。
+        """
+        路径控件 = getattr(self, "状态路径", None)
+        if 路径控件 is not None:
+            路径控件.setVisible(self.width() >= 1100)
+
+    def resizeEvent(self, 事件):
+        super().resizeEvent(事件)
+        # 标签截断方式由 标签栏 自己的 Resize 事件触发（见 eventFilter）：
+        # 主窗 resizeEvent 里读到的还是旧宽度。
+        self._更新状态路径可见性()
+
     def _刷新标题(self):
         名 = self._文件名(self.当前) if self.当前 else ""
         点 = " ●" if (self.当前 and self.当前.已改) else ""
@@ -4410,7 +4560,9 @@ class 主窗(QMainWindow):
             屑文 = "  "
             路径文 = ""
         # 同上：每次按键都会进来，内容没变就别碰标签，省一次重排。
-        if self.屑.text() != 屑文:
+        # 必须比较完整文本：省略后的 text() 含「…」，长路径每次都不等于
+        # 原文，会误判成变化，导致每敲一个字都重新布局一遍。
+        if self.屑.全文() != 屑文:
             self.屑.setText(屑文)
         路径控件 = getattr(self, "状态路径", None)
         if 路径控件 is not None:
@@ -4419,14 +4571,12 @@ class 主窗(QMainWindow):
             # 窗口里放不下，提示那块会分到 0 宽 —— 用户刚做的动作反馈
             # （「已保存」「找到 3 处」）直接看不见。
             # 路径是锦上添花（顶部面包屑已经有父目录 › 文件名），让路。
-            #
             # 阈值 1100：低于它就隐藏。760 是已知会挤爆的宽度，
             # 1500（默认）要留出余量给「已选 N 字符」那种变长的右侧信息。
-            可用 = self.width() >= 1100
-            if 路径控件.isVisible() != 可用:
-                路径控件.setVisible(可用)
-            if 可用 and 路径控件.text() != 路径文:
-                路径控件.setText(路径文)
+            self._更新状态路径可见性()
+            # 隐藏时也要更新文字：再次拉宽时不能显示上一次的旧路径。
+            if 路径控件.全文() != 路径文:
+                路径控件.设全文(路径文)
 
     def _看起来最大化(self):
         """是否处于最大化/全屏。
@@ -4570,6 +4720,12 @@ class 主窗(QMainWindow):
         """
         from PySide6.QtCore import QEvent
 
+        if (部件 is getattr(self, "标签栏", None)
+                and 事件.type() == QEvent.Resize):
+            # 主窗 resizeEvent 发生时，QTabBar 还没有拿到新宽度；
+            # 等它自己的 Resize 事件再决定 ElideRight/ElideMiddle。
+            self._调标签截断()
+            return False
         if self._控制台按键(部件, 事件):
             return True
         if 事件.type() == QEvent.MouseButtonPress and 事件.button() == Qt.LeftButton:
@@ -5124,7 +5280,10 @@ def _找本机site包():
         try:
             结果 = subprocess.run(命令, capture_output=True, text=True,
                                   timeout=10, encoding="utf-8",
-                                  errors="replace")
+                                  errors="replace",
+                                  # 打包版从 pythonw 启动时，控制台子进程会
+                                  # 闪一下黑窗；和运行/ git 用同一份标志。
+                                  creationflags=版本控制.无窗口标志())
         except (OSError, subprocess.SubprocessError):
             continue
         if 结果.returncode == 0:

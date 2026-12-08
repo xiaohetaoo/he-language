@@ -92,6 +92,10 @@ class 版本控制窗口(QDialog):
 
         self.概要 = QLabel("")
         self.概要.setObjectName("hintText")
+        # 分支名可能很长，且可能带 < & 等字符；换行 + 纯文本避免被裁掉
+        # 或误当成富文本。
+        self.概要.setWordWrap(True)
+        self.概要.setTextFormat(Qt.PlainText)
         布局.addWidget(self.概要)
 
         self.树 = QTreeWidget()
@@ -135,6 +139,7 @@ class 版本控制窗口(QDialog):
         self.空提示 = QLabel("")
         self.空提示.setObjectName("hintText")
         self.空提示.setWordWrap(True)
+        self.空提示.setTextFormat(Qt.PlainText)
         布局.addWidget(self.空提示)
 
         行 = QHBoxLayout()

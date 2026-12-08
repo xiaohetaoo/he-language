@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+import tempfile
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 
@@ -168,20 +169,28 @@ def 存配置(配置):
     os.replace 在同一分区上是原子的：要么是旧内容，要么是新内容。
     """
     路径 = 配置路径()
+    临时 = None
     try:
         目录 = 配置目录()
         if not os.path.isdir(目录):
             os.makedirs(目录, exist_ok=True)
-        临时 = 路径 + ".tmp"
-        with open(临时, "w", encoding="utf-8", newline="\n") as f:
+        # 临时名不能固定成 `配置.json.tmp`：用户如果恰好有同名文件，
+        # open("w") 会先把它截断，之后就算替换失败也已经毁了用户文件。
+        # mkstemp 每次给唯一名字，失败时只清理这一次自己的临时文件。
+        文件号, 临时 = tempfile.mkstemp(
+            prefix="." + os.path.basename(路径) + ".",
+            suffix=".tmp", dir=目录,
+        )
+        with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
             json.dump(配置, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
         os.replace(临时, 路径)
+        临时 = None
     except Exception:
-        # 写不进去也不能让界面崩掉；顺手清掉可能残留的临时文件
-        try:
-            if os.path.exists(路径 + ".tmp"):
-                os.remove(路径 + ".tmp")
-        except OSError:
-            pass
+        # 写不进去也不能让界面崩掉；只清掉这次自己生成的临时文件。
+        if 临时 is not None:
+            try:
+                os.remove(临时)
+            except OSError:
+                pass

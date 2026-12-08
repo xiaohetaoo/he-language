@@ -1718,7 +1718,11 @@ class 编辑器(QPlainTextEdit):
         目标 = QRect(int(边距), int(矩.top()),
                      max(0, self.viewport().width() - int(边距) * 2),
                      int(矩.height()))
-        绘.drawText(目标, Qt.AlignLeft | Qt.AlignVCenter, 文字)
+        # 编辑器被拖得很窄时，占位提示也要像状态栏一样出省略号；
+        # drawText 默认会硬裁，句子断在半截看不出是提示。
+        显示 = self.fontMetrics().elidedText(
+            文字, Qt.ElideRight, max(0, 目标.width()))
+        绘.drawText(目标, Qt.AlignLeft | Qt.AlignVCenter, 显示)
         绘.end()
 
     def _补当前行边(self):

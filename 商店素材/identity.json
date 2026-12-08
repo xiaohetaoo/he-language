@@ -1,0 +1,21 @@
+{
+  "_说明": [
+    "把 IdentityName 和 Publisher 填上再打包。",
+    "IdentityName：Partner Center → 应用 → 产品标识 里的「包/Identity 名称」，",
+    "              形如 0E3B96CF.609877AA4824A。新应用要先「预留名称」。",
+    "              只能 ASCII（字母/数字/点/连字符），中文会被 makeappx 拒。",
+    "Publisher：签名证书的 Subject，形如 CN=小核桃。必须和证书完全一致。",
+    "Languages：界面只有中文，所以只声明 zh-CN。"
+  ],
+  "IdentityName": "NuclearWorkshop.NuclearWorkshop",
+  "Publisher": "CN=NuclearWorkshop",
+  "DisplayName": "核工坊",
+  "PublisherDisplayName": "小核桃",
+  "Description": "核语言集成开发环境 —— 用中文写程序",
+  "Capabilities": [
+    "runFullTrust"
+  ],
+  "Languages": [
+    "zh-CN"
+  ]
+}

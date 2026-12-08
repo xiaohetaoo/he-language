@@ -216,7 +216,9 @@ class 设置对话框(QDialog):
         字号行.addWidget(self.字号条, 1)
         # 当前值单独显示，拖动时眼睛不用在刻度上找
         self.字号标 = QLabel("%d px" % self.字号条.value())
-        self.字号标.setFixedWidth(52)
+        # 只保底 52px，不固定宽度：界面字号调到 24/40 时 “40 px”
+        # 的实际宽度会超过 52，固定宽会把最后一位裁掉。
+        self.字号标.setMinimumWidth(52)
         self.字号标.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.字号标.setObjectName("sliderValue")
         字号行.addWidget(self.字号标)
@@ -342,7 +344,7 @@ class 设置对话框(QDialog):
         ):
             行 = QHBoxLayout()
             左 = QLabel(名)
-            左.setFixedWidth(84)
+            左.setMinimumWidth(84)  # 只保底：大字号下“关键字参数”会超过 84px
             行.addWidget(左)
             行.addWidget(QLabel(str(值)))
             行.addStretch(1)

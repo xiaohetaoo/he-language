@@ -15,8 +15,8 @@ import time
 sys.path.insert(0, 根目录)
 sys.argv = ["x"]
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import QApplication, QMenu
 
 import 主题
@@ -35,6 +35,30 @@ def 查(条件, 说明):
     else:
         print("  FAIL %s" % 说明)
         失败.append(说明)
+
+
+def 查在容器内(控件, 容器, 说明):
+    """断言控件四边都不越出容器；越界时把具体边和数值打出来。
+
+    以前各段测试只查「某个控件可见」，右侧按钮被挤出窗口却仍然是
+    visible=True。这里统一用 mapTo 算坐标，嵌套布局也适用；只查
+    「右缘」会漏掉左边、上面和下面，所以四条边一起查。
+    """
+    左上 = 控件.mapTo(容器, QPoint(0, 0))
+    右 = 左上.x() + 控件.width() - 1
+    下 = 左上.y() + 控件.height() - 1
+    越界 = []
+    if 左上.x() < 0:
+        越界.append("左 %d" % 左上.x())
+    if 左上.y() < 0:
+        越界.append("上 %d" % 左上.y())
+    if 右 >= 容器.width():
+        越界.append("右 %d ≥ %d" % (右 + 1, 容器.width()))
+    if 下 >= 容器.height():
+        越界.append("下 %d ≥ %d" % (下 + 1, 容器.height()))
+    查(not 越界, "%s（%s；控件 %d×%d，容器 %d×%d）"
+       % (说明, "、".join(越界) or "四边都在内",
+          控件.width(), 控件.height(), 容器.width(), 容器.height()))
 
 
 def 主():
@@ -229,6 +253,23 @@ def 主():
     _查询器 = getattr(w, "_版本查询", None)
     查(_查询器 is None or not getattr(_查询器, "_停", False),
        "关机保存后版本查询器没有被永久停掉")
+    # 标题里带控制字符时不能把恢复文件悄悄丢在 open() 失败上；
+    # Windows 文件名不允许控制字符，写盘前必须替换掉。
+    _坏 = w.新建()
+    _坏.置文本("恢复内容\n")
+    _坏.未命名标题 = "坏\x01名\x02.xht"
+    _坏恢复 = w._写恢复文件(_坏)
+    查(_坏恢复 is not None, "标题含控制字符也能写出恢复文件")
+    if _坏恢复:
+        查(all(ord(_字) >= 32 for _字 in os.path.basename(_坏恢复)),
+           "恢复文件名不含控制字符")
+        try:
+            os.remove(_坏恢复)
+        except OSError:
+            pass
+    _坏.已改 = False
+    w.关闭文档(_坏, 强制=True)
+    应用.processEvents()
     # 这一段自建的文档要收干净，否则后面 [标签操作] 的计数就对不上
     for _d in list(w.文档集):
         if _d.文件路径 is None and _d.未命名标题 not in ("未命名",):
@@ -290,8 +331,102 @@ def 主():
     应用.processEvents()
     查(w.状态左.text() != _长 and "…" in w.状态左.text(), "长状态文本被省略")
     查(w.状态左.toolTip() == _长, "全文进了 tooltip")
+    _显示宽 = w.状态左.fontMetrics().horizontalAdvance(w.状态左.text())
+    _内容宽 = w.状态左.contentsRect().width()
+    查(_显示宽 <= _内容宽,
+       "省略后的显示宽度不超过内容区（%d <= %d）" % (_显示宽, _内容宽))
+    # 字号变化也要重排：只在 resize 时重排的话，字变大后省略号还停在
+    # 旧字号的宽度上，文字会顶出标签。用一个不带父窗口的独立标签验证，
+    # 避免主窗 QSS 对状态栏固定字号把字体改回去。
+    _测试标签 = m.省略标签(_长)
+    _测试标签.resize(177, 30)
+    _测试标签.show()
+    应用.processEvents()
+    _测试旧显示 = _测试标签.text()
+    _测试字体 = QFont(_测试标签.font())
+    _测试字体.setPointSize(30)
+    _测试标签.setFont(_测试字体)
+    应用.processEvents()
+    查(_测试标签.text() != _测试旧显示, "字号变大后省略标签重新计算")
+    查(_测试标签.text().endswith("…"), "字号变大后仍然有省略号")
+    _测试标签.setStyleSheet("padding-right: 40px;")
+    应用.processEvents()
+    _样式显示宽 = _测试标签.fontMetrics().horizontalAdvance(_测试标签.text())
+    _样式内容宽 = _测试标签.contentsRect().width()
+    查(_样式显示宽 <= _样式内容宽,
+       "改 QSS 内边距后省略标签重新收窄（%d <= %d）" % (_样式显示宽, _样式内容宽))
+    _测试标签.close()
+    _测试标签.deleteLater()
     查(w.状态右.width() >= 200, "右侧信息没被挤掉（宽 %d）" % w.状态右.width())
-    w.状态("已保存")
+    查(not w.状态路径.isVisible(), "760 宽时状态栏路径让路")
+    # 标签栏：窄窗口必须切到中间省略，否则所有标签都只剩「未...」
+    _原标签数 = w.标签栏.count()
+    for _i in range(10):
+        w.标签栏.addTab("未命名文件_%02d.xht" % _i)
+    # 标签数变了要重新算（真实路径是 _刷新标签；这里直接加 Tab 模拟）
+    w._调标签截断()
+    查(w.标签栏.elideMode() == Qt.ElideMiddle,
+       "窄窗口标签用中间省略（实际 %r）" % w.标签栏.elideMode())
+    for _i in range(w.标签栏.count() - 1, _原标签数 - 1, -1):
+        w.标签栏.removeTab(_i)
+    # 造一个“有当前文件”的状态，验证 更新状态栏 走的是 省略标签.设全文：
+    # 直接 setText 只改显示、不改 _全文，窗口一缩放路径就会被清空。
+    _编状态 = w.新建()
+    _编状态.文件路径 = os.path.join(目录, "状态路径" * 12 + ".xht")
+    w._刷新标题()
+    w.更新状态栏()
+    w.resize(1500, 620)
+    应用.processEvents()
+    查(w.状态路径.isVisible(), "宽窗口状态栏路径显示")
+    查(bool(w.状态路径.text()), "宽窗口状态栏路径有文字（不能被旧全文清空）")
+    查(w.顶行.项目名.width() >= 100,
+       "宽窗口项目名扩到可用宽度（实际 %d）" % w.顶行.项目名.width())
+    _路径显示宽 = w.状态路径.fontMetrics().horizontalAdvance(w.状态路径.text())
+    _路径内容宽 = w.状态路径.contentsRect().width()
+    查(_路径显示宽 <= _路径内容宽,
+       "路径省略后的显示宽度不超过内容区（%d <= %d）" % (_路径显示宽, _路径内容宽))
+    print("[欢迎页窄窗口不裁掉快捷键]")
+    # 760px 时编辑区只有约 320px，欢迎页两行提示的自然宽度分别约
+    # 372px / 600px；不换行会被 QLabel 直接裁掉后半截。
+    _欢迎 = w.无文档提示
+    _欢迎.show()
+    w.resize(760, 620)
+    应用.processEvents()
+    from PySide6.QtWidgets import QLabel as _排查标签  # noqa: E402
+    _欢迎标 = [标 for 标 in _欢迎.findChildren(_排查标签)
+              if 标.text().startswith(("按 Ctrl+N", "F5 运行"))]
+    查(len(_欢迎标) == 2, "找到欢迎页两行快捷键提示")
+    for _标 in _欢迎标:
+        查(_标.wordWrap(), "欢迎页提示允许换行：%r" % _标.text()[:12])
+        查(_标.height() >= _标.heightForWidth(_标.width()),
+           "欢迎页提示高度够放下换行后的文字（%d >= %d）"
+           % (_标.height(), _标.heightForWidth(_标.width())))
+    _欢迎.hide()
+    应用.processEvents()
+    # 顶行项目名也不能无限抢宽度：长目录名必须省略，搜索框仍要在。
+    _原项目名 = w.顶行.项目名.全文()
+    w.顶行.设项目名("这是一个非常长的项目目录名称用于测试顶行布局是否会被挤坏")
+    w.resize(760, 620)
+    应用.processEvents()
+    查("…" in w.顶行.项目名.text(), "窄窗口顶行项目名用省略号收尾")
+    查(w.顶行.搜索.isVisible(), "顶行搜索框没有被项目名挤掉")
+    查在容器内(w.顶行.搜索, w.顶行, "顶行搜索框四边没越界")
+    w.顶行.设项目名(_原项目名)
+    # 长分支名也不能把顶行撑开；版本钮要省略，搜索框仍要在。
+    _原版本 = w.顶行.版本钮.全文()
+    w.顶行.版本钮.设全文("⎇ feature/一个非常非常长的分支名用于测试顶行宽度")
+    w.resize(760, 620)
+    应用.processEvents()
+    查("…" in w.顶行.版本钮.text(), "窄窗口长分支名用省略号收尾")
+    查(w.顶行.搜索.isVisible(), "长分支名没有挤掉搜索框")
+    查在容器内(w.顶行.关闭, w.顶行, "760 宽顶行关闭按钮四边没越界")
+    w.顶行.版本钮.设全文(_原版本)
+    w.resize(1500, 620)
+    应用.processEvents()
+    查(w.顶行.版本钮.width() >= 200,
+       "宽窗口版本钮展开（实际 %d）" % w.顶行.版本钮.width())
+    _编状态.已改 = False
+    w.关闭文档(_编状态, 强制=True)
     w.resize(_原宽, 620)
     应用.processEvents()
 
@@ -482,6 +617,80 @@ def 主():
        "合法名字原样通过")
     查(m.主窗._合法文件名("别的.PY")[0] == "别的.PY.xht",
        "非 .xht 结尾时补上 .xht（否则项目树认不出来）")
+    查(m.主窗._合法文件名("说明", 补后缀=False)[0] == "说明",
+       "重命名模式：不强行给无后缀名字补 .xht")
+    查(m.主窗._合法文件名("说明.md", 补后缀=False)[0] == "说明.md",
+       "重命名模式：保留用户写的 .md 后缀")
+
+    print("[另存为：已有文件夹不能被补后缀绕过]")
+    # 旧逻辑先补 .xht 再 isdir：选中的文件夹 D:\资料 会变成 D:\资料.xht，
+    # isdir 为假，文件被写到文件夹旁边。先检查目录再补后缀。
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    _假目录 = os.path.join(目录, "要当文件名的文件夹")
+    os.makedirs(_假目录)
+    _原保存框 = QFileDialog.getSaveFileName
+    _原警告框 = QMessageBox.warning
+    _警告们 = []
+    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (_假目录, ""))
+    QMessageBox.warning = staticmethod(
+        lambda *a, **k: _警告们.append(a[2] if len(a) > 2 else "")
+    )
+    try:
+        _另存结果 = w.另存为(w.当前)
+    finally:
+        QFileDialog.getSaveFileName = _原保存框
+        QMessageBox.warning = _原警告框
+    查(_另存结果 is False, "目标文件夹时拒绝保存")
+    查(bool(_警告们) and "文件夹" in _警告们[0], "提示写清了目标是文件夹")
+    查(not os.path.exists(_假目录 + ".xht"), "没有在文件夹旁边写出 .xht")
+
+    print("[另存为：保存过程抛异常时文档归属要还原]")
+    # 另存为会先把文档路径改成目标路径再保存；保存函数万一抛出未预期异常，
+    # 路径必须还原，否则标签和下一次 Ctrl+S 都指向没写成功的新文件。
+    _异常目标 = os.path.join(目录, "另存为异常目标.xht")
+    _旧路径 = w.当前.文件路径
+    _旧签名 = getattr(w.当前, "_磁盘签名", None)
+    _旧已改 = w.当前.已改
+    _原保存方法 = w.保存
+
+    def _抛保存(*_a, **_k):
+        raise RuntimeError("模拟保存崩溃")
+
+    w.保存 = _抛保存
+    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (_异常目标, ""))
+    try:
+        try:
+            w.另存为(w.当前)
+        except RuntimeError:
+            pass
+        else:
+            查(False, "保存抛异常时另存为应把异常继续抛出来")
+    finally:
+        w.保存 = _原保存方法
+        QFileDialog.getSaveFileName = _原保存框
+    查(w.当前.文件路径 == _旧路径, "异常后文档仍指向原路径")
+    查(getattr(w.当前, "_磁盘签名", None) == _旧签名, "异常后磁盘签名已还原")
+    查(w.当前.已改 == _旧已改, "异常后已改标记已还原")
+    查(not os.path.exists(_异常目标), "异常后没有写出半截目标文件")
+
+    print("[导出：已有文件夹不能被补 .py 绕过]")
+    # 与另存为同一条：先补 .py 会导致 D:\导出 变成 D:\导出.py，isdir 为假。
+    _假导出目录 = os.path.join(目录, "要当导出文件名的文件夹")
+    os.makedirs(_假导出目录)
+    _导出警告 = []
+    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (_假导出目录, ""))
+    QMessageBox.warning = staticmethod(
+        lambda *a, **k: _导出警告.append(a[2] if len(a) > 2 else "")
+    )
+    try:
+        _导出结果 = w.导出为Python()
+    finally:
+        QFileDialog.getSaveFileName = _原保存框
+        QMessageBox.warning = _原警告框
+    查(_导出结果 is False, "目标文件夹时拒绝导出")
+    查(bool(_导出警告) and "文件夹" in _导出警告[0], "导出提示写清了目标是文件夹")
+    查(not os.path.exists(_假导出目录 + ".py"), "没有在文件夹旁边写出 .py")
 
     print("[在项目中查找：非 UTF-8 文件要跳过而不是崩]")
     # P1-13：以前固定 errors="replace"，坏文件读出来是乱码、搜不到还以为是
@@ -490,6 +699,8 @@ def 主():
         _f.write(b"\xff\xfe\x00\x01\xff\x80 not utf8 and not gbk")
     with open(os.path.join(目录, "好文件.xht"), "w", encoding="utf-8") as _f:
         _f.write("苹果 = 1\n")
+    with open(os.path.join(目录, "说明.md"), "w", encoding="utf-8") as _f:
+        _f.write("苹果也写在 Markdown 里\n")
     _原目录 = w.项目目录
     w.装载项目树(目录, 记住=False)
     from PySide6.QtWidgets import QInputDialog
@@ -503,8 +714,16 @@ def 主():
         w.装载项目树(_原目录, 记住=False)
     _台 = w.控制台.toPlainText()
     查("好文件.xht" in _台, "正常文件被搜到")
+    查("说明.md" in _台, "项目内查找也搜可编辑的 Markdown（不只看 .xht）")
     查("跳过" in _台, "报告了被跳过的文件（不静默忽略）")
     查("坏编码.xht" in _台, "跳过的文件名写清楚了")
+    # 打开也不能用替换符把坏字节读进来：读进来后保存一次就会毁原文件。
+    _坏路径 = os.path.join(目录, "坏编码.xht")
+    with open(_坏路径, "rb") as _f:
+        _坏原 = _f.read()
+    查(w.打开(_坏路径) is None, "编码认不出的文件拒绝打开（不静默替换）")
+    with open(_坏路径, "rb") as _f:
+        查(_f.read() == _坏原, "拒绝打开后原文件字节没变")
 
     print("[临时浏览别的目录不许写进配置]")
     # P1-14：打开单个文件时项目树会临时指向它的目录；以前这会把

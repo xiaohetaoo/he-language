@@ -27,8 +27,11 @@ def _找解释器():
     if getattr(sys, "frozen", False):
         for 候选 in ("pythonw", "pyw", "python", "py"):
             try:
-                探 = subprocess.run([候选, "--version"],
-                                    capture_output=True, timeout=10)
+                探 = subprocess.run(
+                    [候选, "--version"],
+                    capture_output=True, timeout=10,
+                    # 这是 --noconsole 的启动器；探测解释器时也不能闪黑窗。
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 if 探.returncode == 0:
                     return [候选]
             except (OSError, subprocess.TimeoutExpired):

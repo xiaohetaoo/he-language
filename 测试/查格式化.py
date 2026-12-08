@@ -272,6 +272,16 @@ with open(_二进制, "rb") as f:
 # --检查 同样要拒绝（否则会打印一串乱码行号）
 r = 跑命令("格式化", _二进制, "--检查")
 检(r.returncode == 2, "--检查 也拒绝二进制文件", "实际 %d" % r.returncode)
+# 没有 NUL、但编码认不出的字节：也不能用替换符读进来再写回去
+_坏编码 = os.path.join(_目录, "坏编码.xht")
+_坏字节 = b"\x80\xff\x80\xff"
+with open(_坏编码, "wb") as f:
+    f.write(_坏字节)
+r = 跑命令("格式化", _坏编码)
+检(r.returncode == 2, "编码认不出：格式化退出码 2", "实际 %d" % r.returncode)
+with open(_坏编码, "rb") as f:
+    _坏后 = f.read()
+检(_坏后 == _坏字节, "编码认不出：原文件一个字节都没改", repr(_坏后))
 import shutil as _sh  # noqa: E402
 
 _sh.rmtree(_目录, ignore_errors=True)

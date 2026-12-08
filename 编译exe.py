@@ -181,6 +181,17 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
         return False, "转译/语法有问题，没打包：%s" % e
 
     产物路径 = 产物路径 or os.path.splitext(源路径)[0] + ".exe"
+    # 目标已经是文件夹时直接说清楚：继续走会在最后 os.replace 到目录上
+    # 抛 IsADirectoryError，用户只看到一句「打好了但写不进目标位置」，
+    # 还得自己猜是路径问题。
+    if os.path.isdir(产物路径):
+        return False, (
+            "输出目标是文件夹，不能当 exe 文件名用：%s\n"
+            "        请换一个以 .exe 结尾的文件名。" % 产物路径)
+    if 产物路径.endswith((".", " ")):
+        return False, (
+            "输出文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）：%s"
+            % 产物路径)
     # **绝不能把 exe 写到源文件上**：`核编译 甲.xht -o 甲.xht` 以前会
     # 一路走到 shutil.copy2，把源码换成一堆二进制，源文件不可逆地没了。
     # 输出后缀是 .xht 也一并拦住 —— 那多半是选错了目标，不该覆盖别人的源码。
@@ -197,7 +208,17 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
             % 产物路径)
     产物目录 = os.path.dirname(os.path.abspath(产物路径))
     if 产物目录 and not os.path.isdir(产物目录):
-        os.makedirs(产物目录, exist_ok=True)
+        try:
+            os.makedirs(产物目录, exist_ok=True)
+        except OSError as e:
+            # 目标目录不可写 / 路径里有同名文件 / 盘符不存在：
+            # 不拦的话会从命令行甩一段英文 traceback，GUI 里又只剩
+            # 「编译失败」四个字，用户不知道是目录的问题。
+            return False, (
+                "建不了输出目录：%s\n"
+                "        目标目录：%s\n"
+                "        换一个有写权限的目录，或先手动建好它。"
+                % (e.strerror or e, 产物目录))
 
     暂存 = tempfile.mkdtemp(prefix="核编译_")
     try:
@@ -244,7 +265,25 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
             return False, "PyInstaller 失败：\n%s" % 出[-1200:]
 
         try:
-            shutil.copy2(打包出来, 产物路径)
+            # 先复制到目标目录里的临时名，再原子替换：直接 copy2 到
+            # 一个已存在的 exe 上，中途磁盘满/断电会把旧 exe 截成半个，
+            # 旧的不能用、新的也不完整。临时文件与目标同盘，replace 原子。
+            临时产物 = 产物路径 + ".新"
+            序 = 1
+            # 固定 `.新` 可能正好是用户自己的文件；先换成唯一名，
+            # 不能让 copy2 把它覆盖掉。
+            while os.path.exists(临时产物):
+                临时产物 = 产物路径 + ".新.%d" % 序
+                序 += 1
+            try:
+                shutil.copy2(打包出来, 临时产物)
+                os.replace(临时产物, 产物路径)
+            finally:
+                try:
+                    if os.path.exists(临时产物):
+                        os.remove(临时产物)
+                except OSError:
+                    pass
         except OSError as e:
             # 目标 exe 正开着（Windows 不允许覆盖运行中的 exe）、
             # 或者产物目录没有写权限。以前这层异常直接冒出去 →

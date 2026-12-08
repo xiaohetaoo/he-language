@@ -19,13 +19,14 @@ import functools
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import traceback
 import unicodedata
 
 #: 当前版本号。每次发布递增，并把整套源码归档到 版本/ 目录（见 版本记录.md）。
-版本 = "0.3.7"
+版本 = "0.3.9"
 程序名 = "核语言"
 
 扩展名 = ".xht"
@@ -1560,7 +1561,7 @@ class 未定义报告:
         行集.append("# 最近更新：%s" % time.strftime("%Y-%m-%d %H:%M:%S"))
         行集.append("")
         行集.extend(数据行)
-        临时 = self.路径 + ".tmp"
+        临时 = None
         try:
             目录 = os.path.dirname(os.path.abspath(self.路径))
             if 目录 and not os.path.isdir(目录):
@@ -1568,18 +1569,25 @@ class 未定义报告:
             # 原子写：先写临时文件再 os.replace。
             # 这份清单是用户「核语言还缺什么」的长期积累，写到一半崩了
             # 就全没了 —— 而清单的价值恰恰在积累。
-            with open(临时, "w", encoding="utf-8", newline="\n") as f:
+            # 临时名不能用固定的 `清单.tmp`：用户恰好有同名文件时，
+            # open("w") 会先把它截断，后面的替换失败也救不回来。
+            文件号, 临时 = tempfile.mkstemp(
+                prefix="." + os.path.basename(self.路径) + ".",
+                suffix=".tmp", dir=目录 or ".",
+            )
+            with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
                 f.write("\n".join(行集) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(临时, self.路径)
+            临时 = None
             self._已见签名 = self._磁盘签名()
         except OSError:
-            try:
-                if os.path.exists(临时):
+            if 临时 is not None:
+                try:
                     os.remove(临时)
-            except OSError:
-                pass
+                except OSError:
+                    pass
 
 
 #: 同一个清单文件只留一个实例，见 取报告
@@ -3922,6 +3930,12 @@ def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
     # 这种英文消息，界面上就是一句语焉不详的「保存失败」。
     if os.path.isdir(路径):
         return False, 编码 or "utf-8", "", "保存失败：「%s」是文件夹，不能当文件名用。" % 路径
+    # 尾随点/空格在 Windows 上会被文件系统悄悄吃掉，调用方拿到的路径
+    # 和实际文件名对不上。界面层已经拦过，这里再兜一层 —— 命令行、
+    # 导出、包脚本都可能直接调这个函数。
+    if 路径.endswith((".", " ")):
+        return False, 编码 or "utf-8", "", (
+            "保存失败：文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。")
 
     #: utf-16/32 的具体字节序 → 该补的 BOM
     BOM表 = {
@@ -3947,24 +3961,33 @@ def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
         # 而原文件是带 BOM 的 —— 少了 BOM，记事本就不认它是 Unicode 了。
         数据 = BOM表[实编码] + 数据
 
-    临时 = 路径 + ".核工坊.tmp"
+
+    临时 = None
     try:
         目录 = os.path.dirname(os.path.abspath(路径))
         if 目录 and not os.path.isdir(目录):
             os.makedirs(目录, exist_ok=True)
-        with open(临时, "wb") as f:
+        # 不要固定用 `路径 + ".核工坊.tmp"`：用户如果恰好有一个同名文件，
+        # 它会被 open(..., "wb") 截断，原子写在成功前就毁掉了用户数据。
+        # mkstemp 在目标目录里生成一个唯一名字，既保持同盘原子 replace，
+        # 又不会撞上已有文件。
+        文件号, 临时 = tempfile.mkstemp(
+            prefix=".核工坊-", suffix=".tmp", dir=目录 or None)
+        with os.fdopen(文件号, "wb") as f:
             f.write(数据)
             f.flush()
             os.fsync(f.fileno())
         os.replace(临时, 路径)
+        临时 = None
         return True, 实编码, 换编码, ""
     except (OSError, ValueError) as e:
-        try:
-            if os.path.exists(临时):
-                os.remove(临时)
-        except OSError:
-            pass
         return False, 实编码, 换编码, _保存失败说明(e, 路径)
+    finally:
+        if 临时 and os.path.exists(临时):
+            try:
+                os.remove(临时)
+            except OSError:
+                pass
 
 
 def 读源码(路径, 返回编码=False, 严格=False):
@@ -4311,7 +4334,12 @@ def 显示语法错误(源码, 译, e, 文件名, 流=None):
     译行 = 译.splitlines()
     原文 = 源行[行号 - 1] if 0 < 行号 <= len(源行) else ""
     译文 = 译行[行号 - 1] if 0 < 行号 <= len(译行) else ""
-    流.write("语法错误：%s 第 %d 行\n" % (文件名, 行号))
+    if 行号 > 0:
+        流.write("语法错误：%s 第 %d 行\n" % (文件名, 行号))
+    else:
+        # Python 的 SyntaxError 偶尔没有 lineno（手工构造/极端编译错误），
+        # 和 `_显示核语法错误` 保持同一口径：不写不存在的「第 0 行」。
+        流.write("语法错误：%s\n" % 文件名)
     if 原文:
         流.write("  原文：%s\n" % 原文)
     if 译文 and 译文 != 原文:
@@ -4338,7 +4366,10 @@ def 显示运行错误(e, 源码, 文件名, 流=None):
     for f in 显示[-4:]:
         行号 = f.lineno or 0
         行文 = 源行[行号 - 1].strip() if 0 < 行号 <= len(源行) else ""
-        流.write("  第 %d 行，在 %s：%s\n" % (行号, f.name, 行文))
+        if 行号 > 0:
+            流.write("  第 %d 行，在 %s：%s\n" % (行号, f.name, 行文))
+        else:
+            流.write("  在 %s：%s\n" % (f.name, 行文))
     说明 = 异常说明.get(类型)
     if 说明:
         流.write("  提示：%s\n" % 说明)
@@ -4559,7 +4590,12 @@ def _显示核语法错误(源码, e, 文件名, 流):
     源行们 = 源码.splitlines()
     原文 = 源行们[行号 - 1] if 0 < 行号 <= len(源行们) else ""
 
-    流.write("语法错误：%s 第 %d 行\n" % (文件名, 行号))
+    if 行号 > 0:
+        流.write("语法错误：%s 第 %d 行\n" % (文件名, 行号))
+    else:
+        # 少数语法错误没有行号（比如调用方手工构造的 语法错误）。
+        # 写「第 0 行」会让人去找一个不存在的行；只报文件名更诚实。
+        流.write("语法错误：%s\n" % 文件名)
     if 原文:
         流.write("  原文：%s\n" % 原文)
         # 从消息里抠出列号（「第 N 行第 M 列：」），画一个指示符。
@@ -4833,6 +4869,25 @@ def 转译文件(路径, 输出路径=None):
     finally:
         报告.保存()
     if 输出路径:
+        # 目标是文件夹时先拦住：继续走会写一个 `目录.tmp`，再
+        # os.replace 到目录上抛 IsADirectoryError，只得到一句含糊的
+        # 「写不出文件」。这里明确说是文件夹。
+        if os.path.isdir(输出路径):
+            print(
+                "输出路径是文件夹，不能当文件名用：%s\n"
+                "        请换一个以 .py 结尾的文件名。" % 输出路径,
+                file=sys.stderr,
+            )
+            return 2
+        # 尾随的点/空格在 Windows 上会被系统悄悄吃掉：用户拿到的是
+        # 一个名字对不上的文件，临时文件 `foo..tmp` 也可能留下。
+        if 输出路径.endswith((".", " ")):
+            print(
+                "输出文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）：%s"
+                % 输出路径,
+                file=sys.stderr,
+            )
+            return 2
         # 防呆：输出路径和源文件是同一个 —— 那会把用户的 .xht 源码
         # 覆盖成转译后的 Python，源码就没了（实测确实会这样）。
         # 这种时候要求显式加 --覆盖，表示用户真要这么干。
@@ -4850,22 +4905,27 @@ def 转译文件(路径, 输出路径=None):
                 file=sys.stderr,
             )
             return 2
-        临时 = 输出路径 + ".tmp"
-        try:
-            # 原子写：`-o` 的目标往往就是用户自己的文件（也可能就是
-            # 源文件本身！），写到一半崩了不能把原文件弄没。
-            with open(临时, "w", encoding="utf-8", newline="\n") as f:
-                f.write(译)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(临时, 输出路径)
-        except OSError as e:
-            try:
-                if os.path.exists(临时):
-                    os.remove(临时)
-            except OSError:
-                pass
-            print("写不出文件：%s（%s）" % (输出路径, e.strerror or e), file=sys.stderr)
+        # `写源码文件` 会自动创建父目录（保存新文件时很有用），但命令行
+        # `-o 错路径/a.py` 更常见的是路径写错；不要悄悄替用户建一棵目录树。
+        输出目录 = os.path.dirname(os.path.abspath(输出路径))
+        if 输出目录 and not os.path.isdir(输出目录):
+            print("写不出文件：输出目录不存在：%s" % 输出目录, file=sys.stderr)
+            return 2
+        # 转译产物固定是 Python 源码，写到 .xht 上会把源文件/另一个核语言
+        # 文件变成 Python；和界面「导出为 Python」同一口径拦掉。
+        # 确实要这么做（例如自己改名）必须显式 --覆盖。
+        if 输出路径.lower().endswith(".xht") and "--覆盖" not in (sys.argv[1:] or []):
+            print(
+                "输出文件不能以 .xht 结尾：那会把核语言源码变成 Python。\n"
+                "        请换一个 .py 文件名；确实要这么写请加 --覆盖。",
+                file=sys.stderr,
+            )
+            return 2
+        # 原子写统一走内核：目标往往就是用户自己的文件，固定 `输出.tmp`
+        # 会截断同名的用户文件；写源码文件用唯一临时名 + 同盘 replace。
+        成功, _实, _换, 错 = 写源码文件(输出路径, 译, "utf-8", "\n")
+        if not 成功:
+            print("写不出文件：%s（%s）" % (输出路径, 错), file=sys.stderr)
             return 2
         print("已写出：%s" % 输出路径)
     else:
@@ -5284,6 +5344,17 @@ def _跑安装(参数):
             print("  --pip      装 PyPI 上的 Python 库（走 pip，如 numpy）")
             print("  不加 --pip 装 .xht 中文源码包（走索引，如 数学工具）")
             return 0
+        if 项.startswith("-") and 包名 is not None:
+            # 包名之后的未知选项不能静默跳过：`核 安装 某包 --pipx`
+            # 以前会把 --pipx 当作没看见，按 .xht 包去索引里装，
+            # 用户以为自己在走 pip，实际装的是完全不同的东西。
+            print(
+                "不认识的选项：「%s」。\n"
+                "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助"
+                % 项,
+                file=sys.stderr,
+            )
+            return 2
         if 包名 is None:
             包名 = 项
         i += 1
@@ -5291,7 +5362,8 @@ def _跑安装(参数):
     if 包名 and 包名.startswith("-"):
         # 不认识的选项会被当成包名一路传给 pip。`核 安装 --index-url=... --pip`
         # 于是真的让 pip 换了索引源 —— 那不是「装个包」，也不该由一次手滑决定。
-        # 明确要求：包名不能以 - 开头（想装名字带 - 的包请用 `--pip -- 名字` 的写法）。
+        # 明确要求：包名不能以 - 开头。`--` 分隔符在 `核 安装` 这里也不支持；
+        # 确有需要请直接 `py -3 -m pip install --user -- 那个名字`。
         print(
             "包名不能以 - 开头：「%s」看起来是个选项。\n"
             "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助\n"
@@ -5419,10 +5491,33 @@ def _跑补语言(参数):
         return 2
 
     清单路径 = None
+    全补 = False
+    名字们 = []
     目录 = os.getcwd()
-    for i, 项 in enumerate(参数):
-        if 项 == "--清单" and i + 1 < len(参数):
-            清单路径 = 参数[i + 1]
+    # 不能再用 `[x for x in 参数 if not x.startswith("-")]` 一把捞：
+    # `--清单 D:\项目\未定义.txt` 的**值**会被当成待补写法，于是
+    # `核补语言 --清单 路径` 报「清单里没有 D:\项目\未定义.txt」。
+    索引 = 0
+    while 索引 < len(参数):
+        项 = 参数[索引]
+        if 项 == "--清单":
+            if 索引 + 1 >= len(参数):
+                print("--清单 后面要跟一个未定义清单路径", file=sys.stderr)
+                return 2
+            清单路径 = 参数[索引 + 1]
+            目录 = os.path.dirname(os.path.abspath(清单路径)) or 目录
+            索引 += 2
+            continue
+        if 项 == "--全部":
+            全补 = True
+            索引 += 1
+            continue
+        if 项.startswith("-"):
+            # 不认识的选项不参与名字匹配，也不静默当成目标
+            索引 += 1
+            continue
+        名字们.append(项)
+        索引 += 1
     if not 清单路径:
         清单路径 = os.path.join(目录, "未定义.txt")
 
@@ -5436,7 +5531,6 @@ def _跑补语言(参数):
         return 0
 
     # 明确要补哪一个？
-    名字们 = [x for x in 参数 if not x.startswith("-")]
     if 名字们:
         目标 = 名字们[0]
         选中 = [x for x in 待补 if x[0] == 目标]
@@ -5483,7 +5577,7 @@ def _跑补语言(参数):
         return 0
 
     # 全补？
-    if "--全部" in 参数:
+    if 全补:
         补了 = 0
         失败们 = []
         # 整批的还原点只取一次：`补一个` 每成功一次都会覆盖 `_上次原文`，
@@ -5608,11 +5702,17 @@ def _跑编译(参数):
     i = 0
     while i < len(参数):
         项 = 参数[i]
-        if 项 in ("-o", "--输出") and i + 1 < len(参数):
+        if 项 in ("-o", "--输出"):
+            if i + 1 >= len(参数):
+                print("%s 后面要跟一个输出 .exe 路径" % 项, file=sys.stderr)
+                return 2
             输出 = 参数[i + 1]
             i += 2
             continue
-        if 项 == "--带库" and i + 1 < len(参数):
+        if 项 == "--带库":
+            if i + 1 >= len(参数):
+                print("--带库 后面要跟一个 Python 包名", file=sys.stderr)
+                return 2
             带库.append(参数[i + 1])
             i += 2
             continue
@@ -5684,9 +5784,12 @@ def _跑格式化(参数):
             print("跳过（不是 %s 文件）：%s" % (扩展名, 路径), file=sys.stderr)
             continue
         try:
-            源, 编码 = 读源码(路径, 返回编码=True)
+            # 格式化会**写回原文件**，不能像打开文件那样用 U+FFFD 兜底：
+            # 一段既不是 UTF-8 也不是 GBK 的字节会被替换符吃掉，再存回去
+            # 就把用户文件改坏了。严格读，认不出编码就整份跳过。
+            源, 编码 = 读源码(路径, 返回编码=True, 严格=True)
         except (OSError, UnicodeDecodeError) as e:
-            print("读不了 %s：%s" % (路径, e), file=sys.stderr)
+            print("读不了 %s：%s" % (路径, 读失败说明(e, 路径)), file=sys.stderr)
             出错 += 1
             continue
         # 二进制守卫（与 运行/检查/转译 同一套判断）：
@@ -5739,6 +5842,21 @@ def _跑卸载(参数):
         print("卸不了：包管理器模块不在（%s）" % e, file=sys.stderr)
         return 2
     走pip = "--pip" in 参数
+    for 项 in 参数:
+        if 项 in ("--帮助", "-h"):
+            print("用法：核 卸载 <包名> [--pip]")
+            return 0
+        if 项 == "--pip":
+            continue
+        if 项.startswith("-"):
+            # 与安装同一条原则：把 `--pi` 之类的拼写错误静默忽略，
+            # 会让用户以为在卸 PyPI 包，实际卸的是本地同名 .xht 包。
+            print(
+                "不认识的选项：「%s」。\n"
+                "        用法：核 卸载 <包名> [--pip]" % 项,
+                file=sys.stderr,
+            )
+            return 2
     名字们 = [x for x in 参数 if not x.startswith("-")]
     if not 名字们:
         print("用法：核 卸载 <包名> [--pip]", file=sys.stderr)

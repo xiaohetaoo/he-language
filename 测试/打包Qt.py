@@ -276,6 +276,7 @@ def 校验产物(产物, 根目录):
     输出目录 = os.path.join(根目录, "dist", "打包自检")
     shutil.rmtree(输出目录, ignore_errors=True)
     print("\n正在让 exe 自检…")
+    临时配置 = None
     try:
         临时配置 = tempfile.mkdtemp(prefix="打包自检配置_")
         环境 = dict(os.environ)
@@ -290,6 +291,12 @@ def 校验产物(产物, 根目录):
     except Exception as e:  # noqa: BLE001
         print("自检没能运行：%s" % e)
         return 1
+    finally:
+        # 约定 10：临时文件每轮清掉。docstring 一直说「跑完删掉」，
+        # 但以前只在成功路径想过，实际每个失败分支都会留下一个
+        # %TEMP%\打包自检配置_* 目录。
+        if 临时配置:
+            shutil.rmtree(临时配置, ignore_errors=True)
 
     报告路径 = os.path.join(输出目录, "自检报告.json")
     if not os.path.exists(报告路径):

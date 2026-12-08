@@ -8,6 +8,7 @@
 """
 
 import hashlib
+import importlib.util
 import os
 import shutil
 import stat
@@ -115,7 +116,108 @@ def 目录指纹():
     ("扩展标准库（时间/路径/系统/JSON/网络）", "查扩展库.py"),
     # —— 以下为 0.3.2 静态检查误报预算（数字字面量 / 跨行串 / 核在）——
     ("静态检查误报预算", "查静态检查.py"),
+    # —— 以下为 0.3.8 维护性：Qt/Tk 共用纯逻辑 ——
+    ("界面共用纯逻辑", "查界面核心.py"),
 ]
+
+#: 这些脚本不是回归测试，而是打包、截图、生成清单等一次性工具。
+#: 新增测试必须登记进 `测试集`；新增工具必须登记到这里，二者只能选一。
+#: 以前没有这道闸，测试目录里有 20 多个脚本从不被执行，也没人发现。
+非回归脚本 = {
+    "打包.py",
+    "打包启动器.py",
+    "打包Qt.py",
+    "打包Zip.py",
+    # —— Microsoft Store 发布材料（0.3.9 起，2026-12-08）——
+    # 都是生成器/打包器，不是回归测试：
+    #   生成商店图标.py   → 41 个 MSIX 图标尺寸
+    #   生成商店截图.py   → 6 张 1920×1080 商店截图
+    #   打包MSIX.py       → 打成 .msix 包（调 makeappx）
+    "生成商店图标.py",
+    "生成商店截图.py",
+    "打包MSIX.py",
+    "发布Release.py",
+    "关联文件类型.py",
+    "归档版本.py",
+    "截图证据.py",
+    "截图专项.py",
+    "截图Qt.py",
+    "量启动.py",
+    "量折叠.py",
+    "拟名.py",
+    "跑全部.py",
+    "生成对照表.py",
+    "生成图标.py",
+    "视觉审查_补漏.py",
+    "视觉审查_放大.py",
+    "视觉审查_深度.py",
+    "视觉审查.py",
+    "文件清单.py",
+    "验exe界面.py",
+    "验exe内核.py",
+}
+
+
+def 检查测试登记():
+    """返回测试登记问题列表；空列表表示「目录里每个脚本都有归属」。
+
+    两类问题都要报：
+    1. 测试目录里有 .py 既没登记进 `测试集`，也不在 `非回归脚本` 里；
+    2. `测试集` 登记了脚本，但文件根本不存在。
+
+    第 2 类以前只打印「跳过」就 continue，失败列表里没有它 ——
+    回归仍然显示「全部通过」。这是最危险的一种假绿：测试文件被误删、
+    改名或写错路径，CI 依然绿。
+    """
+    问题 = []
+    已登记 = [脚本 for _, 脚本 in 测试集]
+    for 脚本 in sorted(set(已登记)):
+        if 已登记.count(脚本) > 1:
+            问题.append("重复登记：%s（测试集 里出现了 %d 次）"
+                        % (脚本, 已登记.count(脚本)))
+        if 脚本 in 非回归脚本:
+            问题.append("归属冲突：%s 同时在 测试集 和 非回归脚本 里" % 脚本)
+        if not os.path.isfile(os.path.join(根目录, "测试", 脚本)):
+            问题.append("登记了但文件不存在：%s" % 脚本)
+    目录 = os.path.join(根目录, "测试")
+    for 名 in sorted(os.listdir(目录)):
+        if not 名.endswith(".py"):
+            continue
+        if 名 in 已登记 or 名 in 非回归脚本:
+            continue
+        问题.append("未登记测试脚本：%s（请登记进 测试集，或加入 非回归脚本）" % 名)
+    return 问题
+
+
+def 静态检查():
+    """对生产模块跑 pyflakes；没装就跳过并提示，不算失败。
+
+    pyflakes 是可选的开发依赖：普通用户只想运行核语言，不应该被迫装
+    lint 工具。CI 会安装 `requirements-dev.txt`，那里有 pyflakes。
+    """
+    if importlib.util.find_spec("pyflakes") is None:
+        print("\n--- 静态检查（pyflakes）")
+        print("  -- 未安装 pyflakes，跳过（可选开发依赖）")
+        return []
+    模块们 = sorted(
+        名 for 名 in os.listdir(根目录)
+        if 名.endswith(".py") and os.path.isfile(os.path.join(根目录, 名))
+    )
+    print("\n--- 静态检查（pyflakes，%d 个生产模块）" % len(模块们))
+    结果 = subprocess.run(
+        [sys.executable, "-m", "pyflakes", *模块们],
+        cwd=根目录, capture_output=True,
+    )
+    输出 = (结果.stdout or b"").decode("utf-8", "replace").strip()
+    错误 = (结果.stderr or b"").decode("utf-8", "replace").strip()
+    if 结果.returncode == 0:
+        print("  ok   pyflakes 无告警")
+        return []
+    合并 = (输出 + "\n" + 错误).strip()
+    for 行 in 合并.splitlines()[-20:]:
+        安全打印("  " + 行)
+    print("  !! pyflakes 发现告警，见上")
+    return ["pyflakes 静态检查"]
 
 
 def 安全打印(文本):
@@ -184,10 +286,20 @@ def 主():
         环境["核工坊_配置目录"] = 临时配置
         测前 = 目录指纹()
         失败项 = []
+        登记问题 = 检查测试登记()
+        if 登记问题:
+            print("\n--- 测试登记检查")
+            for 问题 in 登记问题:
+                安全打印("  !! " + 问题)
+            失败项.append("测试登记检查")
+        else:
+            print("\n--- 测试登记检查：%d 个测试 + %d 个工具脚本，均有归属"
+                  % (len(测试集), len(非回归脚本)))
         for 序号, (名称, 脚本) in enumerate(测试集):
             路径 = os.path.join(根目录, "测试", 脚本)
             if not os.path.exists(路径):
-                print("\n--- %s：跳过（找不到 %s）" % (名称, 脚本))
+                print("\n--- %s：失败（找不到 %s）" % (名称, 脚本))
+                失败项.append(名称)
                 continue
             print("\n--- %s（%s）" % (名称, 脚本))
             # 每个测试集用独立的配置目录，避免上一项改的设置影响下一项
@@ -219,6 +331,7 @@ def 主():
                 安全打印("  " + 行)
             if 结果.returncode != 0:
                 失败项.append(名称)
+        失败项.extend(静态检查())
         测后 = 目录指纹()
     finally:
         # 不管成功失败都清笼子；清不掉也不该把回归判成失败（文件可能还被

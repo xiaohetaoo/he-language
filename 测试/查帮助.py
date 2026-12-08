@@ -167,10 +167,42 @@ try:
     检("空表给出归档指引", "归档" in 空文本, 空文本[:120])
     对2.close()
     对2.deleteLater()
-except Exception as e:  # noqa: BLE001
-    检("目录不存在时不崩", False, repr(e))
 finally:
     帮助窗口.版本根 = 原根
+
+print()
+print("== 四之二、版本目录与 git tag 的名字口径一致 ==")
+# 回归：目录里的名字是 v0.3.7，git tag 以前被剥成 0.3.7，同一个版本
+# 会显示两遍，而且 tag 那条永远标不出「← 当前」。
+import shutil as _shutil
+_版本临时 = tempfile.mkdtemp(prefix="核版本口径_")
+_版本根临时 = os.path.join(_版本临时, "版本")
+os.makedirs(os.path.join(_版本根临时, "v0.3.7"))
+_原版本根 = 帮助窗口.版本根
+try:
+    帮助窗口.版本根 = _版本根临时
+    _旧表 = 帮助窗口.已归档版本(带git=False)
+    检("目录版本保留 v 前缀", [x[0] for x in _旧表] == ["v0.3.7"],
+       repr(_旧表))
+    # git tag 也必须保留 v；以前这里剥掉 v，和目录名撞不到一起。
+    from unittest import mock as _mock
+
+    class _假结果:
+        returncode = 0
+        stdout = "v0.3.7|2026-12-06T00:00:00+08:00\n"
+
+    with _mock.patch("subprocess.run", return_value=_假结果()):
+        _标签 = 帮助窗口._git标签(_版本临时)
+    检("git tag 版本也保留 v 前缀", [x[0] for x in _标签] == ["v0.3.7"],
+       repr(_标签))
+    _对3 = 帮助窗口.版本历史对话框(窗, "0.3.7", 额外目录=_版本临时)
+    _文本3 = _对3._拼文本(_旧表)
+    检("当前版本标记能命中目录版本", "← 当前" in _文本3, _文本3[:100])
+    _对3.close()
+    _对3.deleteLater()
+finally:
+    帮助窗口.版本根 = _原版本根
+    _shutil.rmtree(_版本临时, ignore_errors=True)
 
 print("== 五、关于对话框 ==")
 try:

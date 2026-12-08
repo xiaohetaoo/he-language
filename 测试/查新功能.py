@@ -176,6 +176,15 @@ with open(清单路径, "w", encoding="utf-8", newline="\n") as f:
 检(len(待补) == 2, "待补 2 条（print 已定义不算）（实际 %d）" % len(待补))
 检(any(x[0] == "breakpoint" for x in 待补), "breakpoint 在待补里")
 
+# --清单 的值不能被当成待补写法：以前 `核补语言 --清单 路径` 会把
+# 路径本身当成目标名，报「清单里没有 D:\...」，退出码 1。
+p = 跑(os.path.join(根目录, "核.py"),
+       ["补语言", "--清单", 清单路径], cwd=工作区)
+检(p.returncode == 0, "补语言 --清单 能正常列出（退出码 0，实际 %d）"
+   % p.returncode)
+检("待补 2 条" in (p.stdout or ""),
+   "补语言 --清单 读到的是清单，不是路径名（实际 %r）" % (p.stdout or "")[:120])
+
 # 写进表（拿副本试，不动真的 核.py）
 核副本 = os.path.join(工作区, "核副本.py")
 with open(os.path.join(根目录, "核.py"), encoding="utf-8", newline="") as f:
@@ -378,6 +387,14 @@ with open(源, "w", encoding="utf-8", newline="\n") as f:
     f.write("核说(\"编译测试\")\n核说(1 + 2)\n")
 译 = 编译exe.转译(open(源, encoding="utf-8").read(), 源)
 检('print("编译测试")' in 译, "转译成 Python：%r" % 译.split("\n")[0])
+# 选项少值不能把 `-o` / `--带库` 自己当成源文件去编译
+p = 跑(os.path.join(根目录, "核.py"), ["编译", "-o"], cwd=工作区)
+检(p.returncode == 2 and "后面要跟" in (p.stderr or ""),
+   "-o 少值给用法错误（实际 rc=%d，%r）" % (p.returncode, (p.stderr or "")[:80]))
+p = 跑(os.path.join(根目录, "核.py"),
+       ["编译", 源, "--带库"], cwd=工作区)
+检(p.returncode == 2 and "--带库 后面要跟" in (p.stderr or ""),
+   "--带库 少值给用法错误（实际 rc=%d）" % p.returncode)
 try:
     compile(译, 源, "exec")
     检(True, "转译产物语法正常")
@@ -404,6 +421,14 @@ _原源码 = open(源, encoding="utf-8").read()
 检(not 好 and "不能是 .xht 源文件" in 说明,
    "输出后缀是 .xht 时拒绝编译")
 检(open(源, encoding="utf-8").read() == _原源码, "拒绝后源码一个字节没动")
+
+# 目标目录不可建（父路径是文件）时要给中文说明，不能甩 OSError
+_拦路 = os.path.join(工作区, "不是目录")
+with open(_拦路, "w", encoding="utf-8") as f:
+    f.write("x")
+好, 说明 = 编译exe.编译(源, os.path.join(_拦路, "产物.exe"))
+检(not 好 and "建不了输出目录" in 说明,
+   "输出目录建不了时给中文原因（%s）" % 说明[:80])
 
 
 # ===========================================================================

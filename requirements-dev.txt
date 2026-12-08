@@ -1,0 +1,4 @@
+# 开发依赖：只在跑回归、提交前静态检查时需要，运行核语言本身不需要。
+# 安装：py -3 -m pip install -r requirements-dev.txt
+-r requirements.txt
+pyflakes==4.1.0

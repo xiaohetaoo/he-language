@@ -34,6 +34,7 @@ if 这里 not in sys.path:
 import 核 as 内核  # noqa: E402
 import 圆角  # noqa: E402
 import 配置  # noqa: E402   # 与 Qt 版共用：配置目录 / schema 清洗 / 原子写
+import 界面核心  # noqa: E402   # 与 Qt 版共用：路径规范 / 磁盘签名 / 行尾判断
 
 #: 打包成 exe 时由 启动器.py 填入自身路径；源码运行时为 None。
 宿主EXE = None
@@ -232,7 +233,7 @@ def 默认项目目录():
     """
     if getattr(sys, "frozen", False):
         目录 = os.path.dirname(os.path.abspath(sys.executable))
-        if os.path.basename(目录).lower() in ("dist", "release", "build"):
+        if os.path.basename(目录).lower() in ("dist", "release", "build", "build_v001"):
             父 = os.path.dirname(目录)
             if os.path.isdir(父):
                 return 父
@@ -1158,7 +1159,7 @@ class 主窗口:
                 self._装载项目树(self.项目目录)
                 self.状态("项目已切换为 %s（仅本次会话，下次启动回到原项目）"
                           % self.项目目录)
-            elif 路径.lower().endswith((".xht", ".py", ".txt", ".md", ".json")):
+            elif 路径.lower().endswith(界面核心.可打开后缀):
                 # 和 Qt 版同一份后缀表（项目树、拖放、快速打开共用一个口径）：
                 # 说明.md、核.py 这类文本在「打开文件」里本来就选得开，
                 # 拖进来却被判「不是源文件」而拒绝，同一个动作两套规则。
@@ -1168,8 +1169,8 @@ class 主窗口:
                     首个错误 = 首个错误 or os.path.basename(路径)
             else:
                 self.状态(
-                    "只能打开 .xht / .py / .txt / .md / .json，已忽略：%s"
-                    % os.path.basename(路径)
+                    "只能打开 %s，已忽略：%s"
+                    % (" / ".join(界面核心.可打开后缀), os.path.basename(路径))
                 )
         if 已开:
             self.状态("已打开 %d 个文件" % 已开)
@@ -2016,9 +2017,14 @@ class 主窗口:
         条.pack(side="bottom", fill="x")
         条.pack_propagate(False)
         self.状态信息 = tk.Label(
-            条, text="就绪", bg=主题["状态栏"], fg=主题["次要文本"], font=界面字体, padx=10, anchor="w"
+            条, text="就绪", bg=主题["状态栏"], fg=主题["次要文本"], font=界面字体, padx=10, anchor="w",
+            # 不给自然宽度：长状态文本（保存失败、文件不存在等）会把
+            # 右侧「行/列、编码、缩进」整块挤出窗口。固定 1 字符宽 +
+            # fill/expand 后，提示只占剩余空间，右侧信息始终保留；
+            # 超出部分按 Tk Label 的 anchor="w" 截断。
+            width=1,
         )
-        self.状态信息.pack(side="left")
+        self.状态信息.pack(side="left", fill="x", expand=True)
         # 右侧：行列、选中数、编码、缩进、语言（模仿 PyCharm 状态栏的密集信息）
         self.位置信息 = tk.Label(
             条, text="行 1，列 1", bg=主题["状态栏"], fg=主题["次要文本"], font=界面字体, padx=8
@@ -2619,11 +2625,10 @@ class 主窗口:
 
     def 打开(self, 路径):
         路径 = 规范化路径(路径)
+        目标规范 = 界面核心.规范路径(路径)
         for 文档 in self.文档集:
-            if (
-                文档.文件路径
-                and os.path.normcase(规范化路径(文档.文件路径)) == os.path.normcase(路径)
-            ):
+            文档规范 = 界面核心.规范路径(文档.文件路径) if 文档.文件路径 else None
+            if 文档规范 is not None and 文档规范 == 目标规范:
                 # 和 Qt 版一致：标签已经开着，但磁盘文件可能被别的程序改过。
                 # 以前这里直接切标签，编辑区还是旧内容，用户以为看到的是最新文件。
                 记录 = getattr(文档, "_磁盘签名", None)
@@ -2644,15 +2649,19 @@ class 主窗口:
                         return None
                     if 答:
                         try:
-                            新内容, 新编码 = 内核.读源码(文档.文件路径, 返回编码=True)
-                        except OSError as e:
-                            self.状态("重新加载失败：%s" % e)
+                            # 重新加载会把内容替换进编辑器，后续保存按这份内容
+                            # 写回；解不出的字节不能被替换符静默吃掉。
+                            新内容, 新编码 = 内核.读源码(
+                                文档.文件路径, 返回编码=True, 严格=True)
+                        except (OSError, UnicodeDecodeError) as e:
+                            self.状态("重新加载失败：%s" % 内核.读失败说明(
+                                e, 文档.文件路径))
                         else:
                             if "\x00" in 新内容:
                                 self.状态("重新加载失败：磁盘上已不是文本文件")
                             else:
                                 文档.编码 = 新编码
-                                文档.行尾 = "\r\n" if "\r\n" in 新内容 else "\n"
+                                文档.行尾 = 界面核心.认行尾(新内容)
                                 文档.置文本(新内容.replace("\r\n", "\n").replace("\r", "\n"))
                                 文档.已改 = False
                                 文档.文本.edit_modified(False)
@@ -2667,12 +2676,14 @@ class 主窗口:
             self.状态("文件不存在：%s" % 路径)
             return None
         try:
-            内容, 编码 = 内核.读源码(路径, 返回编码=True)
-        except OSError as e:
-            self.状态("打不开文件：%s" % e)
+            # 严格解码：打开后用户可能直接保存；用 U+FFFD 兜底会把
+            # 原始字节永久改坏。认不出编码就拒绝打开，交给下面中文说明。
+            内容, 编码 = 内核.读源码(路径, 返回编码=True, 严格=True)
+        except (OSError, UnicodeDecodeError) as e:
+            self.状态("打不开文件：%s" % 内核.读失败说明(e, 路径))
             return None
-        # 读源码对解不出的字节会用 errors="replace" 兜底，因此二进制文件
-        # 不会报错，只会变成一堆乱码方块。用 NUL 把它拦下来。
+        # 严格解码之后 NUL 仍要单独拦：纯 ASCII 控制字节的二进制
+        # （.exe/.png 头部）能过 UTF-8，但不是源码。
         if "\x00" in 内容:
             self.状态("这不是文本文件，打不开：%s" % os.path.basename(路径))
             return None
@@ -2681,7 +2692,7 @@ class 主窗口:
         # 不记的话：打开 GBK 文件改一个字保存 → 整份被转成 UTF-8，
         # 打开 CRLF 文件改一个字保存 → 整份行尾变 LF，git 里「每行都改了」。
         文档.编码 = 编码
-        文档.行尾 = "\r\n" if "\r\n" in 内容 else "\n"
+        文档.行尾 = 界面核心.认行尾(内容)
         文档._磁盘签名 = self._取磁盘签名(路径)
         self.文档集.append(文档)
         文档.grid(row=0, column=0, sticky="nsew")
@@ -2700,7 +2711,15 @@ class 主窗口:
             parent=self.根,
             title="打开核语言文件",
             initialdir=初始,
-            filetypes=[("核语言源文件", "*.xht"), ("所有文件", "*.*")],
+            # 与 Qt 版、项目树、拖放保持同一份「能打开哪些文件」的口径：
+            # 只列 *.xht 时，说明.md / 核.py 在对话框里看不见，
+            # 用户只能切「所有文件」才找得到，像是打不开。
+            filetypes=[
+                ("核语言源文件", "*.xht"),
+                ("可编辑的文本", " ".join(
+                    "*" + _后 for _后 in 界面核心.可打开后缀 if _后 != ".xht")),
+                ("所有文件", "*.*"),
+            ],
         )
         if 路径:
             self.打开(路径)
@@ -2717,12 +2736,8 @@ class 主窗口:
 
     @staticmethod
     def _取磁盘签名(路径):
-        """(mtime_ns, size)；不存在/无权限返回 None。"""
-        try:
-            状 = os.stat(路径)
-        except (OSError, TypeError, ValueError):
-            return None
-        return (状.st_mtime_ns, 状.st_size)
+        """(mtime_ns, size)；不存在/无权限返回 None。口径见 界面核心。"""
+        return 界面核心.取磁盘签名(路径)
 
     def 保存(self, 文档=None, 弹窗=False):
         """保存文档。
@@ -2808,6 +2823,7 @@ class 主窗口:
         if 文档 is None:
             return False
         初名 = os.path.basename(文档.文件路径) if 文档.文件路径 else "未命名.xht"
+        原后缀 = os.path.splitext(初名)[1] or 内核.扩展名
         # 同 Qt 版：项目目录不存在时退回文档原目录，再退回用户主目录。
         默认目录 = self.项目目录
         if not os.path.isdir(默认目录 or ""):
@@ -2818,12 +2834,28 @@ class 主窗口:
             title="另存为",
             initialdir=默认目录,
             initialfile=初名,
-            defaultextension=".xht",
-            filetypes=[("核语言源文件", "*.xht"), ("所有文件", "*.*")],
+            defaultextension=原后缀,
+            filetypes=[
+                ("核语言源文件", "*.xht"),
+                ("可编辑的文本", " ".join(
+                    "*" + _后 for _后 in 界面核心.可打开后缀 if _后 != ".xht")),
+                ("所有文件", "*.*"),
+            ],
         )
         if not 路径:
             return False
         路径 = 规范化路径(路径)
+        # 与 Qt 版同一条：文件名结尾的点/空格在 Windows 上会被系统
+        # 悄悄吃掉，标签里的路径和磁盘上的实际名字会对不上。
+        if 路径.endswith((".", " ")):
+            messagebox.showerror(
+                "保存失败",
+                "文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。\n"
+                "请换一个名字。",
+                parent=self.根,
+            )
+            self.状态("保存失败：文件名结尾是点或空格")
+            return False
         # 目标其实是文件夹时先拦掉：继续走会先弹「要覆盖吗」，用户点「是」
         # 之后写盘必然失败，只得到一句含糊的「保存失败」。Qt 版同样先拦。
         if os.path.isdir(路径):
@@ -2837,10 +2869,12 @@ class 主窗口:
         # 覆盖后磁盘是这份内容，另一个标签还显示旧内容，接下来谁保存谁覆盖，
         # 磁盘和标签从此对不上。这里不替用户做选择，直接提示换名/关标签。
         占了 = None
+        目标规范 = 界面核心.规范路径(路径)
         for 别的 in self.文档集:
             if 别的 is 文档 or not 别的.文件路径:
                 continue
-            if os.path.normcase(os.path.abspath(别的.文件路径)) == os.path.normcase(路径):
+            别的规范 = 界面核心.规范路径(别的.文件路径)
+            if 别的规范 is not None and 别的规范 == 目标规范:
                 占了 = 别的
                 break
         if 占了 is not None:
@@ -2861,9 +2895,11 @@ class 主窗口:
         # 同一个文件，直接 != 会判成「不同」，于是同一个文件重存时
         # 跳过覆盖确认 —— 只是在原地写自己，但用户看到的是「另存为
         # 没问我」；更糟的是磁盘被别处以另一种大小写写过时，判断会偏。
-        同一文件 = bool(文档.文件路径) and (
-            os.path.normcase(os.path.abspath(路径))
-            == os.path.normcase(os.path.abspath(文档.文件路径))
+        目标规范 = 界面核心.规范路径(路径)
+        同一文件 = (
+            bool(文档.文件路径)
+            and 目标规范 is not None
+            and 目标规范 == 界面核心.规范路径(文档.文件路径)
         )
         if os.path.exists(路径) and not 同一文件:
             if not messagebox.askyesno(
@@ -2890,7 +2926,16 @@ class 主窗口:
         旧编码 = getattr(文档, "编码", "utf-8")
         文档.文件路径 = 路径
         文档._磁盘签名 = 旧签名 if 同一文件 else None
-        ok = self.保存(文档, 弹窗=弹窗)
+        try:
+            ok = self.保存(文档, 弹窗=弹窗)
+        except Exception:
+            # 同 Qt 版：保存过程抛异常也不能把文档留在没写成功的新路径上。
+            文档.文件路径 = 旧路径
+            文档.已改 = 旧已改
+            文档.编码 = 旧编码
+            文档._磁盘签名 = 旧签名
+            self.刷新标签(文档)
+            raise
         if ok:
             self._加最近(文档.文件路径)
         else:
@@ -3014,7 +3059,7 @@ class 主窗口:
             return
         已填 = False
         for 条 in 项:
-            if 条.name.startswith(".") or 条.name in ("__pycache__",):
+            if 条.name.startswith(".") or 条.name in 界面核心.项目隐藏项:
                 continue
             try:
                 是目录 = 条.is_dir()
@@ -3027,7 +3072,7 @@ class 主窗口:
                 self.树.item(子, image=self.图标["文件夹"])
                 self.树.insert(子, "end", text="…")
                 已填 = True
-            elif 条.name.lower().endswith((".xht", ".py", ".txt", ".md", ".json")):
+            elif 条.name.lower().endswith(界面核心.可打开后缀):
                 子 = self.树.insert(节点, "end", text="  " + 条.name, values=[条.path])
                 self.树.item(子, image=self.图标["核"] if 条.name.lower().endswith(".xht") else None)
                 已填 = True

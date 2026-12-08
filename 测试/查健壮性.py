@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QTextFormat  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 应用 = QApplication.instance() or QApplication([])
 import 核  # noqa: E402
@@ -305,6 +305,13 @@ os.makedirs(_项目, exist_ok=True)
 for _名 in ("甲.xht", "乙.xht", "丙.xht"):
     with open(os.path.join(_项目, _名), "w", encoding="utf-8") as _f:
         _f.write("核说（1）\n")
+# 项目树不显示的隐藏项，快速打开也不能列出来：工坊配置.json 是界面
+# 自己的配置文件，build_v001 是构建目录，打开它们只会让用户困惑。
+with open(os.path.join(_项目, "工坊配置.json"), "w", encoding="utf-8") as _f:
+    _f.write("{}")
+os.makedirs(os.path.join(_项目, "build_v001"), exist_ok=True)
+with open(os.path.join(_项目, "build_v001", "内部.xht"), "w", encoding="utf-8") as _f:
+    _f.write("核说（2）\n")
 原项目 = 窗.项目目录
 窗.项目目录 = _项目
 框 = 快速打开.快速打开(窗)
@@ -424,6 +431,26 @@ finally:
    "不再把 WinError/临时文件名甩给用户", _错[:160])
 _好, _实, _换, _错 = 核.写源码文件(目录, "x")
 检(_好 is False and "文件夹" in _错, "目标是文件夹时说清楚", _错[:80])
+# 尾随点/空格：界面层已经拦，内核这一层也要兜住。
+_尾保存 = os.path.join(目录, "保存结尾有点.")
+_好, _实, _换, _错 = 核.写源码文件(_尾保存, "核说(1)\n")
+检(_好 is False and "结尾" in _错, "写源码文件拒绝尾随点", _错[:80])
+检(not os.path.exists(_尾保存), "尾随点没有真的落成文件")
+# 固定临时名不能覆盖用户同名文件：以前的 `路径 + ".核工坊.tmp"`
+# 会把这个用户文件截断，然后才做原子替换。
+_撞名 = os.path.join(目录, "临时名撞车.xht")
+_撞临时 = _撞名 + ".核工坊.tmp"
+with open(_撞名, "w", encoding="utf-8") as _f:
+    _f.write("旧内容\n")
+with open(_撞临时, "w", encoding="utf-8") as _f:
+    _f.write("这是用户自己的文件，不许被截断\n")
+_好, _实, _换, _错 = 核.写源码文件(_撞名, "核说(3)\n")
+检(_好, "临时名撞车时仍然保存成功（%r）" % (_错,))
+with open(_撞名, encoding="utf-8") as _f:
+    检("核说(3)" in _f.read(), "目标文件已写入")
+with open(_撞临时, encoding="utf-8") as _f:
+    检(_f.read().startswith("这是用户自己的文件"),
+       "用户同名临时文件没有被截断")
 # 空路径：open("") 抛的是 ValueError，调用方都按 OSError 兜，会整段漏出去。
 _好, _实, _换, _错 = 核.写源码文件("", "x")
 检(_好 is False and "没有给文件名" in _错, "空路径保存给一句中文", _错)
@@ -704,6 +731,13 @@ _查.show()
    % (_查.sizeHint().width(), _查.width()))
 _查.close()
 _查.deleteLater()
+
+# 面板头两个 toolBtn 以前固定 20px，而 QSS 的上下 padding 共 12px、
+# 13px 字形本身就要 13px —— sizeHint 是 25px，文字被上下裁掉。
+_矮钮 = [b for b in 窗.findChildren(QPushButton)
+         if b.objectName() == "toolBtn" and b.height() < b.sizeHint().height()]
+检(not _矮钮, "面板头按钮高度装得下文字（%r）"
+   % [(b.text(), b.height(), b.sizeHint().height()) for b in _矮钮])
 
 print()
 print("--- 最近打开：本次会话里新存的文件当场出现在菜单里 ---")

@@ -127,13 +127,16 @@ def _git标签(目录=None):
     打包版没有 .git 都会走到这里）。
     """
     import subprocess
+    import 版本控制
     出 = []
     try:
         结果 = subprocess.run(
             ["git", "tag", "-l", "v*", "--format=%(refname:short)|%(creatordate:iso-strict)"],
             cwd=目录 or os.getcwd(),
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=10)
+            errors="replace", timeout=10,
+            # GUI 进程里起 git 不能闪黑窗：和 版本控制._跑 用同一个标志。
+            creationflags=版本控制.无窗口标志())
     except (OSError, subprocess.SubprocessError):
         return 出
     if 结果.returncode != 0:
@@ -144,12 +147,15 @@ def _git标签(目录=None):
         if not 行 or "|" not in 行:
             continue
         名, 时间 = 行.split("|", 1)
-        # `v0.3.2` → `0.3.2`（版本/ 目录里的名字不带 v）
+        # `v0.3.2` → 显示名同样保留 `v`。**不要在这里去掉**：
+        # 版本/ 目录里的名字带 v，`_拼文本` 也按 `v当前版本` 标「← 当前」；
+        # 以前 tag 去 v、目录留 v，同一个版本会显示两遍，而且 tag 那条
+        # 永远标不出「当前」。
         名 = 名.strip()
-        if 名.startswith("v"):
-            名 = 名[1:]
         if not 名:
             continue
+        if not 名.startswith("v"):
+            名 = "v" + 名
         戳 = 0.0
         try:
             # `2026-12-02T09:54:47+08:00` → 时间戳
@@ -375,7 +381,7 @@ class 关于对话框(QDialog):
         for 名, 值 in 条目:
             行 = QHBoxLayout()
             左 = QLabel(名)
-            左.setFixedWidth(84)
+            左.setMinimumWidth(84)  # 只保底：大字号下“内核文件”会超过 84px
             行.addWidget(左)
             值标 = QLabel(str(值))
             值标.setTextInteractionFlags(Qt.TextSelectableByMouse)

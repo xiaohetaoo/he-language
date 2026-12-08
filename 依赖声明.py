@@ -31,6 +31,7 @@
 """
 import os
 import re
+import tempfile
 
 
 #: 依赖文件名（放在项目根目录）
@@ -112,12 +113,29 @@ def 写依赖(目录, 条目们, 说明=None):
     目录名 = os.path.dirname(路径)
     if 目录名 and not os.path.isdir(目录名):
         os.makedirs(目录名, exist_ok=True)
-    临时 = 路径 + ".tmp"
-    with open(临时, "w", encoding="utf-8", newline="\n") as f:
-        f.write(内容)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(临时, 路径)
+    临时 = None
+    try:
+        # 不能用固定的 `核依赖.txt.tmp`：用户恰好有同名文件时，
+        # open("w") 会先把它截断，后面的替换失败也救不回来。
+        文件号, 临时 = tempfile.mkstemp(
+            prefix="." + os.path.basename(路径) + ".",
+            suffix=".tmp", dir=目录名 or ".",
+        )
+        with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
+            f.write(内容)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(临时, 路径)
+        临时 = None
+    except Exception:
+        # 写一半失败 / 目标被占用时不要留下 .tmp：下次写依赖前
+        # 看到同名临时文件会让人误以为上一次写成功了。
+        if 临时 is not None:
+            try:
+                os.remove(临时)
+            except OSError:
+                pass
+        raise
     return 路径
 
 
