@@ -368,6 +368,27 @@ def 打包(配置, 版本四段, 版本原):
     return 产物
 
 
+def 签名按指纹(产物, 指纹):
+    r"""用**证书存储里**的证书签名（不需要 pfx 文件）。
+
+    `signtool sign /sha1 <指纹>` 会从 `Cert:\CurrentUser\My` 里找证书。
+    比 `/f 证书.pfx` 省事，也不用担心 pfx 文件泄露。
+    """
+    if not os.path.isfile(SIGNTOOL):
+        print("!! 找不到 signtool：%s" % SIGNTOOL)
+        return False
+    命令 = [SIGNTOOL, "sign", "/sha1", 指纹, "/fd", "SHA256", "/a", 产物]
+    结果 = subprocess.run(命令, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=600)
+    if 结果.returncode != 0:
+        print("!! 签名失败")
+        print((结果.stdout or "")[-800:])
+        print((结果.stderr or "")[-800:])
+        return False
+    print("签名完成（证书指纹 %s）" % 指纹[:16])
+    return True
+
+
 def 签名(产物, pfx, 密码=None):
     """用 signtool 签名（本地测试必需；商店会重新签）。"""
     if not os.path.isfile(SIGNTOOL):
@@ -441,7 +462,15 @@ def 主():
     if 产物 is None:
         return 1
 
-    # 可选签名
+    # 可选签名：两种方式
+    # ① --签名指纹 <SHA1>  → 从证书存储找（推荐，不用 pfx 文件）
+    # ② --签名 <pfx>       → 从文件读（需要 /p 密码）
+    if "--签名指纹" in 参数:
+        i = 参数.index("--签名指纹")
+        if i + 1 < len(参数):
+            if not 签名按指纹(产物, 参数[i + 1].strip()):
+                return 1
+
     if "--签名" in 参数:
         i = 参数.index("--签名")
         if i + 1 < len(参数):
@@ -460,6 +489,10 @@ def 主():
     print("     Add-AppxPackage -Path \"%s\"" % 产物)
     print("  2. 上传到 Partner Center → 开始更新 → 程序包")
     print("  3. 填商店列表（文案见 商店素材/商店文案.md）")
+    print()
+    print("签名方式：")
+    print("  python 测试/打包MSIX.py --签名指纹 <SHA1指纹>   # 用证书存储里的")
+    print("  python 测试/打包MSIX.py --签名 证书.pfx         # 用 pfx 文件")
     return 0
 
 

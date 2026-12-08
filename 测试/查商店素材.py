@@ -121,6 +121,65 @@ print("--- 六、打包/生成脚本 ---")
 for 名 in ("生成商店图标.py", "生成商店截图.py", "打包MSIX.py"):
     检(os.path.isfile(os.path.join(这里, 名)), "有 测试/%s" % 名)
 
+print("--- 七、docs/（GitHub Pages 隐私政策托管）---")
+文档 = os.path.join(根目录, "docs")
+for 名 in ("privacy.md", "index.md", "说明.md"):
+    检(os.path.isfile(os.path.join(文档, 名)), "有 docs/%s" % 名)
+if os.path.isfile(os.path.join(文档, "privacy.md")):
+    正文 = open(os.path.join(文档, "privacy.md"), encoding="utf-8").read()
+    检("不收集" in 正文 and "不联网" in 正文,
+       "隐私政策有实质内容（讲清不收集/默认不联网）",
+       "长度 %d 字符" % len(正文))
+
+print("--- 八、证书与签名 ---")
+import subprocess  # noqa: E402
+import shutil  # noqa: E402
+
+# 证书在不在：**用 certutil，不用 PowerShell**
+# `Cert:` 是 PowerShell 的提供程序驱动器，在 `-NoProfile -Command` 的
+# 独立进程里不注册（本机实测报 Cannot find drive）。
+# certutil 是 Windows 自带命令，不依赖会话状态，可靠。
+指纹 = ""
+try:
+    查 = subprocess.run(["certutil", "-user", "-store", "My"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=30)
+    输出 = 查.stdout or ""
+    if "NuclearWorkshop" in 输出:
+        # certutil 的指纹行形如「证书哈希(sha1): abc123...」
+        for 行 in 输出.split("\n"):
+            if "sha1" in 行.lower():
+                段 = 行.split(":")
+                if len(段) >= 2:
+                    候选 = 段[-1].strip().replace(" ", "")
+                    if len(候选) >= 40:
+                        指纹 = 候选
+                        break
+except (OSError, subprocess.SubprocessError):
+    输出 = ""
+检("NuclearWorkshop" in 输出, "证书存储里有 NuclearWorkshop 证书",
+   ("指纹 %s" % 指纹[:16]) if 指纹 else "certutil 没查到")
+
+# 包里有签名文件
+签名文件 = []
+MK = os.path.join("C:\\Program Files (x86)\\Windows Kits\\10\\bin",
+                  "10.0.26100.0", "x64", "makeappx.exe")
+for f in msix们:
+    d = os.path.join(dist, "_查签名")
+    shutil.rmtree(d, ignore_errors=True)
+    try:
+        subprocess.run([MK, "unpack", "/p", os.path.join(dist, f),
+                        "/d", d, "/o"],
+                       capture_output=True, timeout=300)
+        if os.path.isfile(os.path.join(d, "AppxSignature.p7x")):
+            签名文件.append(f)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+检(bool(签名文件), "MSIX 包已签名（有 AppxSignature.p7x）",
+   ("已签：%s" % "、".join(签名文件)) if 签名文件 else "没有签名文件")
+
 print()
 for 状态, 说明 in 项:
     print("  %-3s %s" % (状态, 说明))
