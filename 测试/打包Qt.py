@@ -161,6 +161,13 @@ def 主():
         print("缺少打包入口文件：%s" % 入口)
         return 1
 
+    # DPI 感知清单：WACK 的 DPIAwarenessValidation 要求主 exe 声明
+    # PerMonitorV2，否则高分屏下界面会模糊。
+    清单 = os.path.join(根目录, "核工坊Qt.manifest")
+    if not os.path.isfile(清单):
+        print("缺少 DPI 清单：%s" % 清单)
+        return 1
+
     命令 = [
         找解释器(),
         "-m",
@@ -173,6 +180,9 @@ def 主():
         产物名,
         "--icon",
         os.path.join(根目录, "素材", "核图标.ico"),
+        # 让主 exe 自带 PerMonitorV2 DPI 清单
+        "--manifest",
+        清单,
         # PySide6 必须整包收集，否则缺 Qt 平台插件，运行时报 "could not find platform"
         "--collect-all",
         "PySide6",
