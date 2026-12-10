@@ -99,6 +99,26 @@ def 校验配置(配置):
             "Partner Center 给的是形如 0E3B96CF.609877AA4824A）" % 名)
     elif 名.startswith(".") or 名.endswith("."):
         问题.append("IdentityName 不能以点开头或结尾：%r" % 名)
+    else:
+        # **拦住占位残留**（实测踩到）：
+        # `0E3B96CF.-` 能过 makeappx（`-` 在合法字符集里），
+        # 但传商店会因 Identity 不匹配被拒。
+        # 真实形态是 `<发布者前缀>.<13 位十六进制>`，
+        # 比如 0E3B96CF.609877AA4824A。
+        后半 = 名.split(".", 1)[1] if "." in 名 else ""
+        if not 后半:
+            问题.append("IdentityName 缺少点号后的部分：%r\n"
+                        "      正常形态：0E3B96CF.609877AA4824A" % 名)
+        elif not any(c.isalnum() for c in 后半):
+            问题.append(
+                "IdentityName 的点号后是占位符：%r\n"
+                "      正常形态：0E3B96CF.609877AA4824A\n"
+                "      （去 Partner Center → 应用 → 产品标识 复制真实值）" % 名)
+        elif len(后半) < 8:
+            问题.append(
+                "IdentityName 的点号后太短（%d 字符）：%r\n"
+                "      正常是 13 位十六进制，比如 609877AA4824A"
+                % (len(后半), 名))
 
     发 = (配置.get("Publisher") or "").strip()
     if not 发:

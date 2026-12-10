@@ -259,49 +259,103 @@ def 下载(url, 目标=None):
 
     支持 https://、http:// 和本地路径（本地路径直接复制，
     这样离线也能装，也能装自己写的包）。
+
+    目标文件也是用户数据：无论网络/复制在哪一步失败，都不能先把
+    用户原有的目标文件截断。所有内容先写同目录的唯一临时文件，
+    完整成功后才 `os.replace` 到目标；失败只删自己的临时文件。
     """
     if url.startswith(("https://", "http://")):
         import urllib.request
 
-        临时 = 目标 or os.path.join(
-            tempfile.gettempdir(), "核安装_" + os.urandom(4).hex())
-        if 目标 is None:
-            目标 = 临时 + ".zip"
-        # 边读边写，不把整个响应读进内存；顺便卡住「无穷大响应」
-        已收 = 0
+        临时 = None
+        文件号 = None
+        输出 = 目标
         try:
-            with urllib.request.urlopen(url, timeout=60) as 响应, \
-                    open(目标, "wb") as f:
-                while True:
-                    块 = 响应.read(1024 * 256)
-                    if not 块:
-                        break
-                    已收 += len(块)
-                    if 已收 > 下载上限:
-                        raise RuntimeError(
-                            "包超过 %d MB，已停止下载（%s）"
-                            % (下载上限 // 1048576, url))
-                    f.write(块)
+            目标目录 = (os.path.dirname(os.path.abspath(输出))
+                        if 输出 is not None else tempfile.gettempdir())
+            if 输出 is not None:
+                前缀 = "." + os.path.basename(输出) + "."
+                后缀 = ".下载中"
+            else:
+                前缀 = "核安装_"
+                后缀 = ".zip"
+            文件号, 临时 = tempfile.mkstemp(
+                prefix=前缀, suffix=后缀, dir=目标目录)
+            # 边读边写，不把整个响应读进内存；顺便卡住「无穷大响应」。
+            # fdopen 接管文件号后，异常路径不能再 close 同一个 fd。
+            with urllib.request.urlopen(url, timeout=60) as 响应:
+                with os.fdopen(文件号, "wb") as f:
+                    文件号 = None
+                    已收 = 0
+                    while True:
+                        块 = 响应.read(1024 * 256)
+                        if not 块:
+                            break
+                        已收 += len(块)
+                        if 已收 > 下载上限:
+                            raise RuntimeError(
+                                "包超过 %d MB，已停止下载（%s）"
+                                % (下载上限 // 1048576, url))
+                        f.write(块)
+                    f.flush()
+                    os.fsync(f.fileno())
+            if 输出 is not None:
+                os.replace(临时, 输出)
+            else:
+                输出 = 临时
+            临时 = None
+            return 输出
         except Exception as e:
-            # 下到一半的残文件别留在 %TEMP%
-            try:
-                os.remove(目标)
-            except OSError:
-                pass
+            if 文件号 is not None:
+                try:
+                    os.close(文件号)
+                except OSError:
+                    pass
+            # 只清自己生成的临时文件；用户原有的目标文件一个字节没动。
+            if 临时 is not None:
+                try:
+                    os.remove(临时)
+                except OSError:
+                    pass
             if isinstance(e, RuntimeError):
                 raise
             raise RuntimeError("下载失败：%s（%s）" % (url, e))
-        return 目标
 
     # 本地路径
     源 = os.path.abspath(url)
     if not os.path.isfile(源):
         raise RuntimeError("找不到文件：%s" % 源)
     if 目标 is None:
-        目标 = os.path.join(tempfile.gettempdir(),
-                            "核安装_" + os.urandom(4).hex() + ".zip")
-    shutil.copy2(源, 目标)
-    return 目标
+        文件号, 输出 = tempfile.mkstemp(prefix="核安装_", suffix=".zip")
+        os.close(文件号)
+    else:
+        输出 = 目标
+    临时 = None
+    try:
+        if 目标 is not None:
+            目标目录 = os.path.dirname(os.path.abspath(输出))
+            前缀 = "." + os.path.basename(输出) + "."
+            if not os.path.isdir(目标目录):
+                raise OSError("目标目录不存在：%s" % 目标目录)
+            文件号, 临时 = tempfile.mkstemp(
+                prefix=前缀, suffix=".复制中", dir=目标目录)
+            os.close(文件号)
+        else:
+            # mkstemp 先占一个唯一名字，copy2 再写进去，避免两个进程
+            # 同时复制到同一个临时名。
+            临时 = 输出
+        shutil.copy2(源, 临时)
+        if 目标 is not None:
+            os.replace(临时, 输出)
+            临时 = None
+        return 输出
+    except Exception:
+        if 临时 is not None:
+            try:
+                os.remove(临时)
+            except OSError:
+                pass
+        raise
 
 
 def 文件摘要(路径):

@@ -73,6 +73,20 @@ def 主():
     return 核工坊.启动(参数)
 
 
+def _不覆盖的名字(目录, 名):
+    """自检产物不覆盖同目录下用户已有的同名文件。"""
+    路径 = os.path.join(目录, 名)
+    if not os.path.exists(路径):
+        return 路径
+    基, 后 = os.path.splitext(名)
+    序 = 2
+    while True:
+        候选 = os.path.join(目录, "%s_%d%s" % (基, 序, 后))
+        if not os.path.exists(候选):
+            return 候选
+        序 += 1
+
+
 def _自检界面(参数):
     """让打包后的 exe 自己截自己的图并写出自检报告。
 
@@ -162,14 +176,15 @@ def _自检界面(参数):
             根.update()
             time.sleep(0.03)
         time.sleep(0.4)
-        路径 = os.path.join(输出目录, "自检_%s.png" % 主题名)
+        路径 = _不覆盖的名字(输出目录, "自检_%s.png" % 主题名)
         图集[主题名] = _截自己(窗口, 路径)
 
     报告["截图"] = 图集
-    with open(os.path.join(输出目录, "自检报告.json"), "w", encoding="utf-8") as f:
+    报告路径 = _不覆盖的名字(输出目录, "自检报告.json")
+    with open(报告路径, "w", encoding="utf-8") as f:
         json.dump(报告, f, ensure_ascii=False, indent=2)
 
-    print("自检报告已写入：%s" % os.path.join(输出目录, "自检报告.json"))
+    print("自检报告已写入：%s" % 报告路径)
     print(json.dumps(报告, ensure_ascii=False, indent=2))
     窗口.销毁()
     return 0
@@ -378,12 +393,24 @@ def _自检拖放():
         # 现在放临时目录，并且结束前删掉。
         import tempfile
 
-        自造文件 = os.path.join(tempfile.gettempdir(), "拖放自检_另一个.xht")
+        # 临时名也必须唯一：固定叫「拖放自检_另一个.xht」时，
+        # %TEMP% 里恰好有同名用户文件就会被 open("w") 截断，
+        # 自检结束还会把它删掉。mkstemp 每次生成新名字，只删自己这座。
+        自造文件 = None
         try:
-            with open(自造文件, "w", encoding="utf-8") as f:
+            文件号, 自造文件 = tempfile.mkstemp(
+                prefix="拖放自检_", suffix=".xht",
+                dir=tempfile.gettempdir(),
+            )
+            with os.fdopen(文件号, "w", encoding="utf-8") as f:
                 f.write('核说（"拖放自检"）\n')
             目标 = 自造文件
         except OSError:
+            if 自造文件 is not None:
+                try:
+                    os.remove(自造文件)
+                except OSError:
+                    pass
             自造文件 = None
     # **只分配一块**：以前先把 目标 打包装箱，万一上面改成了自造文件，
     # 又打一次包 —— 前一个 GlobalAlloc 句柄既没人用也没人 GlobalFree，

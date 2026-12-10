@@ -12,7 +12,6 @@
 import os
 import sys
 from collections import Counter
-from math import isclose
 
 根 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if 根 not in sys.path:
@@ -20,12 +19,10 @@ if 根 not in sys.path:
 
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0")
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
-    QCheckBox,
     QComboBox,
     QGroupBox,
     QLabel,
@@ -113,14 +110,47 @@ def 记(名称, 前景, 背景, 阈值, 类别="文字"):
     return 比
 
 
+def _取控件图(控件):
+    """取控件区域的像素图。
+
+    透明背景的 QLabel/QAbstractButton 单独 `grab()` 在真实平台上会得到
+    一张黑图（Qt 没有替它画父窗口底色），于是深色文字被当成黑底黑字，
+    报出一批假阴性。从父控件整图里裁出控件所在区域，才能拿到真正的
+    底色；高 DPI 下 grab() 是设备像素，坐标要按父控件尺寸缩放。
+    其余控件（QLineEdit/QMenu/QTreeWidget 等）有自己的背景，直接抓。
+    """
+    from PySide6.QtCore import QPoint
+
+    父 = 控件.parentWidget()
+    if 父 is not None and isinstance(控件, (QLabel, QAbstractButton)):
+        try:
+            图 = 父.grab().toImage()
+            位 = 控件.mapTo(父, QPoint(0, 0))
+            放X = 图.width() / max(1, 父.width())
+            放Y = 图.height() / max(1, 父.height())
+            区 = (
+                int(round(位.x() * 放X)),
+                int(round(位.y() * 放Y)),
+                max(1, int(round(控件.width() * 放X))),
+                max(1, int(round(控件.height() * 放Y))),
+            )
+            if 区[0] >= 0 and 区[1] >= 0 and 区[0] + 区[2] <= 图.width() and 区[1] + 区[3] <= 图.height():
+                return 图, 区
+        except (RuntimeError, ValueError):
+            pass
+    return 控件.grab().toImage(), None
+
+
 def 量控件(控件, 名称前缀, 阈值=文字阈值, 区域=None):
     """量一个控件的文字对比度。"""
     try:
         if not 控件.isVisible() or 控件.width() < 6 or 控件.height() < 6:
             return
-        图 = 控件.grab().toImage()
+        图, 裁剪 = _取控件图(控件)
     except Exception:
         return
+    if 区域 is None:
+        区域 = 裁剪
     背景, 前景 = 取前景背景(图, 区域)
     if 背景 is None or 前景 is None:
         return
@@ -223,20 +253,13 @@ def 审查图标(主窗):
     未绘制的黑图（0,0,0），必须从**父控件**的整体渲染里裁出它那一块，
     才能拿到真实的背景色。
     """
-    from PySide6.QtCore import QPoint
-
     for 子 in 主窗.findChildren(QWidget):
         if not 子.isVisible() or 子.width() < 8 or 子.height() < 8:
             continue
         名 = 子.objectName()
         if not (名.endswith("Btn") or 名 in ("railBtn", "brandMark")):
             continue
-        父 = 子.parentWidget()
-        if 父 is None:
-            continue
-        图 = 父.grab().toImage()
-        位 = 子.mapTo(父, QPoint(0, 0))
-        区域 = (位.x(), 位.y(), 子.width(), 子.height())
+        图, 区域 = _取控件图(子)
         背景, 前景 = 取前景背景(图, 区域)
         if 背景 is None or 前景 is None:
             continue
@@ -251,7 +274,6 @@ def 审查图标(主窗):
 
 def 审查菜单(主窗):
     """菜单栏与弹出菜单的文字。"""
-    from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QMenu
 
     条 = 主窗.menuBar()

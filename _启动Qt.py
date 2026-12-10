@@ -32,6 +32,25 @@ def 主():
     # 打包版只能先开窗口再手动打开文件（Tk 旧版一直是带参数启动的）。
     return 核工坊Qt.启动(参数)
 
+def _不覆盖的名字(目录, 名):
+    """自检产物不覆盖同目录下用户已有的同名文件。
+
+    正常打包自检会先把输出目录清空，所以第一次仍用固定名；
+    只有用户手工把 --自检界面 指到已有文件的目录时才加序号。
+    """
+    import os as _os
+    路径 = _os.path.join(目录, 名)
+    if not _os.path.exists(路径):
+        return 路径
+    基, 后 = _os.path.splitext(名)
+    序 = 2
+    while True:
+        候选 = _os.path.join(目录, "%s_%d%s" % (基, 序, 后))
+        if not _os.path.exists(候选):
+            return 候选
+        序 += 1
+
+
 def _自检(输出目录):
     import json, time
     from PySide6.QtWidgets import QApplication, QLabel as _QLabel
@@ -127,10 +146,11 @@ def _自检(输出目录):
     except Exception as e:
         报告['折叠可用'] = '失败：%s' % e
     try:
-        窗.grab().save(os.path.join(输出目录, '自检_Qt.png'))
+        窗.grab().save(_不覆盖的名字(输出目录, '自检_Qt.png'))
     except Exception as e:
         报告['截图失败'] = str(e)
-    with open(os.path.join(输出目录, '自检报告.json'), 'w', encoding='utf-8') as f:
+    报告路径 = _不覆盖的名字(输出目录, '自检报告.json')
+    with open(报告路径, 'w', encoding='utf-8') as f:
         json.dump(报告, f, ensure_ascii=False, indent=2)
     print(json.dumps(报告, ensure_ascii=False, indent=2))
     应用.quit()

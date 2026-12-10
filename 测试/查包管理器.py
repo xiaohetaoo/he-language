@@ -497,6 +497,47 @@ with zipfile.ZipFile(zip路径, "w") as z:
 检(not 残留, "装完不留 核安装_*.zip（残留：%s）" % 残留[:3])
 
 print()
+print("== 下载目标已有文件时，失败不能截断 ==")
+# 公共函数 下载(url, 目标) 以前直接 open(目标, "wb")；网络一断就会把
+# 用户原有的目标文件截成 0 字节，然后 except 里再把它删掉。现在要求
+# 先写同目录唯一临时文件，成功了才替换目标。
+目标文件 = os.path.join(包目录, "已有目标.bin")
+with open(目标文件, "wb") as f:
+    f.write(b"OLD")
+import urllib.request as _urllib_request  # noqa: E402
+
+class _坏响应:
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def read(self, n):
+        raise OSError("模拟网络断开")
+
+_原urlopen = _urllib_request.urlopen
+_urllib_request.urlopen = lambda *a, **k: _坏响应()
+try:
+    try:
+        包管理器.下载("https://example.invalid/x.zip", 目标文件)
+        _下载报错 = False
+    except RuntimeError:
+        _下载报错 = True
+finally:
+    _urllib_request.urlopen = _原urlopen
+with open(目标文件, "rb") as f:
+    _下载后 = f.read()
+_下载残 = [名 for 名 in os.listdir(包目录) if 名.endswith(".下载中")]
+检(_下载报错, "下载失败会抛 RuntimeError")
+检(_下载后 == b"OLD", "下载失败不截断用户原有目标文件")
+检(not _下载残, "下载失败只清自己的临时文件（残留：%s）" % _下载残[:3])
+with open(os.path.join(包目录, "新源.bin"), "wb") as f:
+    f.write(b"NEW")
+包管理器.下载(os.path.join(包目录, "新源.bin"), 目标文件)
+with open(目标文件, "rb") as f:
+    _下载成功 = f.read()
+检(_下载成功 == b"NEW", "下载成功后原子替换目标文件")
+
+print()
 print("== zip 里套了一层同名目录时，装完不能变成 包/包/ ==")
 # 用户最常见的打包动作：右键把整个包文件夹压缩。解出来是 `工具/工具/__init__.xht`，
 # 原样搬过去会变成 库目录/工具/工具/…，导入时报「不是包」，而界面显示装好了。

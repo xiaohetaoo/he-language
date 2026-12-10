@@ -124,7 +124,13 @@ class 版本控制窗口(QDialog):
         分栏 = QSplitter(Qt.Vertical)
         分栏.addWidget(self.树)
         分栏.addWidget(self.差异)
-        分栏.setSizes([200, 260])
+        分栏.setSizes([160, 300])
+        # 只有一两个改动文件时，文件树那 160px 会空出一小块，
+        # 而 diff 反而被挤窄。把额外高度全部给 diff：树拿到初始
+        # 160px（约 6~7 行）后不再随窗口长高，需要看更多文件时拖分栏
+        # 或滚动即可。窗口变小时两边仍有各自的最小高度。
+        分栏.setStretchFactor(0, 0)
+        分栏.setStretchFactor(1, 1)
         分栏.setChildrenCollapsible(False)
         # **文件树要有最小高度**（深度审查 D1 发现的问题）：
         # 原来没设，窗口小的时候 diff 面板把文件列表挤到只剩 5 行半，
