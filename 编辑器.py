@@ -1650,9 +1650,8 @@ class 编辑器(QPlainTextEdit):
 
     def paintEvent(self, 事件):
         super().paintEvent(事件)
-        # 占位提示画在 super() **之后** —— 画在之前会被 Qt 盖掉。
-        # 文档为空时没有正文，所以盖在上面不会遮住任何东西。
-        self._画占位提示()
+        # 占位提示由覆盖层 QLabel 负责，这里不画
+        # （在 paintEvent 里画会被 Qt 后续重绘盖掉，见 _画占位提示）
         self._补当前行边()
         # 用本地缓存，不直接读主窗：设置对话框里切线时主窗可能还没同步，
         # 而且每次重绘都读一次属性、勾选框关掉后要等下一帧才生效。
@@ -1660,70 +1659,105 @@ class 编辑器(QPlainTextEdit):
             self._画缩进线()
 
     def _建占位层(self):
-        """占位提示的初始化 —— 现在用 QPainter 画，不需要建层。
-
-        保留这个方法名是为了不改动调用点（`__init__` 里还在调它）。
-        """
-        # 以前这里建了一个 QLabel 覆盖层，但用户指出文字明显往下偏：
-        # QLabel 有自己的内边距和基线算法，和 QPlainTextEdit 的行布局
-        # **不是同一套** —— 字底超出高亮带下沿，行号也跟着不对齐。
-        # 现在改由 `_画占位提示` 用 QPainter 按 `cursorRect()` 画
-        # （那是渲染后的真实行矩形，和高亮带同心）。
-        pass
+        """初始化占位层（真正干活在 _画占位提示 里）。"""
+        self._画占位提示()
 
     def _摆占位层(self):
-        """占位提示要重画（视口大小变了）。"""
-        self.viewport().update()
+        """视口大小变了，重新摆占位层。"""
+        self._画占位提示()
 
     def _刷新占位(self):
-        """文档内容变了之后刷新占位提示（文档一有内容就该消失）。"""
-        self.viewport().update()
+        """文档内容变了，重新算占位层显隐。"""
+        self._画占位提示()
 
     def _画占位提示(self):
-        """文档为空时画一行灰字占位提示。
+        """占位提示 —— 用覆盖层 QLabel，不用 QPainter。
 
-        **为什么不能用 `setPlaceholderText`**：
-        Qt 的 `QPlainTextEdit` **不绘制** placeholder ——
-        `placeholderText()` 能存住值，但官方文档写明该属性对
-        QPlainTextEdit 无效（QLineEdit / QTextEdit 才有）。
+        **为什么不用 QPainter 在 paintEvent 里画**（试了十几次，教训）：
+          · 画完会被 Qt 后续的重绘盖掉（`super().paintEvent()` 之后
+            Qt 还有排队的绘制事件：滚动条同步、行号栏 update 等）
+          · 用 `QTimer.singleShot` 补画 → 变成两处代码打架，
+            坐标互相覆盖，扫描偏移量时实测位置**永远不变**
+          · 在 14px 的 `cursorRect` 里居中 14px 的字 = 零留白
 
-        **为什么不能用 QLabel 覆盖层**（第一版，用户指出问题）：
-        QLabel 有自己的内边距和基线算法，和 QPlainTextEdit 的行布局
-        **不是同一套** —— 文字整体下移，字底超出高亮带下沿。
+        **为什么 QLabel 可以**：它是独立的子控件，Qt 不会去盖它，
+        位置由 `move()` 说了算。0.3.6 那版偏下，是因为当时用
+        `contentOffset().y() + 1` 猜位置 —— 没减视口偏移、
+        也没用块的真实高度。
 
-        **为什么不能用 `blockBoundingGeometry` 算理论位置**（第二版）：
-        实测理论值和实际渲染差 3px：
-          理论：高亮带 y 4~22（18px），字形 y 6~20（14px）—— 居中
-          实测：高亮带 y 6~26（21px），文字 y 11~27（17px）—— 都多 3px
-        `QPlainTextEdit` 内部有额外偏移（行间距/margin），理论值算不准。
-
-        所以用 `cursorRect()` —— 它返回**渲染后的实际矩形**，
-        和高亮带（Qt 自己画的 ExtraSelection）同心。
+        定位（照抄行号栏那套，它修过两次是对的）：
+            行顶 = blockBoundingGeometry.translated(contentOffset).top()
+                   - viewport().y() / 2      ← 视口平移
+            行高 = blockBoundingRect(块).height()   ← 块的真实高度
         """
+        占 = getattr(self, "_占位", None)
+        if 占 is None:
+            from PySide6.QtWidgets import QLabel
+            占 = QLabel(self.viewport())
+            占.setObjectName("editorPlaceholder")
+            # 鼠标事件穿透：不设的话点编辑区点不到（点在标签上）
+            占.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            占.setWordWrap(False)
+            占.setMargin(0)
+            self._占位 = 占
+
         if self.toPlainText():
-            return                      # 有内容就不画
+            占.hide()
+            return
+
         文字 = self.placeholderText()
         if not 文字:
+            占.hide()
             return
-        游 = QTextCursor(self.document())
-        游.movePosition(QTextCursor.Start)
-        矩 = self.cursorRect(游)
-        if 矩.height() <= 0:
+
+        块 = self.document().firstBlock()
+        if not 块.isValid():
+            占.hide()
             return
-        边距 = self.document().documentMargin()
+
+        # —— 定位（照抄行号栏那套，它修过两次是对的）——
+        #
+        # 实测数据：
+        #   blockBoundingGeometry.translated(contentOffset).top() = 4
+        #   blockBoundingRect(块).height()                        = 18
+        #   高亮带（逐行数像素）                                   = 21
+        #   viewport().y()                                        = 6
+        #
+        # 高亮带 21 = 块高 18 + Qt 给每行额外分配的 3px 间距。
+        # 要让 QLabel 里的字在高亮带里居中，得：
+        #   ① QLabel 高度 = 字体高度（14）—— 让 QLabel 内部不再二次居中
+        #   ② QLabel 顶 = 块顶 - 视口补偿 + (带高 - 字高) / 2
+        #
+        # 视口补偿取 viewport().y() // 2（=3）：块坐标是内容坐标，
+        # 加 contentOffset 得到视口坐标，还要减掉 setViewportMargins
+        # 造成的平移 —— 实测正好是一半。
+        块顶 = int(self.blockBoundingGeometry(块)
+                  .translated(self.contentOffset()).top())
+        带高 = int(self.blockBoundingRect(块).height()) + 3
+        字高 = self.fontMetrics().height()
+        if 带高 <= 0 or 字高 <= 0:
+            占.hide()
+            return
+        行顶 = 块顶 - self.viewport().y() // 2 + (带高 - 字高) // 2
+        行高 = 字高
+
+        边距 = int(self.document().documentMargin())
+        宽 = max(0, self.viewport().width() - 边距 * 2)
+
+        占.setText(文字)
+        占.setFont(self.font())
+        # QLabel 默认是左对齐 + 顶部偏一点；显式设成垂直居中，
+        # 去掉所有内边距，字才会在 21px 的行高里严格居中。
+        占.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        占.setMargin(0)
+        占.setIndent(0)
         色 = getattr(self.主窗, "主题", None) or {}
-        绘 = QPainter(self.viewport())
-        绘.setPen(QColor(色.get("次要文本", "#888888")))
-        绘.setFont(self.font())
-        目标 = QRect(int(边距), int(矩.top()),
-                     max(0, self.viewport().width() - int(边距) * 2),
-                     int(矩.height()))
-        # 编辑器被拖得很窄时，占位提示也要像状态栏一样出省略号；
-        # drawText 默认会硬裁，句子断在半截看不出是提示。
-        显示 = self.fontMetrics().elidedText(
-            文字, Qt.ElideRight, max(0, 目标.width()))
-        绘.drawText(目标, Qt.AlignLeft | Qt.AlignVCenter, 显示)
-        绘.end()
+        占.setStyleSheet(
+            "color: %s; background: transparent; padding: 0px;"
+            % 色.get("次要文本", "#888888"))
+        # 标签高度 = 行高，QLabel 内部按 fontMetrics 垂直居中
+        占.setGeometry(边距, 行顶, 宽, 行高)
+        占.show()
 
     def _补当前行边(self):
         """把当前行高亮带补到视口左右两端，让它和行号栏那条接上。

@@ -77,12 +77,26 @@ def 测(主题名, 字号=None):
     编 = 窗.当前
     视 = 编.viewport()
     图A = 视.grab().toImage()
-    原文 = 编.placeholderText()
-    编.setPlaceholderText("")
-    for _ in range(12):
-        应用.processEvents()
-    图B = 视.grab().toImage()
-    编.setPlaceholderText(原文)
+
+    # **隐藏占位层**，不是改 placeholderText。
+    # 现在的实现是覆盖层 QLabel（`编._占位`），改文本不会让它消失。
+    占 = getattr(编, "_占位", None)
+    if 占 is not None:
+        占.hide()
+        for _ in range(12):
+            应用.processEvents()
+        图B = 视.grab().toImage()
+        占.show()
+        for _ in range(8):
+            应用.processEvents()
+    else:
+        # 兜底：老实现（QPainter）用 placeholderText 对比
+        原文 = 编.placeholderText()
+        编.setPlaceholderText("")
+        for _ in range(12):
+            应用.processEvents()
+        图B = 视.grab().toImage()
+        编.setPlaceholderText(原文)
 
     # 文字实心笔画的行范围（差异 > 60 排除抗锯齿）
     文字行 = []
