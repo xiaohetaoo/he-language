@@ -57,3 +57,116 @@ def 取磁盘签名(路径):
 def 认行尾(内容):
     """这份文本原本更像 CRLF 还是 LF；编辑器内部一律 LF，写盘时再还原。"""
     return "\r\n" if "\r\n" in (内容 or "") else "\n"
+
+
+#: 项目里的隐藏目录**模式**（小写匹配）。
+#: 以前只写死 build_v001 / release 这类具体名字，下一次构建目录叫
+#: build_v002、release_2026 时，项目树和快速打开就又把生成物当源码列出来。
+#: 这里按模式收口；`项目隐藏项` 保留为兼容用的精确表。
+项目隐藏模式 = (
+    "__pycache__",
+    "build", "build_*",
+    "dist", "dist_*",
+    "release", "release_*",
+)
+
+#: 只对“扫描整个项目”的入口（快速打开、项目内查找）额外隐藏的历史归档。
+#: 项目树仍然让用户看到 `版本/`，否则用户会以为历史版本丢了。
+扫描额外隐藏 = ("版本",)
+
+#: 后缀命中这些的永远不是可编辑文本；先排除，避免把编译产物当源码。
+不可打开后缀 = (".pyc", ".pkg", ".pyz", ".toc", ".exe", ".zip")
+
+
+def 是项目隐藏目录(名, 扫描=False):
+    """项目树/扫描入口是否应跳过这个目录名。
+
+    `扫描=True` 时额外跳过 `版本/`：它是历史归档，项目树要能看到，
+    但快速打开和全文查找不应把归档副本当成当前源码。
+    """
+    import fnmatch
+
+    名 = (名 or "").strip()
+    if not 名:
+        return False
+    if 名.startswith("."):
+        return True
+    if 名 in 项目隐藏项:
+        return True
+    低 = 名.lower()
+    if any(fnmatch.fnmatchcase(低, 模式) for 模式 in 项目隐藏模式):
+        return True
+    if 扫描 and 名 in 扫描额外隐藏:
+        return True
+    return False
+
+
+def 是隐藏文件(名):
+    """快速打开/扫描时是否应跳过这个文件名。"""
+    名 = 名 or ""
+    if not 名 or 名.startswith(".") or 名.startswith("_"):
+        return True
+    return 名 in 项目隐藏项
+
+
+def _已取消(取消):
+    if 取消 is None:
+        return False
+    if hasattr(取消, "is_set"):
+        return bool(取消.is_set())
+    try:
+        return bool(取消())
+    except Exception:  # noqa: BLE001 - 取消回调坏了不该让扫描崩
+        return False
+
+
+def 按拼音排(条目们):
+    """把 [(中文, 英文), …] 按第一项的拼音排序。
+
+    用 locale.strxfrm —— Windows 默认中文区域就是拼音序，不引入
+    pypinyin。设不上 locale 就退回码点序，至少不崩。
+    """
+    try:
+        import locale
+        for 名 in ("Chinese", "zh_CN.UTF-8", "zh_CN"):
+            try:
+                locale.setlocale(locale.LC_COLLATE, 名)
+                键 = locale.strxfrm
+                break
+            except locale.Error:
+                continue
+        else:
+            键 = None
+    except Exception:  # noqa: BLE001 - locale 不可用不该让界面崩
+        键 = None
+    if 键 is None:
+        return sorted(条目们)
+    return sorted(条目们, key=lambda kv: 键(kv[0]))
+
+
+def 收集项目文件(根, 取消=None):
+    """在后台线程里可安全调用的项目文件扫描。
+
+    只做纯文件系统遍历，不碰 Qt/Tk；`取消` 可以是 threading.Event
+    或返回 bool 的函数。返回 [(相对路径, 绝对路径), …]，按拼音排。
+    """
+    结果 = []
+    if not 根 or not os.path.isdir(根):
+        return 结果
+    for 目录, 子目录, 文件 in os.walk(根):
+        if _已取消(取消):
+            break
+        子目录[:] = [
+            d for d in 子目录
+            if not 是项目隐藏目录(d, 扫描=True)
+        ]
+        for 名 in 文件:
+            if _已取消(取消):
+                break
+            if 是隐藏文件(名) or 名.lower().endswith(不可打开后缀):
+                continue
+            if not 名.lower().endswith(可打开后缀):
+                continue
+            全 = os.path.join(目录, 名)
+            结果.append((os.path.relpath(全, 根), 全))
+    return 按拼音排(结果)

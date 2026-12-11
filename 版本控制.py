@@ -19,9 +19,17 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 #: git 命令的超时（秒）。仓库很大时 status 也可能慢，给足但不无限等。
 超时 = 6.0
+
+#: 全局最多同时运行两个只读 git 子进程。
+#: 主窗状态、版本面板状态、版本面板 diff 各有自己的后台池，
+#: 单看每个池都是串行的；但三个入口叠在一起时仍可能同时起一串 git。
+#: 大仓库/网络盘上这会把磁盘和杀毒软件一起压住，也让面板互相拖延。
+#: 留 2 个并发：状态查询和单文件 diff 可以并行，第三路必须排队。
+_并发 = threading.BoundedSemaphore(2)
 
 
 def 找git():
@@ -75,12 +83,13 @@ def _跑(目录, 参数):
     # core.quotepath=false：否则中文文件名会被转义成 \346\240\270 这种八进制
     命令 = [git, "-c", "core.quotepath=false", "-C", 目录] + list(参数)
     try:
-        r = subprocess.run(
-            命令,
-            capture_output=True,
-            timeout=超时,
-            creationflags=无窗口标志(),
-        )
+        with _并发:
+            r = subprocess.run(
+                命令,
+                capture_output=True,
+                timeout=超时,
+                creationflags=无窗口标志(),
+            )
     except (OSError, subprocess.SubprocessError):
         return None, ""
     出 = (r.stdout or b"").decode("utf-8", "replace")

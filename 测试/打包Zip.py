@@ -204,7 +204,7 @@ def 验包(zip路径, 版本):
         p3 = subprocess.run(
             [sys.executable, "-c",
              "import 核工坊Qt, 编辑器, 主题, 设置窗口Qt, 查找对话框, 配置, "
-             "快速打开, 帮助窗口, 版本控制, 版本控制窗口, 核; "
+             "快速打开, 后台任务, 帮助窗口, 版本控制, 版本控制窗口, 版本查询, 工坊Qt部件, 核, 未定义清单; "
              "print('模块全部可导入'); print('版本', 核.版本)"],
             cwd=解开, env=环3, capture_output=True,
             text=True, encoding="utf-8", timeout=180)

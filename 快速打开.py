@@ -11,19 +11,22 @@
 """
 
 import os
+import threading
+import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout,
+    QApplication, QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QVBoxLayout,
 )
 
+import 后台任务
+import 界面核心
 import 主题
-from 界面核心 import 可打开后缀, 项目隐藏项
+from 界面核心 import 收集项目文件
 
-跳过目录 = set(项目隐藏项) | {
-    "版本", ".git", ".idea", ".vscode",
-}
-跳过后缀 = (".pyc", ".pkg", ".pyz", ".toc", ".exe", ".zip")
+# 保留模块级属性，旧测试/调用方仍可读 快速打开.可打开后缀。
+可打开后缀 = 界面核心.可打开后缀
 
 
 def _子序列得分(词, 文):
@@ -55,7 +58,7 @@ def _子序列得分(词, 文):
 
 
 class 快速打开(QDialog):
-    def __init__(self, 主窗):
+    def __init__(self, 主窗, 同步=False):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.setWindowTitle("快速打开")
@@ -65,8 +68,22 @@ class 快速打开(QDialog):
         # 主窗换主题时由 核工坊Qt.主窗._同步对话框样式 重新套一遍
         self.跟主题 = True
 
-        self.全部文件 = self._收集(主窗.项目目录)
-        self.候选 = list(self.全部文件)
+        # 生产路径：构造完立刻显示“正在扫描”，文件遍历放到后台线程。
+        # `同步=True` 只留给需要确定性结果的测试/截图脚本，正常界面不传。
+        self._同步 = 同步
+        self.全部文件 = []
+        self.候选 = []
+        self._扫描代 = 0
+        self._扫描中 = False
+        self._取消 = threading.Event()
+        self._池 = 后台任务.后台池(self)
+        # 输入过滤防抖：项目有几万个文件时，每敲一个字符都做一遍
+        # 子序列匹配会明显卡手。空输入立即刷新（首屏要马上有内容），
+        # 有内容时等 80ms；回车前会强制把待处理的过滤落地。
+        self._过滤定时 = QTimer(self)
+        self._过滤定时.setSingleShot(True)
+        self._过滤定时.setInterval(80)
+        self._过滤定时.timeout.connect(self._过滤到期)
 
         布局 = QVBoxLayout(self)
         布局.setContentsMargins(主题.内边距, 主题.内边距, 主题.内边距, 主题.内边距)
@@ -75,7 +92,7 @@ class 快速打开(QDialog):
         self.输入框 = QLineEdit()
         self.输入框.setObjectName("输入框")
         self.输入框.setPlaceholderText("输入文件名过滤，回车打开，Esc 关闭")
-        self.输入框.textChanged.connect(self._过滤)
+        self.输入框.textChanged.connect(self._安排过滤)
         self.输入框.returnPressed.connect(self._打开选中)
         # 上下键要能直接在输入框里选列表项（PyCharm 的 Search Everywhere
         # 就是这样）。QLineEdit 默认把 ↑↓ 吃掉，用户打完字必须松开键盘
@@ -109,6 +126,10 @@ class 快速打开(QDialog):
         布局.addWidget(self.提示)
 
         self._过滤("")
+        if self._同步:
+            self._收结果(self._收集(主窗.项目目录), 0)
+        else:
+            self._开始扫描()
         self.输入框.setFocus()
 
     def eventFilter(self, 对象, 事件):
@@ -131,41 +152,89 @@ class 快速打开(QDialog):
         return super().eventFilter(对象, 事件)
 
     def _收集(self, 根):
-        """项目目录下可打开的文件列表；目录不存在（含 None）时返回空表。
+        """同步收集（只给 `同步=True` 和旧测试用）；目录不对返回空表。"""
+        return 收集项目文件(根)
 
-        os.walk(None) 直接抛 TypeError —— 配置里项目目录被清空、U 盘拔掉
-        后点「快速打开」，对话框还没显示就崩了。这里先兜住。
-        """
-        结果 = []
+    def _开始扫描(self):
+        """在后台线程遍历项目，主线程先显示“正在扫描”。"""
+        根 = getattr(self.主窗, "项目目录", "")
+        self._扫描代 += 1
+        代 = self._扫描代
+        self._取消 = threading.Event()
         if not 根 or not os.path.isdir(根):
-            return 结果
-        # 与项目树共用同一份隐藏清单：`工坊配置.json`、`未定义.txt`
-        # 在树里不显示，快速打开里却列出来，用户会以为树漏了文件。
-        # 直接读 界面核心 的常量，不再反向依赖 核工坊Qt。
-        for 目录, 子目录, 文件 in os.walk(根):
-            子目录[:] = [d for d in 子目录 if d not in 跳过目录 and not d.startswith(".")]
-            for 名 in 文件:
-                # 后缀比较按小写：Windows 上 A.PYC 与 a.pyc 是同一个文件，
-                # 只按小写模式匹配会让大写后缀的编译产物混进可打开列表。
-                if 名 in 项目隐藏项 or 名.startswith(".") or 名.lower().endswith(跳过后缀):
-                    continue
-                # 下划线开头的是内部文件（_启动Qt.py、_忽略.py 之类），
-                # 不是给用户打开的入口，列出来只会干扰（P2-18）。
-                if 名.startswith("_"):
-                    continue
-                if not 名.lower().endswith(可打开后缀):
-                    continue
-                全 = os.path.join(目录, 名)
-                结果.append((os.path.relpath(全, 根), 全))
-        # 按**拼音**排，不是按码点（深度审查 D1 发现的问题）：
-        # 原来 `key=lambda x: x[0].lower()` 会把所有中文文件名甩到最后
-        # （中文字符的码点远大于 ASCII），而中文之间又是按码点排的
-        # —— 用户眼里就是乱序。对照表上一轮已经为同一个毛病改过，这里统一口径。
-        try:
-            from 核工坊Qt import _按拼音排
-        except Exception:  # noqa: BLE001 - 核工坊Qt 不可用时退回旧排序
-            return sorted(结果, key=lambda x: x[0].lower())
-        return list(_按拼音排(结果))
+            # **目录不存在时要把原因说出来**，不能只清空列表。
+            #
+            # 以前这里直接 `_收结果([], 代)`，提示被覆盖成「0 个文件」——
+            # 用户只看到「共 0 个文件，匹配 0 个」，不知道是**路径失效**
+            # 还是项目真的空。实测踩到：配置文件里留着一个已删除的临时
+            # 目录，界面看起来像「快速打开坏了」。
+            self._扫描中 = False
+            self._收结果([], 代)
+            if 根:
+                self.提示.setText(
+                    "项目目录不存在：%s\n"
+                    "　请用「文件 → 打开文件夹」重新选择项目。" % 根)
+            else:
+                self.提示.setText(
+                    "还没有打开项目。\n"
+                    "　请用「文件 → 打开文件夹」选一个项目目录。")
+            return
+        self._扫描中 = True
+        self.提示.setText("正在扫描项目…")
+        取消 = self._取消
+        self._池.跑(
+            lambda: 收集项目文件(根, 取消),
+            lambda 结果: self._收结果(结果, 代),
+            lambda 错: self._扫描失败(错, 代),
+            取消,
+        )
+
+    def _收结果(self, 结果, 代):
+        if 代 != self._扫描代:
+            return
+        self._扫描中 = False
+        self.全部文件 = list(结果 or [])
+        self._过滤定时.stop()
+        self._过滤(self.输入框.text())
+
+    def _扫描失败(self, 说明, 代):
+        if 代 != self._扫描代:
+            return
+        self._扫描中 = False
+        self.全部文件 = []
+        self._过滤定时.stop()
+        self._过滤("")
+        self.提示.setText("读取项目失败：%s" % (说明 or "未知错误"))
+
+    def 等待扫描(self, 超时=5.0):
+        """测试/截图脚本用：等后台扫描把结果送回主线程。
+
+        返回 True 表示已经结束（成功或失败），False 表示超时。正常界面
+        不调用它；关闭对话框时由 closeEvent 取消，不会卡住。
+        """
+        截止 = time.time() + max(0.0, 超时)
+        while self._扫描中 and time.time() < 截止:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        return not self._扫描中
+
+    def closeEvent(self, 事件):
+        self._扫描代 += 1
+        self._扫描中 = False
+        self._取消.set()
+        self._过滤定时.stop()
+        super().closeEvent(事件)
+
+    def _安排过滤(self, 词):
+        if not 词.strip():
+            self._过滤定时.stop()
+            self._过滤(词)
+            return
+        self._过滤定时.start()
+
+    def _过滤到期(self):
+        self._过滤(self.输入框.text())
 
     def _过滤(self, 词):
         词 = 词.strip().lower()
@@ -205,6 +274,9 @@ class 快速打开(QDialog):
             # 以前只显示「共 0 个文件，匹配 0 个」，用户以为是搜索坏了。
             self.提示.setText("项目目录不存在：%s" % (根 or "（未设置）"))
             return
+        if self._扫描中 and not self.全部文件:
+            self.提示.setText("正在扫描项目…")
+            return
         self.提示.setText(
             "共 %d 个文件，匹配 %d 个%s"
             % (len(self.全部文件), 总命中,
@@ -212,6 +284,11 @@ class 快速打开(QDialog):
         )
 
     def _打开选中(self):
+        # 输完立刻按回车时，80ms 防抖可能还没到；先把当前输入落地，
+        # 否则会拿上一次的候选列表去打开，甚至打开错文件。
+        if self._过滤定时.isActive():
+            self._过滤定时.stop()
+            self._过滤(self.输入框.text())
         项 = self.列表.currentItem()
         if 项 is None:
             return

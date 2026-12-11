@@ -10,6 +10,8 @@
 """
 
 import os
+import threading
+import time
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextFormat
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
+import 后台任务
 import 主题
 import 版本控制
 
@@ -76,10 +79,22 @@ class 版本控制窗口(QDialog):
         # 主窗换主题时由 核工坊Qt.主窗._同步对话框样式 重新套一遍
         self.跟主题 = True
         self._建界面()
-        # 第一次读同步做：面板一建出来就该是填好的状态。
-        # 之后用户点「刷新」按钮才走后台线程（见 刷新 的说明）。
+        # 首次读取也走后台：git status / rev-list 在大仓库、网络盘上会
+        # 串行跑好几条子进程，不能为了“打开就有内容”卡住 GUI。
+        # 面板先显示“正在读取”，结果回来后自动填表。
+        self._状态代 = 0
+        self._状态中 = False
+        self._状态取消 = threading.Event()
+        self._状态池 = 后台任务.后台池(self)
+        self._差异代 = 0
+        self._差异中 = False
+        # 当前真正在飞的 diff 属于哪一代：旧结果回来时只清自己那一代，
+        # 避免把后来那次 diff 的“正在读取”状态误关掉。
+        self._差异飞行代 = None
+        self._差异取消 = threading.Event()
+        self._差异池 = 后台任务.后台池(self)
         self._建成 = True
-        self.刷新(同步=True)
+        self.刷新()
 
     def _建界面(self):
         布局 = QVBoxLayout(self)
@@ -162,6 +177,8 @@ class 版本控制窗口(QDialog):
             if 主钮:
                 钮.setProperty("primary", "true")
             钮.clicked.connect(槽)
+            if 文本 == "刷新":
+                self.刷新按钮 = 钮
             行.addWidget(钮)
         布局.addLayout(行)
 
@@ -170,21 +187,27 @@ class 版本控制窗口(QDialog):
     def 刷新(self, 同步=None):
         """重新读一次仓库状态。
 
-        **点「刷新」按钮走后台线程**（0.2.7 修）。以前这里直接同步调
-        版本控制.状态()，会串行跑 4 个 git 子进程（每个超时 6 秒）。
-        主窗顶部那个按钮早就改成后台查了（见 版本查询器），
-        但面板自己的「刷新」漏了 —— 大仓库、网络盘、或杀毒软件
-        逐个文件扫描时，点一下刷新整个界面就白屏几秒。
-        这里复用主窗的 版本查询器（同一时刻只允许一个查询在飞，
-        连点不会堆出并发子进程）。
+        **默认走后台线程**。以前这里直接同步调 版本控制.状态()，会串行跑
+        4 个 git 子进程（每个超时 6 秒）；大仓库、网络盘、或杀毒软件逐个
+        文件扫描时，点一下刷新整个界面就白屏几秒。现在面板自己持有一个
+        `后台池`（最大线程数 1），连续点刷新只会排队，不会堆出并发子进程；
+        代际号保证旧结果不会覆盖新结果。
 
-        `同步` 参数：构造时（`__init__` 里那次）要**同步**读 ——
-        面板刚建出来就必须是填好的状态，否则打开面板先看到一瞬间空白，
-        而且调用方（测试、以及任何「建完立刻读」的代码）拿到的是空表。
-        用户点「刷新」按钮时才走异步。
+        `同步` 参数只保留给测试/截图脚本：传 True 时当场读、当场填，
+        调用方拿到的一定是完成态。正常构造和点「刷新」都是异步，打开面板
+        先显示“正在读取”，结果回来后自动填表。
         """
         if 同步 is None:
-            同步 = not getattr(self, "_建成", False)
+            同步 = False
+        self._状态代 += 1
+        代 = self._状态代
+        self._状态取消.set()
+        self._状态取消 = threading.Event()
+        self._状态中 = True
+        if hasattr(self, "刷新按钮"):
+            self.刷新按钮.setEnabled(False)
+            self.刷新按钮.setText("正在读取…")
+            self.刷新按钮.setToolTip("正在读 git 状态；完成后会恢复")
         self.树.clear()
         self.概要.setText("正在读取版本控制状态…")
         self.空提示.setText("")
@@ -192,6 +215,14 @@ class 版本控制窗口(QDialog):
         # 它会把旧文件的 diff 在空列表右边重新画出来 —— 看起来像刷新
         # 没生效、或者新状态里还有那个改动。把待看目标一起清掉。
         self._待看 = None
+        # 刷新后不会再展示旧 diff：代际号必须往前走，并取消在飞任务；
+        # 否则旧结果回来时代际仍然匹配，会把刚清空的 diff 又填回去。
+        # 同时把“差异中”放下，否则等待方会一直以为还在读。
+        self._差异代 += 1
+        self._差异取消.set()
+        self._差异取消 = threading.Event()
+        self._差异中 = False
+        self._差异飞行代 = None
         # 用 self.差异（控件本体）。这里以前写的是 getattr(self, "_差异", None)：
         # 全文件根本没有 `_差异` 这个属性，于是永远拿到 None、永远不清空 ——
         # 刷新之后下面那个差异框还留着上一次选中文件的旧差异，
@@ -202,31 +233,62 @@ class 版本控制窗口(QDialog):
             # clear() 只清文字，**不清上一次的 extraSelections** ——
             # 上色是按行号挂的，刷新后同一批行号会带着旧底色。
             差异.setExtraSelections([])
-        查询器 = getattr(self.主窗, "_版本查询", None)
-        if 同步 or 查询器 is None:
-            # 没有查询器（单测里直接 new 面板、或面板先于主窗就绪）也走同步：
-            # 功能不能缺，只是这一次会卡一下。
-            self._状态回来了(版本控制.状态(self.目录), self.目录)
+        if 同步:
+            self._状态回来了(版本控制.状态(self.目录), self.目录, 代)
             return
-        # 只连接一次：面板存活期间会反复点「刷新」，
-        # 每点一次都 connect 会让回调被调 N 次（Qt 不会自动去重，
-        # UniqueConnection 要求带 Qt.ConnectionType 组合，写起来反而易错）。
-        if not getattr(self, "_已接信号", False):
-            try:
-                查询器.好了.connect(self._状态回来了)
-                self._已接信号 = True
-            except (RuntimeError, TypeError):
-                self._已接信号 = False
-        查询器.查(self.目录)
+        目录 = self.目录
+        取消 = self._状态取消
+        self._状态池.跑(
+            lambda: 版本控制.状态(目录),
+            lambda 状态: self._状态回来了(状态, 目录, 代),
+            lambda 错: self._状态失败(错, 代),
+            取消,
+        )
 
-    def _状态回来了(self, 状态, 目录):
+    def _状态回来了(self, 状态, 目录, 代=None):
         """后台查询结果回来了（主线程执行）。"""
+        if 代 is not None and 代 != getattr(self, "_状态代", 0):
+            return  # 连续点刷新时，旧结果不能覆盖新结果
         if 目录 != self.目录:
             return  # 期间换了目录，这次结果过期
+        self._状态中 = False
         try:
             self._填状态(状态)
         except RuntimeError:
             pass  # 面板已经关掉了
+        finally:
+            self._恢复刷新按钮()
+
+    def _恢复刷新按钮(self):
+        if not hasattr(self, "刷新按钮"):
+            return
+        self.刷新按钮.setEnabled(True)
+        self.刷新按钮.setText("刷新")
+        self.刷新按钮.setToolTip("重新读取当前仓库的版本控制状态")
+
+    def _状态失败(self, 说明, 代):
+        if 代 != getattr(self, "_状态代", 0):
+            return
+        self._状态中 = False
+        self._恢复刷新按钮()
+        try:
+            self._填状态({
+                "可用": False,
+                "原因": "读取失败：%s" % (说明 or "未知错误"),
+                "分支": "", "改动": [], "领先": 0, "落后": 0,
+                "有上游": False, "改动读失败": False,
+            })
+        except RuntimeError:
+            pass
+
+    def 等待刷新(self, 超时=10.0):
+        """测试/截图脚本用：等当前状态查询回填。"""
+        截止 = time.time() + max(0.0, 超时)
+        while self._状态中 and time.time() < 截止:
+            from PySide6.QtWidgets import QApplication
+            QApplication.processEvents()
+            time.sleep(0.005)
+        return not self._状态中
 
     def _填状态(self, 状态):
         self.状态 = 状态
@@ -290,13 +352,19 @@ class 版本控制窗口(QDialog):
     def _选中变化(self, 现在, _以前):
         """选中某一行 → 把它的差异摆到下面。
 
-        读 diff 会在 GUI 线程上跑一条 git 子进程（小文件实测十几毫秒，
-        大文件能到几百毫秒）。这里用 0 延时单发延后一拍再做：
-        用户连按方向键换选时，中间那些选区不会各触发一次 git 调用，
-        只有停下来之后那一次真正执行 —— 既不用起后台线程，也不会卡手。
+        读 diff 会跑一条 git 子进程（小文件实测十几毫秒，大文件能到几百
+        毫秒），现在交给 `_差异池` 在后台读，结果回主线程填。这里仍用
+        0 延时单发做防抖：用户连按方向键换选时，中间那些选区不会各触发
+        一次 git 调用，只有停下来之后那一次真正执行；代际号保证旧结果
+        不会回填到后来选中的文件。
         """
         self._待看 = 现在.data(0, Qt.UserRole) if 现在 is not None else None
+        self._差异代 += 1
+        self._差异取消.set()
+        self._差异取消 = threading.Event()
         if 现在 is None:
+            self._差异中 = False
+            self._差异飞行代 = None
             self.差异.clear()
             # clear() 只清文字，不清 extraSelections；上一次 diff 的红绿
             # 底色是按块挂的，不清掉会留在这片空白上，看着像还有改动。
@@ -321,9 +389,34 @@ class 版本控制窗口(QDialog):
         self.差异.setExtraSelections([])
         相对 = getattr(self, "_待看", None)
         if not 相对:
+            self._差异中 = False
+            self._差异飞行代 = None
             self.差异.clear()
             return
-        文本, 说明 = 版本控制.取差异(self.目录, 相对)
+        代 = self._差异代
+        取消 = self._差异取消
+        self._差异中 = True
+        self._差异飞行代 = 代
+        self.差异.setPlainText("正在读取差异…")
+        目录 = self.目录
+        self._差异池.跑(
+            lambda: 版本控制.取差异(目录, 相对),
+            lambda 结果: self._差异回来了(结果, 代),
+            lambda 错: self._差异失败(错, 代),
+            取消,
+        )
+
+    def _差异回来了(self, 结果, 代):
+        if 代 != getattr(self, "_差异代", 0):
+            # 只有“这一代确实是最后一个飞行的任务”时才清状态；
+            # 如果后来者已经接手，别把它的“正在读取”关掉。
+            if getattr(self, "_差异飞行代", None) == 代:
+                self._差异中 = False
+                self._差异飞行代 = None
+            return
+        self._差异中 = False
+        self._差异飞行代 = None
+        文本, 说明 = 结果
         if not 文本:
             self.差异.setPlainText(说明 or "没有可显示的差异")
             return
@@ -339,6 +432,25 @@ class 版本控制窗口(QDialog):
         游 = self.差异.textCursor()
         游.movePosition(QTextCursor.Start)
         self.差异.setTextCursor(游)
+
+    def _差异失败(self, 说明, 代):
+        if 代 != getattr(self, "_差异代", 0):
+            if getattr(self, "_差异飞行代", None) == 代:
+                self._差异中 = False
+                self._差异飞行代 = None
+            return
+        self._差异中 = False
+        self._差异飞行代 = None
+        self.差异.setPlainText("读取差异失败：%s" % (说明 or "未知错误"))
+
+    def 等待差异(self, 超时=10.0):
+        """测试/截图脚本用：等当前选中的 diff 读取完成。"""
+        截止 = time.time() + max(0.0, 超时)
+        while self._差异中 and time.time() < 截止:
+            from PySide6.QtWidgets import QApplication
+            QApplication.processEvents()
+            time.sleep(0.005)
+        return not self._差异中
 
     def 重套样式(self):
         """主窗换主题时被调用：除了换样式表，还要按新色表重新给 diff 上色。
@@ -435,3 +547,12 @@ class 版本控制窗口(QDialog):
             os.startfile(self.目录)
         except Exception as e:  # noqa: BLE001
             self.主窗.状态("打不开目录：%s" % e)
+
+    def closeEvent(self, 事件):
+        self._状态代 += 1
+        self._差异代 += 1
+        self._状态取消.set()
+        self._差异取消.set()
+        self._差异中 = False
+        self._差异飞行代 = None
+        super().closeEvent(事件)

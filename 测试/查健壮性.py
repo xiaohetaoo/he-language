@@ -168,6 +168,7 @@ with open(甲大写, "w", encoding="utf-8") as f:
 import 快速打开  # noqa: E402
 
 快 = 快速打开.快速打开(窗)
+快.等待扫描()
 候选名 = [os.path.basename(项[1]) for 项 in 快.全部文件]
 检("A.XHT" in 候选名, "快速打开也列出大写后缀文件（实际 %r）" % (候选名,))
 快.close()
@@ -177,6 +178,7 @@ import 快速打开  # noqa: E402
 try:
     窗.项目目录 = os.path.join(目录, "这个项目不存在")
     快坏 = 快速打开.快速打开(窗)
+    快坏.等待扫描()
     检(len(快坏.全部文件) == 0, "项目目录不存在时快速打开不崩、候选为空")
     检("不存在" in 快坏.提示.text(), "项目目录不存在时提示里说明了原因")
     快坏.close()
@@ -316,8 +318,22 @@ with open(os.path.join(_项目, "build_v001", "内部.xht"), "w", encoding="utf-
 窗.项目目录 = _项目
 框 = 快速打开.快速打开(窗)
 框.show()
+框.等待扫描()
 应用.processEvents()
 检(框.列表.count() == 3, "造出来的 3 个文件都在列表里（实际 %d）" % 框.列表.count())
+
+# 输入过滤要防抖：打字时先不立刻重排整张列表；回车前必须强制落地。
+框.输入框.setText("甲")
+检(框._过滤定时.isActive(), "非空输入启动了防抖")
+框._过滤定时.stop()
+框._过滤到期()
+检(框.候选 and all("甲" in os.path.basename(相对) for 相对, _全 in 框.候选),
+  "防抖到期后只留下匹配项", repr(框.候选))
+框.输入框.clear()
+检(框.列表.count() == 3 and not 框._过滤定时.isActive(),
+  "清空输入立即恢复，不需要等防抖",
+  "列表=%d 定时器=%r" % (框.列表.count(), 框._过滤定时.isActive()))
+
 # 没有选中项时按 ↓ 应该落在第 0 行（以前 (0 if 行<0) + 1 → 跳过第一项）
 框.列表.setCurrentRow(-1)
 框.eventFilter(框.输入框, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))

@@ -538,6 +538,103 @@ with open(目标文件, "rb") as f:
 检(_下载成功 == b"NEW", "下载成功后原子替换目标文件")
 
 print()
+print("== 远程下载的信任边界：默认拒绝明文 / 无校验 ==")
+# 目标文件仍然不能被截断；HTTP 在下载前就应该被拒绝。
+with open(目标文件, "wb") as f:
+    f.write(b"OLD3")
+try:
+    包管理器.下载("http://example.invalid/x.zip", 目标文件)
+    _明文报错 = False
+except RuntimeError:
+    _明文报错 = True
+with open(目标文件, "rb") as f:
+    _明文后 = f.read()
+检(_明文报错, "默认拒绝明文 http:// 下载")
+检(_明文后 == b"OLD3", "拒绝明文时不动已有目标文件")
+_旧允许 = 包管理器.允许明文HTTP
+_原urlopen2 = _urllib_request.urlopen
+_urllib_request.urlopen = lambda *a, **k: _坏响应()
+包管理器.允许明文HTTP = True
+try:
+    try:
+        包管理器.下载("http://example.invalid/x.zip", 目标文件)
+        _明文放行 = False
+    except RuntimeError:
+        _明文放行 = True
+finally:
+    包管理器.允许明文HTTP = _旧允许
+    _urllib_request.urlopen = _原urlopen2
+检(_明文放行, "显式允许后才会继续走网络（这里用坏响应避免真联网）")
+
+# 环境变量必须在运行时读取，而不是只在 import 时读一次。
+_旧env = os.environ.pop("核语言_允许明文HTTP", None)
+_原urlopen3 = _urllib_request.urlopen
+_urllib_request.urlopen = lambda *a, **k: _坏响应()
+包管理器.允许明文HTTP = False
+try:
+    os.environ["核语言_允许明文HTTP"] = "1"
+    try:
+        包管理器.下载("http://example.invalid/x.zip", 目标文件)
+        _env放行 = False
+    except RuntimeError:
+        _env放行 = True
+finally:
+    包管理器.允许明文HTTP = _旧允许
+    _urllib_request.urlopen = _原urlopen3
+    if _旧env is None:
+        os.environ.pop("核语言_允许明文HTTP", None)
+    else:
+        os.environ["核语言_允许明文HTTP"] = _旧env
+检(_env放行, "运行时设置环境变量也能放宽 HTTP")
+
+# 初始 URL 是 HTTPS，但服务端 302 到 HTTP：也必须拒绝，不能只看开头。
+class _重定向响应:
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def geturl(self):
+        return "http://example.invalid/降级.zip"
+    def read(self, n):
+        return b""
+
+with open(目标文件, "wb") as f:
+    f.write(b"OLD4")
+_原urlopen4 = _urllib_request.urlopen
+_urllib_request.urlopen = lambda *a, **k: _重定向响应()
+try:
+    try:
+        包管理器.下载("https://example.invalid/x.zip", 目标文件)
+        _重定向报错 = False
+    except RuntimeError:
+        _重定向报错 = True
+finally:
+    _urllib_request.urlopen = _原urlopen4
+with open(目标文件, "rb") as f:
+    _重定向后 = f.read()
+检(_重定向报错, "HTTPS 被重定向到明文 HTTP 时拒绝")
+检(_重定向后 == b"OLD4", "拒绝重定向降级时不动已有目标文件")
+
+_坏校验索引 = os.path.join(包目录, "坏校验索引.json")
+with open(_坏校验索引, "w", encoding="utf-8") as f:
+    json.dump({"包": {"坏校验": {
+        "版本": "1.0",
+        "下载地址": os.path.join(包目录, "根本不需要下载.zip"),
+        "校验": "sha256:xyz",
+    }}}, f, ensure_ascii=False)
+_好, _说明 = 包管理器.装("坏校验", 索引文件=_坏校验索引)
+检(not _好 and "格式" in _说明, "校验格式不对时在下载前拒绝")
+
+_无校验索引 = os.path.join(包目录, "无校验索引.json")
+with open(_无校验索引, "w", encoding="utf-8") as f:
+    json.dump({"包": {"远程无校验": {
+        "版本": "1.0",
+        "下载地址": "https://example.invalid/x.zip",
+    }}}, f, ensure_ascii=False)
+_好, _说明 = 包管理器.装("远程无校验", 索引文件=_无校验索引)
+检(not _好 and "校验" in _说明, "远程包没有 sha256 时默认拒装")
+
+print()
 print("== zip 里套了一层同名目录时，装完不能变成 包/包/ ==")
 # 用户最常见的打包动作：右键把整个包文件夹压缩。解出来是 `工具/工具/__init__.xht`，
 # 原样搬过去会变成 库目录/工具/工具/…，导入时报「不是包」，而界面显示装好了。
@@ -641,6 +738,30 @@ import 依赖声明  # noqa: E402
 检(依赖声明.比较版本("9" * 5000, "1.0") == 1, "5000 位版本号能正常比较")
 检(依赖声明.比较版本("1.0.0", "1.0") == 0, "1.0.0 与 1.0 相同")
 检(依赖声明.比较版本("1.10", "1.9") == 1, "1.10 大于 1.9（按数字比）")
+
+print()
+print("== 配置目录被覆盖时，库目录跟到同级 ==")
+# 回归：库目录() 的文档一直写着「核工坊_配置目录 的同级」，
+# 但实现只认 APPDATA。测试/便携运行时把配置指到临时目录后，
+# 安装仍会写进真实用户目录，隔离就不完整。这里在最后单独验证，
+# 因为前面所有安装都显式设了更高优先级的 核语言_库目录。
+_旧库 = os.environ.pop("核语言_库目录", None)
+_旧配 = os.environ.get("核工坊_配置目录")
+_临时配 = tempfile.mkdtemp(prefix="核包配置_", dir=工作区)
+os.environ["核工坊_配置目录"] = _临时配
+try:
+    _期望 = os.path.join(os.path.dirname(os.path.abspath(_临时配)), "核语言库")
+    检(包管理器.库目录() == _期望,
+       "库目录 = 配置目录同级/核语言库（实际 %r，期望 %r）"
+       % (包管理器.库目录(), _期望))
+finally:
+    if _旧配 is None:
+        os.environ.pop("核工坊_配置目录", None)
+    else:
+        os.environ["核工坊_配置目录"] = _旧配
+    if _旧库 is not None:
+        os.environ["核语言_库目录"] = _旧库
+    shutil.rmtree(_临时配, ignore_errors=True)
 
 shutil.rmtree(库目录, ignore_errors=True)
 shutil.rmtree(工作区, ignore_errors=True)

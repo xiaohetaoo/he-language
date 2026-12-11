@@ -6,6 +6,10 @@
 语法检查、查找替换、语法对照表、深/浅色主题。只依赖标准库 tkinter。
 
 启动：核 工坊     或     python 核工坊.py [文件.xht]
+
+维护边界：Qt 版是主界面；这套 tkinter 版保留为无 Qt 环境的回退壳，
+不再新增界面功能，只修数据安全、崩溃和与 Qt 共用规则不一致的问题。
+避免两套完整 UI 继续各写一份、改一处漏一处。
 """
 
 import codecs
@@ -3059,7 +3063,7 @@ class 主窗口:
             return
         已填 = False
         for 条 in 项:
-            if 条.name.startswith(".") or 条.name in 界面核心.项目隐藏项:
+            if 界面核心.是项目隐藏目录(条.name):
                 continue
             try:
                 是目录 = 条.is_dir()

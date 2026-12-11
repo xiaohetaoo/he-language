@@ -107,6 +107,12 @@ def 主():
                 return
             框.resize(760, 600) if hasattr(框, "resize") else None
             框.show()
+            # **等后台扫描完成**再截图。
+            # 0.3.9 起「快速打开」的文件遍历在后台线程，
+            # `存()` 里的 processEvents 循环等不到 —— 会截到空列表。
+            等扫 = getattr(框, "等待扫描", None)
+            if 等扫 is not None:
+                等扫(5.0)
             存(框, "D1_%s" % 名, 应用)
             对话框们.append(框)
         except Exception as e:  # noqa: BLE001

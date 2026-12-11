@@ -12,6 +12,7 @@
 import os
 import sys
 import tempfile
+import threading
 
 根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 根目录)
@@ -84,6 +85,34 @@ try:
         检(_项 in 界面核心.项目隐藏项, "隐藏项包含 %s" % _项)
     检(Qt版._隐藏项 == 界面核心.项目隐藏项,
        "Qt 版隐藏项委托给共用表")
+
+    print("== 六、项目隐藏规则：带版本号的构建目录也不能漏 ==")
+    检(界面核心.是项目隐藏目录("build_v002"), "build_v002 被识别为构建目录")
+    检(界面核心.是项目隐藏目录("release_2026"), "release_2026 被识别为发布目录")
+    检(not 界面核心.是项目隐藏目录("src"), "src 不被误伤")
+    检(not 界面核心.是项目隐藏目录("版本"), "项目树仍能看到 版本/")
+    检(界面核心.是项目隐藏目录("版本", 扫描=True), "扫描入口跳过 版本/")
+    检(界面核心.是隐藏文件("_私有.xht"), "下划线开头的文件不进入快速打开")
+    检(界面核心.是隐藏文件("未定义.txt"), "项目隐藏项里的文件也不进入快速打开")
+
+    扫描根 = os.path.join(目录, "扫描根")
+    os.makedirs(os.path.join(扫描根, "src"), exist_ok=True)
+    os.makedirs(os.path.join(扫描根, "build_v002"), exist_ok=True)
+    os.makedirs(os.path.join(扫描根, "版本"), exist_ok=True)
+    for _相对 in ("src/main.xht", "build_v002/产物.xht", "版本/旧.xht", "笔记.md"):
+        with open(os.path.join(扫描根, _相对), "w", encoding="utf-8") as f:
+            f.write("核说(1)\n")
+    扫到 = 界面核心.收集项目文件(扫描根)
+    _扫到相对 = [x[0].replace("\\", "/") for x in 扫到]
+    检("src/main.xht" in _扫到相对, "扫描收进当前源码")
+    检("笔记.md" in _扫到相对, "扫描收进项目笔记")
+    检("build_v002/产物.xht" not in _扫到相对, "扫描跳过带版本号的构建目录")
+    检("版本/旧.xht" not in _扫到相对, "扫描跳过历史归档")
+    _取消事件 = threading.Event()
+    _取消事件.set()
+    检(界面核心.收集项目文件(扫描根, _取消事件) == [], "取消事件已置位时立即返回空")
+    检(界面核心.收集项目文件(os.path.join(扫描根, "不存在")) == [],
+       "根目录不存在返回空，不抛异常")
 finally:
     os.chdir(旧目录)
     import shutil
