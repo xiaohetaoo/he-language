@@ -11,6 +11,7 @@
 """
 
 import codecs
+import json
 import os
 import queue
 import subprocess
@@ -39,8 +40,20 @@ from 编辑器 import 编辑器
 这里 = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, 这里)
 
-import 静态检查  # noqa: E402
 import 核  # noqa: E402
+
+#: `静态检查` 只在 F9/检查路径用到，启动时不必加载。
+#: 首次调用再导入，并缓存模块对象，避免每次检查都走 import 锁。
+_静态检查模块 = None
+
+
+def _取静态检查():
+    global _静态检查模块
+    if _静态检查模块 is None:
+        import 静态检查
+
+        _静态检查模块 = 静态检查
+    return _静态检查模块
 
 
 from 版本查询 import 版本查询器  # noqa: E402 - 旧名字兼容调用方
@@ -121,7 +134,7 @@ _控件样式 = 工坊Qt部件._控件样式
 
 
 class 主窗(QMainWindow):
-    def __init__(self):
+    def __init__(self, 延迟项目树=False):
         super().__init__()
         self.内核 = 核
         self.配置 = 配置.读配置()
@@ -164,6 +177,10 @@ class 主窗(QMainWindow):
         self._项目可见 = True
         self._对照可见 = True
         self._运行可见 = True
+        #: 启动首屏是否把项目树扫描推迟到窗口显示之后。
+        #: 默认 False，测试/截图脚本仍能在构造完立即读树；
+        #: `启动()` 在没有文件参数时传 True，避免大项目同步扫盘挡住首屏。
+        self._项目树待装 = bool(延迟项目树)
         #: 窗口是否已经显示过一次（用于 存配置 区分「初始化未 show」
         #: 和「退出流程里先藏起来，其实已经显示过」）。
         self._已显示过 = False
@@ -194,7 +211,10 @@ class 主窗(QMainWindow):
         if 坏字段:
             QTimer.singleShot(0, lambda: self._提示坏配置(坏字段))
 
-        self.装载项目树(self.项目目录)
+        if self._项目树待装:
+            QTimer.singleShot(0, self._装项目树首屏)
+        else:
+            self.装载项目树(self.项目目录)
         self.新建()
         self._刷新标题()
         # 三个面板默认都是显示状态：竖条按钮的按下态要跟它们对齐
@@ -1986,6 +2006,16 @@ class 主窗(QMainWindow):
 
     # ================= 项目树 =================
 
+    def _装项目树首屏(self):
+        """窗口显示后再扫项目树；关闭窗口/已被显式装载时安全退出。"""
+        if not getattr(self, "_项目树待装", False):
+            return
+        self._项目树待装 = False
+        try:
+            self.装载项目树(self.项目目录)
+        except RuntimeError:
+            pass
+
     def 装载项目树(self, 目录, 记住=True):
         """装载项目树。
 
@@ -1995,6 +2025,7 @@ class 主窗(QMainWindow):
         因为那几处用户是明确要「换到这个项目」。
         """
         self.项目目录 = 目录
+        self._项目树待装 = False
         if 记住:
             self._持久项目目录 = 目录
         self.树.clear()
@@ -2726,7 +2757,7 @@ class 主窗(QMainWindow):
             # 所以先用 hasattr 挡一下，而不是靠 try 兜
             # （那样会把真 bug 也一起吞掉）。
             if self.当前 is not None and hasattr(self.当前, "取文本"):
-                定义 = 静态检查.收集定义(self.当前.取文本())
+                定义 = _取静态检查().收集定义(self.当前.取文本())
                 池 |= set(定义.keys())
         except Exception:  # noqa: BLE001 - 编辑器内部出错不该拖垮补全
             pass
@@ -4452,6 +4483,68 @@ def 装中文翻译(应用):
     return getattr(装中文翻译, "_已装", False)
 
 
+def _外部库缓存路径():
+    return os.path.join(配置.配置目录(), "外部库路径.json")
+
+
+def _读外部库缓存():
+    """读打包版上次找到的本机 site-packages。
+
+    只在 frozen 模式用；源码模式本来就能 import，不需要缓存。
+    缓存里记录 Python 主次版本，升级运行时自动作废；路径不存在也作废。
+    读不到/坏文件一律当作没缓存，继续走现场探测，不能影响启动。
+    """
+    if not getattr(sys, "frozen", False):
+        return []
+    try:
+        with open(_外部库缓存路径(), encoding="utf-8-sig") as f:
+            数据 = json.load(f)
+        if not isinstance(数据, dict):
+            return []
+        版本 = "%d.%d" % sys.version_info[:2]
+        if 数据.get("Python") != 版本:
+            return []
+        路径们 = 数据.get("路径")
+        if not isinstance(路径们, list):
+            return []
+        结果 = []
+        for 路径 in 路径们:
+            if (isinstance(路径, str) and os.path.isdir(路径)
+                    and 路径 not in 结果):
+                结果.append(路径)
+        return 结果
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _写外部库缓存(路径们):
+    """原子写外部库缓存；失败只当没缓存，绝不让启动失败。"""
+    if not getattr(sys, "frozen", False) or not 路径们:
+        return
+    临时 = None
+    try:
+        目录 = 配置.配置目录()
+        os.makedirs(目录, exist_ok=True)
+        文件号, 临时 = tempfile.mkstemp(
+            prefix=".外部库路径.", suffix=".tmp", dir=目录,
+        )
+        with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
+            json.dump({
+                "Python": "%d.%d" % sys.version_info[:2],
+                "路径": list(路径们),
+            }, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(临时, _外部库缓存路径())
+        临时 = None
+    except (OSError, ValueError, TypeError):
+        if 临时 is not None:
+            try:
+                os.remove(临时)
+            except OSError:
+                pass
+
+
 def _找本机site包():
     """找本机 Python 的 site-packages → [路径, …]。
 
@@ -4461,7 +4554,13 @@ def _找本机site包():
     2. 常见安装路径
 
     拿不到就返回空 —— 这条是**锦上添花**，不能因为它让界面起不来。
+
+    打包版优先读上次的缓存：现场探测要起 `py -3 -c ...` 子进程，
+    在冷启动时是最容易被杀毒软件拖慢的一步。
     """
+    缓存 = _读外部库缓存()
+    if 缓存:
+        return 缓存
     出 = []
 
     def 加(路径):
@@ -4504,6 +4603,8 @@ def _找本机site包():
         os.environ.get("APPDATA", ""), "Python", 版, "site-packages"))
     for 路径 in 候选们:
         加(路径)
+    if 出:
+        _写外部库缓存(出)
     return 出
 
 
@@ -4541,12 +4642,14 @@ def 启动(参数=None):
     应用 = QApplication.instance() or QApplication(sys.argv)
     应用.setApplicationName("核工坊")
     装中文翻译(应用)
-    窗 = 主窗()
     # 双击 .xht 文件时，系统会把路径作为参数传进来，直接打开它。
     # **所有**文件参数都要开：以前开完第一个就 break，
     # 选中三个文件「打开方式 → 核工坊」只出来一个，另两个悄悄没了。
     # 目录参数当作项目目录（和拖放同一个口径）。
-    参数 = 参数 if 参数 is not None else sys.argv[1:]
+    参数 = list(参数 if 参数 is not None else sys.argv[1:])
+    # 没有文件/目录参数时，先把空窗显示出来，项目树扫描排到事件循环里；
+    # 有参数时必须同步装树，后面的 打开()/装载项目树() 才能立刻找到根。
+    窗 = 主窗(延迟项目树=not bool(参数))
     开过 = False
     for 项 in 参数:
         try:

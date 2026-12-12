@@ -243,6 +243,16 @@ print("== 七、初始化阶段（窗口还没 show）存配置不能把最大�
 新窗.close()
 彻底销毁(新窗)
 
+print("== 七·五、启动首屏把项目树扫描延后到事件循环，但不能丢树 ==")
+延迟窗 = 核工坊Qt.主窗(延迟项目树=True)
+检(延迟窗.树.topLevelItemCount() == 0,
+   "构造完还没扫树（实际 %d 项）" % 延迟窗.树.topLevelItemCount())
+应用.processEvents()
+检(延迟窗.树.topLevelItemCount() >= 1,
+   "事件循环起来后项目树补上了（实际 %d 项）" % 延迟窗.树.topLevelItemCount())
+延迟窗.close()
+彻底销毁(延迟窗)
+
 print("== 八、用户用记事本存成 GBK 的未定义清单也能读 ==")
 # 清单是给用户手工编辑的；中文 Windows 记事本「ANSI」= GBK。
 # 旧实现写死 utf-8，读这种文件直接 UnicodeDecodeError（只 catch 了 OSError），

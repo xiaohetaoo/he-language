@@ -20,14 +20,34 @@
 
 用法：python 测试/查外部库.py
 """
+import atexit
 import os
+import shutil
 import sys
+import sysconfig
+import tempfile
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 根目录 = os.path.dirname(这里)
 sys.path.insert(0, 根目录)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# 这条测试会模拟 frozen 模式，缓存路径会走配置目录；
+# 不隔离的话会把「外部库路径.json」写进真实 APPDATA。
+_旧配置 = os.environ.get("核工坊_配置目录")
+_临时配置 = tempfile.mkdtemp(prefix="核外部库配置_")
+os.environ["核工坊_配置目录"] = _临时配置
+
+
+def _清理外部库测试配置():
+    if _旧配置 is None:
+        os.environ.pop("核工坊_配置目录", None)
+    else:
+        os.environ["核工坊_配置目录"] = _旧配置
+    shutil.rmtree(_临时配置, ignore_errors=True)
+
+
+atexit.register(_清理外部库测试配置)
 
 问题 = []
 
@@ -50,6 +70,26 @@ for 路径 in 找[:3]:
     检(os.path.isdir(路径), "找到的路径真实存在：%s" % 路径)
 检(all(os.path.isdir(p) for p in 找), "所有返回的路径都存在")
 
+print("--- 一·五、外部库路径缓存能省掉启动探测 ---")
+# 缓存只在 frozen 模式启用；这里模拟一次，确认写入后能原样读回。
+# 真实启动时它直接跳过 `py -3 -c ...`，但路径仍然必须是存在的目录。
+_缓存包 = sysconfig.get_paths()["purelib"]
+系统冻结 = getattr(sys, "frozen", False)
+sys.frozen = True
+try:
+    核工坊Qt._写外部库缓存([_缓存包])
+    _读回 = 核工坊Qt._读外部库缓存()
+finally:
+    if 系统冻结:
+        sys.frozen = True
+    else:
+        try:
+            del sys.frozen
+        except AttributeError:
+            pass
+检(_读回 == [os.path.abspath(_缓存包)],
+   "缓存写进去后能读回（实际 %r）" % (_读回,))
+
 print("--- 二、源码模式不该动 sys.path ---")
 检(not getattr(sys, "frozen", False), "当前不是打包版（前提）")
 _前 = list(sys.path)
@@ -58,8 +98,6 @@ _得 = 核工坊Qt._装外部site包()
 检(sys.path == _前, "源码模式没改动 sys.path")
 
 print("--- 三、模拟打包版：真能挂上并 import ---")
-import sysconfig  # noqa: E402
-
 本机包 = sysconfig.get_paths()["purelib"]
 # 挑一个只在本机 site-packages 里的库
 试库 = None

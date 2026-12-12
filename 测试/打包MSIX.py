@@ -10,10 +10,10 @@ MSIX 是 Windows 原生的应用包格式，任何 exe 都能装进去，所以�
 
 为什么用 onedir 而不是 onefile
 ------------------------------
-`dist/核工坊Qt.exe` 是 PyInstaller **onefile** 产物（112 MB）——
-每次启动都要把 112 MB 解压到 `%TEMP%`，实测启动要 3~5 秒。
-MSIX 本身就是安装包形态，不需要 onefile 的自解压；
-用 **onedir**（`dist/核工坊Qt/`，2660 个文件 / 283 MB）启动快得多。
+早先 `dist/核工坊Qt.exe` 是 PyInstaller **onefile** 产物（112 MB）——
+每次启动都要把 112 MB 解压到 `%TEMP%`，实测启动要 3~5 秒；
+现在默认打包已经是 **onedir**（`dist/核工坊Qt/`，启动快），
+MSIX 直接复用这份文件夹即可；单文件只在 `--单文件` 兼容路径下生成。
 
 MSIX 会压缩，最终包大约 110~130 MB。
 

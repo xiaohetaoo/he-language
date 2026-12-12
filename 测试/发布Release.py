@@ -389,7 +389,12 @@ def 主():
     # dist 里可回退，但不再作为发布物 —— 两个 exe 一起发会让用户不知道该下哪个。
     exe = os.path.join(根目录, "dist", "核工坊Qt.exe")
     if not os.path.exists(exe):
-        print("找不到 %s —— 先执行 python 测试/打包Qt.py 生成 exe。" % exe)
+        目录产物 = os.path.join(根目录, "dist", "核工坊Qt", "核工坊Qt.exe")
+        if os.path.exists(目录产物):
+            print("只找到文件夹形式的 %s —— 发布单文件请先执行\n"
+                  "python 测试/打包Qt.py --单文件" % 目录产物)
+        else:
+            print("找不到 %s —— 先执行 python 测试/打包Qt.py --单文件 生成 exe。" % exe)
         return 1
     # 附件名必须是纯 ASCII：GitHub 会把非 ASCII 文件名解析成 default.exe
     # （以前上传「核工坊.exe」就出现过这个情况）。命名沿用既有约定。

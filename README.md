@@ -521,12 +521,13 @@ PyCharm 新 UI 风格，**PySide6（Qt）** 实现：自绘顶栏与窗口按钮
 
 ```
 pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pyinstaller PySide6
-python 测试/打包Qt.py          # Qt 版（主推），单文件约 105 MB
-python 测试/打包Qt.py --目录    # 文件夹形式，启动更快
+python 测试/打包Qt.py          # Qt 版默认文件夹形式，启动快
+python 测试/打包Qt.py --单文件  # 单文件，约 105 MB（兼容旧分发）
 python 测试/打包.py            # tkinter 旧版，约 30 MB（回退用）
 ```
 
-产物在 `dist/核工坊Qt.exe`（Qt 版）或 `dist/核工坊.exe`（tkinter 版）。
+Qt 版产物默认在 `dist/核工坊Qt/核工坊Qt.exe`；加 `--单文件` 才生成
+`dist/核工坊Qt.exe`。tkinter 旧版仍是 `dist/核工坊.exe`。
 **打包版内置内核**：运行用户程序时调用 exe 自身，目标机器无需安装 Python。
 
 打包脚本会**先跑一遍全量回归**，不过就不打包；出包后还会让 exe 跑一次
@@ -538,8 +539,8 @@ python 测试/打包.py            # tkinter 旧版，约 30 MB（回退用）
 ## 自测
 
 ```
-python 测试/跑全部.py      # 全量回归：52 项测试集（推荐，打包前会自动跑）
-python 测试/跑全部.py --快 # 快速核心回归：12 项，日常改动用
+python 测试/跑全部.py      # 全量回归：53 项测试集（推荐，打包前会自动跑）
+python 测试/跑全部.py --快 # 快速核心回归：13 项，日常改动用
 python 测试/自测.py        # 内核自测
 python 测试/自测Qt.py      # Qt 界面功能自测
 ```
