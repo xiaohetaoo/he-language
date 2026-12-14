@@ -481,7 +481,12 @@ class 主窗(QMainWindow):
         self.运行框 = self._建运行窗()
         self.分栏.addWidget(self.运行框)
         self.分栏.setSizes([640, 200])
-        self.分栏.setStretchFactor(0, 1)
+        # 编辑器 : 控制台 ≈ 3 : 1。只给编辑器设拉伸因子时，窗口变矮
+        # 会先把编辑器压到最小、控制台仍保持 200px（1000×480 实测
+        # 编辑器只剩 204px）。两边都设因子，控制台会按比例一起收缩，
+        # 到它自己的 120px 下限为止。
+        self.分栏.setStretchFactor(0, 3)
+        self.分栏.setStretchFactor(1, 1)
 
         主体布局.addWidget(self.分栏, 1)
         外层.addWidget(主体行, 1)
@@ -491,6 +496,24 @@ class 主窗(QMainWindow):
         # 打开鼠标跟踪，由 event() 在边缘交给系统原生缩放。
         self.setMouseTracking(True)
         外框.setMouseTracking(True)
+
+    def _取面板图标(self, 形状, 键="次要文本"):
+        """面板头的小图标；颜色跟主题走，换主题时由 _刷新面板图标() 重画。
+
+        以前三个面板头各自写死 #6F737A，深浅主题都不变色。深色面板底
+        #2B2D30 上这颗灰只有 3.5:1，刚过非文本线；浅色主题又显得偏淡。
+        现在统一用「次要文本」，和项目树里的文件图标同一档。
+        """
+        标 = QLabel()
+        标.setFixedSize(16, 16)
+        标.setPixmap(画图标(形状, self.主题.get(键, self.主题["次要文本"]), 16))
+        self._面板头图标 = getattr(self, "_面板头图标", [])
+        self._面板头图标.append((标, 形状, 键))
+        return 标
+
+    def _刷新面板图标(self):
+        for 标, 形状, 键 in getattr(self, "_面板头图标", []):
+            标.setPixmap(画图标(形状, self.主题.get(键, self.主题["次要文本"]), 16))
 
     def _建项目树(self):
         框 = QWidget()
@@ -512,9 +535,7 @@ class 主窗(QMainWindow):
         收起.mousePressEvent = lambda e: self.收起项目树()
         头布局.addWidget(收起)
         # **图标 + 名称**（PyCharm New UI 的工具窗口标题都带图标）
-        项目图标 = QLabel()
-        项目图标.setPixmap(画图标("文件夹", "#6F737A"))
-        项目图标.setFixedSize(16, 16)
+        项目图标 = self._取面板图标("文件夹")
         头布局.addWidget(项目图标)
         标 = QLabel("项目")
         标.setObjectName("crumb")
@@ -662,9 +683,7 @@ class 主窗(QMainWindow):
         头布局.setContentsMargins(主题.内边距, 0, 主题.内边距, 0)
         头布局.setSpacing(主题.间距_紧)
         # **图标 + 名称**（与「项目」「运行」两个面板头保持一致）
-        对照图标 = QLabel()
-        对照图标.setPixmap(画图标("列表", "#6F737A"))
-        对照图标.setFixedSize(16, 16)
+        对照图标 = self._取面板图标("列表")
         头布局.addWidget(对照图标)
         标 = QLabel("语法对照表")
         头布局.addWidget(标)
@@ -754,9 +773,7 @@ class 主窗(QMainWindow):
         # **图标 + 名称**（PyCharm New UI 的工具窗口标题就是这样）。
         # 以前只有纯文字「运行」，和右侧的「语法对照表」一样 —
         # 工具窗口标题在 PyCharm 里都带图标，一眼能认出是哪个窗口。
-        运行图标 = QLabel()
-        运行图标.setPixmap(画图标("终端", "#6F737A"))
-        运行图标.setFixedSize(16, 16)
+        运行图标 = self._取面板图标("终端")
         头布局.addWidget(运行图标)
 
         self.运行标题 = QLabel("运行")
@@ -796,6 +813,9 @@ class 主窗(QMainWindow):
         self.控制台.setObjectName("console")
         self.控制台.setReadOnly(True)
         self.控制台.setMaximumBlockCount(6000)
+        # 空控制台不要只是一整块空白：首次打开时给一句“输出会出现在这里”，
+        # 用户不用猜这块黑/白区域是干什么的；一有输出占位提示自然消失。
+        self.控制台.setPlaceholderText("运行程序后，输出会显示在这里")
         布局.addWidget(self.控制台, 1)
 
         输入行 = QWidget()
@@ -1245,7 +1265,10 @@ class 主窗(QMainWindow):
             子目录[:] = [
                 d for d in 子目录
                 # 项目树仍显示 `版本/`；扫描入口用 扫描=True 额外跳过它。
+                # 目录联接/符号链接一律不进：Windows 的联结在 os.walk
+                # 看来是普通目录，会扫到项目外甚至无限递归。
                 if not 界面核心.是项目隐藏目录(d, 扫描=True)
+                and not 界面核心.是链接或目录联接(os.path.join(目录, d))
             ]
             for 名 in 文件:
                 # 与项目树共用隐藏清单：`工坊配置.json`、`未定义.txt`
@@ -1259,6 +1282,8 @@ class 主窗(QMainWindow):
                 if not 名.lower().endswith(可打开后缀):
                     continue
                 全 = os.path.join(目录, 名)
+                if 界面核心.是链接或目录联接(全):
+                    continue
                 # **用内核的编码探测，不要用 errors="replace" 假装读到了**（P1-13）。
                 # 以前固定 `encoding="utf-8", errors="replace"`：
                 # GBK 编码的文件里写「苹果 = 1」，读出来是乱码，搜「苹果」
@@ -2029,13 +2054,14 @@ class 主窗(QMainWindow):
         if 记住:
             self._持久项目目录 = 目录
         self.树.clear()
-        from PySide6.QtWidgets import QFileIconProvider
-
-        提供 = QFileIconProvider()
         根 = QTreeWidgetItem(self.树, [os.path.basename(目录) or 目录])
-        根.setIcon(0, 提供.icon(QFileIconProvider.Folder))
+        根.setIcon(0, self._取文件夹图标())
         根.setExpanded(True)
         根.setData(0, Qt.UserRole, 目录)
+        # 记住「这一项是目录还是文件」：项目目录被删/改名后，
+        # `os.path.isdir(路径)` 会返回 False，换主题时不能把根节点
+        # 误判成文件、把蓝色文件夹图标换成灰色文档图标。
+        根.setData(0, Qt.UserRole + 2, "目录")
         self._填目录(根, 目录)
         名 = os.path.basename(目录) or 目录
         设全 = getattr(self.项目路径标签, "设全文", None)
@@ -2057,11 +2083,68 @@ class 主窗(QMainWindow):
         # 启动时也会被调用，同步读 git 会拖慢窗口显示。
         QTimer.singleShot(0, self.刷新版本状态)
 
+    def _取文件图标(self):
+        """项目树里的文件图标：缓存一份，换主题时按新颜色重建。"""
+        缓 = getattr(self, "_文件图标缓存", None)
+        if 缓 is None:
+            缓 = QIcon(画图标("文件", self.主题["次要文本"], 16))
+            self._文件图标缓存 = 缓
+        return 缓
+
+    def _取文件夹图标(self):
+        """项目树里的文件夹图标。
+
+        用自绘的文件夹而不是 QFileIconProvider：系统图标在浅色主题下
+        是一张带渐变的高光蓝图，和旁边自绘的灰色文件图标、面板头图标
+        不是一套；深色/浅色切换时也不受我们控制。现在文件夹取主题的
+        「图标项目」色，形状和面板头的文件夹图标一致，两种主题都清楚。
+        """
+        缓 = getattr(self, "_文件夹图标缓存", None)
+        if 缓 is None:
+            缓 = QIcon(画图标("文件夹", self.主题["图标项目"], 16))
+            self._文件夹图标缓存 = 缓
+        return 缓
+
+    def _刷新项目树图标(self):
+        """换主题后重画**已经在树里**的文件夹/文件图标。
+
+        `_填目录` 只在建项时 setIcon；如果只改缓存不遍历，切主题后
+        旧图标还带着上一套颜色。这里优先用建项时记下的类型，
+        路径还在时再按磁盘兜底；读不了路径的项保持原样。
+        """
+        树 = getattr(self, "树", None)
+        if 树 is None:
+            return
+        try:
+            文件图标 = self._取文件图标()
+            文件夹图标 = self._取文件夹图标()
+        except RuntimeError:
+            return
+        栈 = [树.topLevelItem(i) for i in range(树.topLevelItemCount())]
+        while 栈:
+            项 = 栈.pop()
+            路径 = 项.data(0, Qt.UserRole)
+            # 优先用建项时记下的类型。项目目录被删/改名后 `路径` 还在，
+            # 但 `os.path.isdir(路径)` 已经是 False —— 只看磁盘会把根节点
+            # 和失联的文件夹都误判成文件，换主题后图标从蓝色文件夹变成
+            # 灰色文档（浅色主题下尤其像“图标丢了”）。
+            类型 = 项.data(0, Qt.UserRole + 2)
+            try:
+                if 类型 == "目录":
+                    项.setIcon(0, 文件夹图标)
+                elif 类型 == "文件":
+                    项.setIcon(0, 文件图标)
+                elif 路径:
+                    if os.path.isdir(路径):
+                        项.setIcon(0, 文件夹图标)
+                    else:
+                        项.setIcon(0, 文件图标)
+            except OSError:
+                pass
+            for i in range(项.childCount()):
+                栈.append(项.child(i))
+
     def _填目录(self, 节点, 目录):
-        from PySide6.QtWidgets import QFileIconProvider
-
-        提供 = QFileIconProvider()
-
         def 目录项键(条):
             # 断链/权限异常的 DirEntry，is_dir() 可能抛 OSError；排序键抛异常
             # 会把整个目录都显示不出来。保守当文件处理，后面按后缀决定是否显示。
@@ -2094,14 +2177,20 @@ class 主窗(QMainWindow):
         for 条 in 项:
             if 界面核心.是项目隐藏目录(条.name):
                 continue
+            # 目录联接/符号链接不列进项目树：Windows 的联结在 is_dir() 里
+            # 仍返回 True，点开就会展开到项目外；指向项目自己的联接还会
+            # 让树无限嵌套。文件链接同理，避免双击打开到项目外。
+            if 界面核心.是链接或目录联接(条.path):
+                continue
             try:
                 是目录 = 条.is_dir()
             except OSError:
                 是目录 = False
             if 是目录:
                 子 = QTreeWidgetItem(节点, [条.name])
-                子.setIcon(0, 提供.icon(QFileIconProvider.Folder))
+                子.setIcon(0, self._取文件夹图标())
                 子.setData(0, Qt.UserRole, 条.path)
+                子.setData(0, Qt.UserRole + 2, "目录")
                 # 占位项要打标记：它是「还没加载」的意思，不是真的有个文件叫 …
                 占 = QTreeWidgetItem(子, ["…"])
                 占.setData(0, Qt.UserRole + 1, "占位")
@@ -2110,8 +2199,11 @@ class 主窗(QMainWindow):
                 # 后缀比较按小写：Windows 上 a.XHT 与 a.xht 是同一个文件，
                 # 拖放那边一直是 lower，这里若区分大小写，树上就看不到它。
                 子 = QTreeWidgetItem(节点, [条.name])
-                子.setIcon(0, 提供.icon(QFileIconProvider.File))
+                # 系统文件图标在浅色主题下是白页，白底几乎看不见；
+                # 统一画成随主题色的文档图标，两种主题都清楚。
+                子.setIcon(0, self._取文件图标())
                 子.setData(0, Qt.UserRole, 条.path)
+                子.setData(0, Qt.UserRole + 2, "文件")
                 有内容 = True
         # 空目录给一句说明。
         # 以前这里什么都不放：用户设了一个空文件夹当项目，
@@ -3435,6 +3527,12 @@ class 主窗(QMainWindow):
         self._套样式()
         self._应用窗口外观()
         self._刷新图标()
+        self._刷新面板图标()
+        # 项目树的文件夹/文件图标都是按上一套主题色画的位图，必须重建并
+        # 回填已建项，否则切到浅色后浅灰图标留在白底上，等于消失。
+        self._文件图标缓存 = None
+        self._文件夹图标缓存 = None
+        self._刷新项目树图标()
         for d in self.文档集:
             d.换主题()
         self._填对照表()

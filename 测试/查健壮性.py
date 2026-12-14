@@ -38,6 +38,7 @@ import 编辑器  # noqa: E402
 import 核工坊Qt  # noqa: E402
 import 查找对话框  # noqa: E402
 import 版本控制窗口  # noqa: E402
+import 主题  # noqa: E402
 
 窗 = 核工坊Qt.主窗()
 坏 = []
@@ -477,6 +478,22 @@ with open(_撞名, encoding="utf-8") as _f:
 with open(_撞临时, encoding="utf-8") as _f:
     检(_f.read().startswith("这是用户自己的文件"),
        "用户同名临时文件没有被截断")
+# 符号链接保存：写到真实目标，不能把链接本身替换成普通文件。
+# （Windows 默认策略下建文件符号链接要额外权限，建不了就跳过。）
+_链目标 = os.path.join(目录, "链接目标.xht")
+with open(_链目标, "w", encoding="utf-8") as _f:
+    _f.write("旧内容\n")
+_链 = os.path.join(目录, "链接.xht")
+try:
+    os.symlink(_链目标, _链)
+except OSError:
+    print("  -- 当前系统建不了文件符号链接，跳过链接保存用例")
+else:
+    _好, _实, _换, _错 = 核.写源码文件(_链, "核说(链接)\n")
+    检(_好, "通过符号链接保存成功（%r）" % (_错,))
+    检(os.path.islink(_链), "符号链接本身还在（没有被替换成普通文件）")
+    with open(_链目标, encoding="utf-8") as _f:
+        检("核说(链接)" in _f.read(), "内容写进了链接指向的真实文件")
 # 空路径：open("") 抛的是 ValueError，调用方都按 OSError 兜，会整段漏出去。
 _好, _实, _换, _错 = 核.写源码文件("", "x")
 检(_好 is False and "没有给文件名" in _错, "空路径保存给一句中文", _错)
@@ -749,6 +766,18 @@ _设.show()
 _设.取消()
 _设.deleteLater()
 
+import 帮助窗口  # noqa: E402
+_关 = 帮助窗口.关于对话框(窗, 核.版本)
+_关.show()
+应用.processEvents()
+检(_关.sizeHint().height() <= _关.height(),
+   "关于窗口：内容高度装得下（hint %d ≤ %d）"
+   % (_关.sizeHint().height(), _关.height()))
+检(_关.height() <= 260, "关于窗口不再在链接下面留一大块空白（%d）"
+   % _关.height())
+_关.close()
+_关.deleteLater()
+
 _查 = 查找对话框.查找对话框(窗, 窗.当前)
 _查.show()
 应用.processEvents()
@@ -801,6 +830,139 @@ _QTest.keyClick(窗.输入框, _Qt.Key_Tab)
 _空候选, _空补 = 窗.补全()
 检(_空候选 == [] and not _空补, "空行 Tab 不刷候选")
 窗.输入框.clear()
+
+print()
+print("--- 换主题：项目树文件图标跟着重画 ---")
+# 回归：文件图标是按主题色画的位图。只改缓存不遍历已建项的话，
+# 深色切浅色后图标仍是浅灰，留在白底上几乎看不见。
+def _首个不透明色(_图):
+    for _y in range(_图.height()):
+        for _x in range(_图.width()):
+            _色 = _图.pixelColor(_x, _y)
+            if _色.alpha() > 100:
+                return _色.name()
+    return None
+
+_原主题 = 窗.主题名
+_树项 = None
+_根 = 窗.树.topLevelItem(0) if 窗.树.topLevelItemCount() else None
+if _根 is not None:
+    for _i in range(_根.childCount()):
+        _项 = _根.child(_i)
+        _路径 = _项.data(0, Qt.UserRole)
+        if _路径 and not os.path.isdir(_路径):
+            _树项 = _项
+            break
+窗.换主题("深色")
+应用.processEvents()
+_深图 = 窗._取文件图标().pixmap(16, 16).toImage()
+_深色 = _首个不透明色(_深图)
+_根深色 = _首个不透明色(_根.icon(0).pixmap(16, 16).toImage()) if _根 is not None else None
+窗.换主题("浅色")
+应用.processEvents()
+_浅图 = 窗._取文件图标().pixmap(16, 16).toImage()
+_浅色 = _首个不透明色(_浅图)
+检(_深色 != _浅色, "深/浅主题的文件图标颜色不同", "%r / %r" % (_深色, _浅色))
+if _根 is not None:
+    _根浅色 = _首个不透明色(_根.icon(0).pixmap(16, 16).toImage())
+    检(_根深色 != _根浅色, "文件夹图标也跟着换主题色", "%r / %r" % (_根深色, _根浅色))
+if _树项 is not None:
+    _树浅色 = _首个不透明色(_树项.icon(0).pixmap(16, 16).toImage())
+    检(_树浅色 == _浅色, "已建树项也跟着换成浅色图标", repr(_树浅色))
+if _根 is not None:
+    _根路径 = _根.data(0, Qt.UserRole)
+    检(_根.data(0, Qt.UserRole + 2) == "目录",
+       "项目树根节点记住自己是目录")
+    # 项目目录被删/改名后 isdir() 变 False；此时换主题不能把根节点的
+    # 文件夹图标误刷成文件图标（浅色下会像“图标丢了”）。
+    _根.setData(0, Qt.UserRole, _根路径 + "\\__失联目录__")
+    窗._刷新项目树图标()
+    _失联色 = _首个不透明色(_根.icon(0).pixmap(16, 16).toImage())
+    _夹色 = _首个不透明色(窗._取文件夹图标().pixmap(16, 16).toImage())
+    检(_失联色 == _夹色, "目录失联时仍保留文件夹图标",
+       "%r / %r" % (_失联色, _夹色))
+    _根.setData(0, Qt.UserRole, _根路径)
+    窗._刷新项目树图标()
+窗.换主题(_原主题)
+
+print()
+print("--- 标签栏关闭按钮：素材在、按钮真存在 ---")
+# 回归：QSS 的 data: URI 在 Qt 里根本画不出图片，关闭按钮几何存在却完全透明；
+# 改成 素材/关闭_*.svg 的本地文件后才可见。这里守住素材和样式引用。
+for _色系 in ("深", "浅"):
+    for _后缀 in ("", "_悬停"):
+        _图标 = os.path.join(主题.这里, "素材", "关闭_%s%s.svg" % (_色系, _后缀))
+        检(os.path.isfile(_图标), "关闭图标素材存在：%s" % os.path.basename(_图标))
+_样式深 = 主题.生成样式(主题.深色, 12, "Consolas")
+_样式浅 = 主题.生成样式(主题.浅色, 12, "Consolas")
+检("关闭_深.svg" in _样式深 and "关闭_深_悬停.svg" in _样式深,
+   "深色样式引用本地关闭图标")
+检("关闭_浅.svg" in _样式浅 and "关闭_浅_悬停.svg" in _样式浅,
+   "浅色样式引用本地关闭图标")
+if 窗.标签栏.count():
+    _关钮 = 窗.标签栏.tabButton(0, 窗.标签栏.ButtonPosition.RightSide)
+    检(_关钮 is not None and _关钮.width() > 0 and _关钮.height() > 0,
+       "标签关闭按钮有实际可点区域", repr(_关钮))
+
+print()
+print("--- 编辑器原生占位透明：只留自定义覆盖层 ---")
+# 回归：QPlainTextEdit 会自己画 placeholderText；40px 正文下它折成两行大字，
+# 和 13px 的自定义占位叠成两套提示。样式只让 #editor 的原生占位透明。
+_编辑 = 窗.当前 if getattr(窗, "当前", None) is not None else 编辑器.编辑器(窗)
+检(_编辑.objectName() == "editor", "编辑器对象名是 editor")
+检("QPlainTextEdit#editor" in _样式深
+   and "placeholder-text-color: transparent" in _样式深,
+   "深色样式关闭编辑器原生占位")
+检("QPlainTextEdit#editor" in _样式浅
+   and "placeholder-text-color: transparent" in _样式浅,
+   "浅色样式关闭编辑器原生占位")
+
+print()
+print("--- 项目树不跟随目录联接 ---")
+# 回归：Windows 的 junction 在 os.scandir 里仍像普通目录，项目树如果
+# 只看 is_dir()，点开就会展开到项目外；指向项目自己的联接还会无限嵌套。
+import subprocess  # noqa: E402
+import shutil  # noqa: E402
+
+_链接根 = tempfile.mkdtemp(prefix="树链接_")
+_链接目标 = os.path.join(_链接根, "目标")
+_链接项目 = os.path.join(_链接根, "项目")
+os.makedirs(_链接目标, exist_ok=True)
+os.makedirs(_链接项目, exist_ok=True)
+with open(os.path.join(_链接目标, "外部.xht"), "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+with open(os.path.join(_链接项目, "真文件.xht"), "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+_链接 = os.path.join(_链接项目, "链接")
+if sys.platform == "win32":
+    _r = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", _链接, _链接目标],
+        capture_output=True, text=True)
+    _建成 = _r.returncode == 0
+else:
+    try:
+        os.symlink(_链接目标, _链接, target_is_directory=True)
+        _建成 = True
+    except OSError:
+        _建成 = False
+if _建成:
+    _链接窗 = 核工坊Qt.主窗()
+    try:
+        _链接窗.装载项目树(_链接项目, 记住=False)
+        _顶 = _链接窗.树.topLevelItem(0)
+        _名们 = [_顶.child(i).text(0) for i in range(_顶.childCount())] if _顶 else []
+        检("链接" not in _名们, "项目树不显示目录联接", repr(_名们))
+        检("真文件.xht" in _名们, "真实文件仍显示", repr(_名们))
+    finally:
+        _链接窗.close()
+        彻底销毁(_链接窗)
+    try:
+        os.rmdir(_链接)
+    except OSError:
+        pass
+else:
+    print("  -- 当前系统建不了目录联接，跳过")
+shutil.rmtree(_链接根, ignore_errors=True)
 
 print()
 print("健壮性：%d 处问题" % len(坏))

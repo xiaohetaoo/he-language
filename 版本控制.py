@@ -377,6 +377,26 @@ def _未跟踪内容(目录, 相对路径, 上限=None):
     if 上限 is None:
         上限 = diff行数上限
     全 = os.path.join(目录, 相对路径)
+    # 状态列表理论上只来自 git，但 取差异() 是公开函数，调用方也可能把
+    # 手写的相对路径传进来。先确认最终文件仍在仓库内，并且不是符号链接：
+    # 否则一个 `../密钥.txt` 或仓库内指向仓库外的 link 就会被当成未跟踪
+    # 文件读进 diff，泄露仓库以外的内容。
+    #
+    # 用 realpath 而不是 abspath：abspath 只压平 `..`，不会解析路径中间
+    # 的符号链接/目录联接。仓库里放一个 `链接 -> C:\Windows` 目录时，
+    # `链接/win.ini` 的 abspath 仍在仓库前缀下，打开却读到仓库外。
+    根 = os.path.realpath(目录)
+    全绝对 = os.path.realpath(全)
+    try:
+        if os.path.commonpath(
+                [os.path.normcase(根), os.path.normcase(全绝对)]
+        ) != os.path.normcase(根):
+            return None
+    except ValueError:
+        return None
+    if os.path.islink(全绝对):
+        return None
+    全 = 全绝对
     if not os.path.isfile(全):
         return None
     码, _出 = _跑(目录, ["ls-files", "--error-unmatch", "--", 相对路径])

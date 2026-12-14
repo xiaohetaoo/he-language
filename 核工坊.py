@@ -3065,6 +3065,10 @@ class 主窗口:
         for 条 in 项:
             if 界面核心.是项目隐藏目录(条.name):
                 continue
+            # 与 Qt 版一致：目录联接/符号链接不进项目树，避免展开到项目外
+            # 或沿自指联接无限嵌套。
+            if 界面核心.是链接或目录联接(条.path):
+                continue
             try:
                 是目录 = 条.is_dir()
             except OSError:

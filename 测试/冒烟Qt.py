@@ -10,6 +10,9 @@ import traceback
 sys.path.insert(0, 这里)
 sys.argv = [sys.argv[0]]
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+# 冒烟会真的建主窗；默认离屏，跑回归时别把窗口弹到前台。
+# 要肉眼观察真实窗口：先设 QT_QPA_PLATFORM=windows 再跑。
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication

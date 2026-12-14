@@ -60,6 +60,21 @@ def _自检(输出目录):
     应用 = QApplication([])
     窗 = 核工坊Qt.主窗()
     窗.show()
+
+    def _样式里的svg数():
+        """当前主题的 QSS 里引用了几个 .svg。正常是 4（深/浅 × 悬停）。
+
+        为什么不用 `'关闭图标' in 样式`：那样只看字符串，不看路径对不对。
+        数 `.svg` 的 url() 能确认真拼进了 QSS。
+        """
+        try:
+            import 主题 as _主题
+            样式 = _主题.生成样式(窗.主题, 窗.字号,
+                                 getattr(窗, "等宽字体名", None))
+            return 样式.count(".svg")
+        except Exception:  # noqa: BLE001 - 自检不能因为它整个挂
+            return 0
+
     import time as _t
     截止 = _t.time() + 3.0
     while _t.time() < 截止:
@@ -77,6 +92,21 @@ def _自检(输出目录):
         '顶行有设置': any('设置' in c.toolTip() for c in 窗.顶行.findChildren(_QLabel)),
         '标签数': 窗.标签栏.count(),
         '图标存在': os.path.exists(os.path.join(基, '素材', '核图标.ico')),
+        # **界面素材（SVG）也必须齐**。
+        #
+        # 0.3.9 起标签栏关闭按钮改用 `素材/关闭_{深,浅}[_悬停].svg`，
+        # 由 `主题.生成样式()` 拼成 QSS 的 `image: url(...)`。
+        # 缺了不会报错，只是关闭 X **画不出来**（空白）。
+        #
+        # 以前自检只验 `核图标.ico`，所以「包缺 SVG」能顺利通过自检 ——
+        # 用户装完发现标签关不掉（看不到 X）。这里补上，缺了当场失败。
+        '界面素材齐全': all(
+            os.path.exists(os.path.join(基, '素材', _名))
+            for _名 in ('关闭_深.svg', '关闭_浅.svg',
+                        '关闭_深_悬停.svg', '关闭_浅_悬停.svg')),
+        # 再让主题真解析一次：QSS 里确实有 4 个 .svg 的 url()。
+        # 路径拼错（比如反斜杠被 QSS 吃掉）在这条就能暴露。
+        '主题引用关闭图标': _样式里的svg数(),
         '对照表行数': len(窗.对照.toPlainText().splitlines()),
         '启动字号': 窗.字号,
     }

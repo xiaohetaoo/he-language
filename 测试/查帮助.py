@@ -191,10 +191,14 @@ try:
         returncode = 0
         stdout = "v0.3.7|2026-12-06T00:00:00+08:00\n"
 
-    with _mock.patch("subprocess.run", return_value=_假结果()):
+    with _mock.patch("版本控制.找git", return_value="git"), _mock.patch(
+            "subprocess.run", return_value=_假结果()):
         _标签 = 帮助窗口._git标签(_版本临时)
     检("git tag 版本也保留 v 前缀", [x[0] for x in _标签] == ["v0.3.7"],
        repr(_标签))
+    with _mock.patch("版本控制.找git", return_value=None):
+        检("找不到 git 时版本历史返回空表、不崩",
+           帮助窗口._git标签(_版本临时) == [])
     _对3 = 帮助窗口.版本历史对话框(窗, "0.3.7", 额外目录=_版本临时)
     _文本3 = _对3._拼文本(_旧表)
     检("当前版本标记能命中目录版本", "← 当前" in _文本3, _文本3[:100])

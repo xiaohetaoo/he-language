@@ -10,6 +10,7 @@
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -39,7 +40,55 @@ try:
     检(a is not None and a == b, "相对路径与绝对路径规范后相同（%r）" % (a,))
     检(界面核心.规范路径(实际.upper()) == a, "Windows 大小写不影响比较")
     检(界面核心.规范路径(None) is None, "None 返回 None，不抛异常")
+    检(界面核心.规范路径("甲\x00乙") is None,
+       "含 NUL 的非法路径返回 None，不抛异常")
     检(界面核心.规范路径("") is not None, "空字符串不抛异常（返回当前目录）")
+
+    # 目录联接/符号链接：同一个文件从「链接路径」和「真实路径」打开时，
+    # 必须得到同一个规范路径；否则两个标签指向同一个文件，后保存覆盖
+    # 先保存。abspath 不会解析链接，这里用真实联接验一次。
+    print("== 一·补：链接路径与真实路径必须算同一个文件 ==")
+    真目录 = os.path.join(目录, "真目录")
+    os.makedirs(真目录, exist_ok=True)
+    真文件 = os.path.join(真目录, "同一.xht")
+    with open(真文件, "w", encoding="utf-8") as f:
+        f.write("核说(1)\n")
+    链目录 = os.path.join(目录, "链目录")
+    if sys.platform == "win32":
+        r = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", 链目录, 真目录],
+            capture_output=True, text=True)
+        建成 = r.returncode == 0
+    else:
+        try:
+            os.symlink(真目录, 链目录, target_is_directory=True)
+            建成 = True
+        except OSError:
+            建成 = False
+    if 建成:
+        try:
+            检(界面核心.规范路径(os.path.join(链目录, "同一.xht"))
+               == 界面核心.规范路径(真文件),
+               "链接路径与真实路径规范后相同")
+            检(界面核心.是链接或目录联接(链目录), "目录联接能被识别")
+            # 快速打开/项目内查找走 收集项目文件；不能跟着联接扫到项目外，
+            # 更不能在“联接指向项目自己”时无限递归。
+            收集 = 界面核心.收集项目文件(目录)
+            检(not any(os.path.normcase(相对).startswith(
+                os.path.normcase("链目录" + os.sep)) for 相对, _全 in 收集),
+               "项目文件扫描不跟随目录联接")
+            检(any(os.path.normcase(相对) == os.path.normcase(
+                os.path.join("真目录", "同一.xht")) for 相对, _全 in 收集),
+               "真实目录里的文件仍被扫描到")
+        finally:
+            # 只摘联接点本身，别让临时目录清理时穿过它
+            try:
+                os.rmdir(链目录)
+            except OSError:
+                pass
+    else:
+        print("  -- 当前系统建不了目录联接，跳过")
+
 
     print("== 二、磁盘签名：mtime_ns + size，缺失返回 None ==")
     with open(实际, "wb") as f:

@@ -7,6 +7,13 @@
 
 新增主题只要往 `主题集` 里加一份色表即可。
 """
+import os
+import sys
+
+#: 主题模块所在目录。源码运行时是项目根；PyInstaller 单文件运行时
+#: `_MEIPASS` 才是解包根 —— 两种情况下 素材/ 都在它旁边
+#: （打包脚本把整个目录塞进去）。
+这里 = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 
 # ---------------------------------------------------------------------------
 # 深色（PyCharm 2024 Darcula 真实取值）
@@ -60,6 +67,9 @@
     # 实心按钮/菜单选中项：底色要比「强调」再深一点，白字才能到 4.5
     "按钮底": "#2F6AE0",
     "按钮热": "#3570E4",
+    # 实心按钮/菜单选中项上的白字。写成色表键，QSS 里才不会再出现
+    # 裸 #FFFFFF（对比度守卫会把它当成「白字盖浅色底」的隐患）。
+    "按钮字": "#FFFFFF",
     "悬停": "#393B40",
     "按下": "#43454A",
     "选中行": "#2E436E",
@@ -82,6 +92,10 @@
     "图标运行": "#4CAF6E",
     "图标设置": "#9AA0AB",
     "图标状态点": "#6AAB73",
+    # 关于页/设置页里的可点链接。不能直接用「强调」#3574F0：
+    # 它在深色面板 #2B2D30 上只有 3.23:1，13px 链接读不清。
+    # 亮蓝 #8AB4F8 在面板/窗口上分别 6.55 / 7.5，和主按钮的实心蓝区分得开。
+    "链接": "#8AB4F8",
     # 控制台
     "控制台底": "#1E1F22",
     "控制台字": "#BCBEC4",
@@ -132,6 +146,9 @@
     "强调": "#3574F0",
     "按钮底": "#2F6AE0",
     "按钮热": "#3570E4",
+    # 实心按钮/菜单选中项上的白字。写成色表键，QSS 里才不会再出现
+    # 裸 #FFFFFF（对比度守卫会把它当成「白字盖浅色底」的隐患）。
+    "按钮字": "#FFFFFF",
     "悬停": "#E6E9ED",
     "按下": "#D8DCE2",
     "选中行": "#D5E5FF",
@@ -149,6 +166,9 @@
     "图标运行": "#2E8B57",
     "图标设置": "#5F6672",
     "图标状态点": "#067D17",
+    # 浅色底上的链接：深蓝 #1A5FD0 在 #F7F8FA 上 5.5:1、白底 5.85:1，
+    # 不能用 #3574F0（白底 4.28:1，13px 正文不够）。
+    "链接": "#1A5FD0",
     "控制台底": "#FFFFFF",
     "控制台字": "#3A3F45",
     # diff 增/删行。浅色底上要比深色主题更实一点，
@@ -356,7 +376,13 @@ QSplitter::handle:pressed { background: __强调__; }
    （#panelHeader 之上、QTreeWidget 之外的那圈留白）是窗口色，
    和面板应有的 __面板__ 色差一档，看起来像「项目树没铺满」。
    这里给它明确的底色。 */
-#sidePanel { background: __面板__; }
+#sidePanel {
+    background: __面板__;
+    /* 设置窗口左栏与右侧内容原来同色（浅色 1.04:1、深色 1.02:1），
+       中间只靠选中项的蓝底区分，没选中时像几行字浮在整块背景上。
+       加一条 1px 竖分隔线，和主窗的 QSplitter 边界同一套色。 */
+    border-right: 1px solid __边框__;
+}
 
 /* 语法对照表正文。
    代码里 setObjectName("refTable")，QSS 里一直没有规则 ——
@@ -446,15 +472,15 @@ QTabBar::close-button {
     /* 这里曾经写的是 `image: none`，本意是「别用 Qt 的默认关闭图标」，
        实际效果是把关闭按钮整个清空 —— 代码里 setTabsClosable(True) 打开，
        但用户界面上根本看不到那个 ✕，只能靠右键菜单或 Ctrl+W 关标签。
-       Qt 的 QTabBar::close-button 只能用图片，QSS 不认 CSS 那种
-       用文字/边框拼出来的「×」。所以这里给一张内嵌的 SVG：
-       用 data: URI 写进去，单文件打包后不会因为相对路径失效
-       （这正是当初改成 image:none 的原因，换个手段解决即可）。
 
-       **颜色跟主题走**：以前写死 %239AA0AB（浅灰），深色底上 5.25:1 没问题，
-       浅色标签底(#F7F8FA)上只有 2.47:1 —— 低于 WCAG 非文本 3.0 的线，
-       浅色主题下那个 ✕ 淡得几乎看不见。改用「次要文本」色（浅色 5.44:1）。 */
-    image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><path d='M2 2 L8 8 M8 2 L2 8' stroke='__次要文本URL__' stroke-width='1.4' stroke-linecap='round'/></svg>");
+       也试过把 SVG 塞进 data: URI（无论是 utf8 还是 base64），Qt 的
+       QSS 图片加载器都不认，按钮仍然透明；本机对照实验里只有**本地
+       文件路径**能画出来。所以改成 `素材/关闭_*.svg`，由 生成样式()
+       替换成绝对路径。打包时整个 素材/ 目录会进 _MEIPASS，路径依然有效。
+
+       **颜色跟主题走**：深色用 #B2B6BE、浅色用 #5F6672；悬停换成
+       图标专用的红（深 #F0716A / 浅 #C42B1C）。 */
+    image: url("__关闭图标__");
     subcontrol-position: right;
     width: 10px; height: 10px;
     margin-right: 6px;
@@ -465,7 +491,7 @@ QTabBar::close-button:hover {
        那颗是 Windows 标题栏的填充色，配白 ✕ 才够亮；直接拿它当
        深色底上的线条色只有 2.44:1（悬停底 #393B40 上更低到 1.98），
        鼠标移上去反而看不清。图标红在四种深色底上都 ≥ 3.3:1。 */
-    image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><path d='M2 2 L8 8 M8 2 L2 8' stroke='__关闭图标红URL__' stroke-width='1.6' stroke-linecap='round'/></svg>");
+    image: url("__关闭图标悬停__");
 }
 
 /* 编辑器 */
@@ -477,6 +503,13 @@ QPlainTextEdit, QTextEdit {
     border: none; padding: 6px 0px;
     selection-background-color: __选区__; selection-color: __文本__;
 }
+
+/* 编辑器空文档的原生占位只留文字，不绘制。
+   QPlainTextEdit 会自动画 placeholderText；13px 时它和覆盖层恰好
+   重合看不出，40px 时会用 40px 字体折成两行大字，和 13px 的覆盖层
+   提示同时出现（真实字体截图实测）。只对 #editor 设透明：
+   控制台、版本历史、diff 的原生空态提示仍然正常显示。 */
+QPlainTextEdit#editor { placeholder-text-color: transparent; }
 /* 控制台 / 版本历史这类「输出视图」用**固定字号**（P2-24）。
  *
  * 上面那条 QPlainTextEdit 规则用的是 __字号__px（跟编辑器字号走）。
@@ -601,7 +634,7 @@ QMenu {
     border: 1px solid __边框__; border-radius: 8px; padding: 6px;
 }
 QMenu::item { padding: 7px 28px 7px 18px; border-radius: 5px; }
-QMenu::item:selected { background: __按钮底__; color: #FFFFFF; }
+QMenu::item:selected { background: __按钮底__; color: __按钮字__; }
 QMenu::separator { height: 1px; background: __边框__; margin: 5px 10px; }
 
 /* 对话框 */
@@ -616,15 +649,22 @@ QPushButton {
     border: none; border-radius: 6px; padding: 7px 18px; font-size: 13px;
 }
 QPushButton:hover { background: __按下__; }
+QPushButton:pressed { background: __边框__; }
+/* 键盘 Tab 走到按钮上时给一圈主题色描边。
+   以前 QSS 把 border 设成 none，Qt 原生焦点框也被样式表关掉了 ——
+   纯键盘操作时只能靠「按下去有没有反应」猜焦点在哪个按钮。
+   输入框已有 :focus 描边，按钮补上同一条，整套界面的焦点反馈一致。 */
+QPushButton:focus { border: 1px solid __强调__; }
 /* 主按钮（确定 / 运行 等）。
    用自定义属性 primary="true" 而不是 :default —— Qt 会在对话框显示时
    把「默认按钮」偷偷转给焦点链里第一个 autoDefault 的按钮，
    :default 因此会飘到不相关的按钮上（实测「更改…」变成蓝色，
    按回车还会弹文件选择框而不是确认）。属性由我们自己控制，不会被抢。 */
 QPushButton[primary="true"] {
-    background: __按钮底__; color: #FFFFFF;
+    background: __按钮底__; color: __按钮字__;
 }
 QPushButton[primary="true"]:hover { background: __按钮热__; }
+QPushButton[primary="true"]:pressed { background: __按钮热__; }
 /* **不要**再补 `QPushButton:default` 规则（0.3.2 删）。
    上面那段注释说的就是它的毛病：Qt 显示对话框时会把「默认按钮」偷偷
    转给焦点链里第一个 autoDefault 的按钮 —— 于是「更改…」这种次要按钮
@@ -632,6 +672,15 @@ QPushButton[primary="true"]:hover { background: __按钮热__; }
    两个规则同时存在时，属性选择器的优先级并不比 :default 高：
    实测那些被 Qt 抢成 default 的普通按钮照样是蓝底白字，等于白写属性。
    所有需要强调的按钮都由代码显式 setProperty("primary","true")。 */
+/* 禁用态：版本控制面板读取期间的「正在读取…」、菜单里的清空/历史
+   都是 setEnabled(False)。以前 QSS 没写 :disabled，禁用按钮和可点
+   按钮长得一模一样，用户点了没反应只会以为程序卡住。 */
+QPushButton:disabled {
+    background: __悬停__; color: __禁用文本__;
+}
+QPushButton[primary="true"]:disabled {
+    background: __按下__; color: __禁用文本__;
+}
 QCheckBox { color: __文本__; spacing: 8px; background: transparent; }
 /* 指示器由 _控件样式 自绘（见 核工坊Qt）：QSS 一旦写 ::indicator 的
    background，就把整个子控件接管了，而对勾是 QSS 画不出来的东西 ——
@@ -650,9 +699,15 @@ QComboBox::drop-down {
    Qt 的 QSS 不支持 CSS 的「边框拼三角形」写法，写了会渲染成一个实心方块；
    而图片在单文件打包后相对路径容易失效。自绘最稳。 */
 QComboBox::down-arrow { width: 0px; height: 0px; image: none; }
+QComboBox:focus { border: 1px solid __强调__; }
 QComboBox QAbstractItemView {
     background: __浮层__; color: __文本__;
-    border: 1px solid __边框__; selection-background-color: __强调__;
+    border: 1px solid __边框__; selection-background-color: __按钮底__;
+    /* 选中项的底色是主按钮蓝，文字必须显式写白：不写的话 Qt 会沿用
+       调色板的文字色（浅色主题下是深灰），蓝底深字只有 2.6:1。
+       用 __按钮底__ 而不是 __强调__：白字在 #2F6AE0 上是 4.93:1，
+       在 #3574F0 上只有 4.28:1，13px 正文不够。 */
+    selection-color: __按钮字__;
 }
 QListWidget {
     background: __面板__; color: __文本__; border: none; outline: none;
@@ -679,7 +734,7 @@ QLabel { background: transparent; }
 }
 #sliderValue { color: __文本__; font-weight: bold; background: transparent; }
 #aboutTitle { color: __文本__; font-size: 15px; font-weight: bold; background: transparent; }
-#linkLabel  { color: __强调__; background: transparent; }
+#linkLabel  { color: __链接__; background: transparent; }
 /* 版本控制面板里的 diff 预览。
    diff 是「只读的代码」，所以走编辑器的底色与等宽字体，
    再加一条左边框把它和上面的文件列表分开。
@@ -745,6 +800,11 @@ QSlider::tick:horizontal { background: transparent; }
 """
 
 
+def _样式路径(*部件):
+    """素材文件的 QSS 路径：统一正斜杠，避免 Windows 反斜杠被 QSS 吃掉。"""
+    return os.path.join(这里, "素材", *部件).replace("\\", "/")
+
+
 def 生成样式(主题=None, 字号=12, 等宽=None):
     """把色表套进 QSS 模板，返回可直接 setStyleSheet 的字符串。
 
@@ -760,11 +820,14 @@ def 生成样式(主题=None, 字号=12, 等宽=None):
     数据["界面字体"] = 界面字体
     数据["字号"] = str(夹字号(字号))
     数据["等宽字体"] = 等宽 or 等宽候选[0]
-    # 内嵌 SVG 里的颜色要写成 URL 转义（# → %23），否则 data: URI 里的
-    # `#` 会被当成片段分隔符，整张图解析失败、图标消失。
-    # 这两条给标签栏关闭按钮用，颜色跟主题走（见 QSS 里的说明）。
-    for 键 in ("次要文本", "关闭红", "关闭图标红"):
-        数据[键 + "URL"] = "%23" + str(数据[键]).lstrip("#")
+    # 标签栏关闭按钮的两张 SVG。Qt 的 QSS 图片加载器不认 data: URI
+    # （utf8/base64 都试过，按钮会透明），只认本地文件路径；所以素材放
+    # 在 素材/ 下，这里按当前主题填绝对路径。PyInstaller 单文件运行时
+    # `这里` 是 _MEIPASS 根，打包脚本已经把整个 素材/ 目录塞进去了。
+    主题名 = str(数据.get("名", "深色"))
+    色系 = "深" if 主题名 == "深色" else "浅"
+    数据["关闭图标"] = _样式路径("关闭_%s.svg" % 色系)
+    数据["关闭图标悬停"] = _样式路径("关闭_%s_悬停.svg" % 色系)
     文本 = _QSS
     # 保险：模板里若混进了 `{中文名}` 这种单花括号写法（CSS 的块花括号
     # 里永远是选择器和声明，绝不会只有纯中文），先统一成 `__中文名__`。

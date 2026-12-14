@@ -182,8 +182,68 @@ _锁.close()
    "卸掉之后目录与记录一起清干净")
 
 
-# ---------------------------------------------------------------------------
-print("--- 安全：zip 路径穿越（zip slip）---")
+print("--- 安全：卸载不能穿过目录联接（junction）---")
+# Windows 的目录联接不是符号链接：`os.path.islink` 返回 False，
+# `shutil.rmtree` 却会把它当普通目录跟进去删目标内容。若库目录里
+# 有人用联接指向自己的开发目录，一条 `核 卸载` 就能删掉源码。
+_联真身 = os.path.join(工作区, "联接真身")
+os.makedirs(_联真身, exist_ok=True)
+_重要 = os.path.join(_联真身, "重要.txt")
+with open(_重要, "w", encoding="utf-8") as f:
+    f.write("不能删我")
+
+def _建目录联接(链接, 目标):
+    """建一个指向目标的目录联接/符号链接；建不了返回 False。"""
+    if sys.platform == "win32":
+        r = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", 链接, 目标],
+            capture_output=True, text=True)
+        return r.returncode == 0
+    try:
+        os.symlink(目标, 链接, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+_联包 = "联接包"
+_联点 = os.path.join(库目录, _联包)
+if _建目录联接(_联点, _联真身):
+    检(包管理器._是链接或联接(_联点), "能识别目录联接")
+    检(os.path.isdir(_联点), "联接在系统眼里仍像普通目录")
+    好, 说明 = 包管理器.卸(_联包)
+    检(好, "带联接的包能卸掉：%s" % 说明)
+    检(not os.path.lexists(_联点), "只删了联接本身，名字没了")
+    检(os.path.isfile(_重要), "联接指向的目标目录内容原样还在")
+else:
+    print("  -- 当前系统建不了目录联接，跳过（符号链接需要额外权限）")
+
+# 断掉的联接：目标目录被删后，链接本身还在。isdir/isfile 都返回 False，
+# 旧代码会把它当成「没装过」——记录抹了、链接还留在库里。
+_断真身 = os.path.join(工作区, "断联目标")
+os.makedirs(_断真身, exist_ok=True)
+_断包 = "断联包"
+_断点 = os.path.join(库目录, _断包)
+if _建目录联接(_断点, _断真身):
+    os.rmdir(_断真身)          # 目标没了，联接变成断链
+    检(os.path.lexists(_断点) and not os.path.isdir(_断点),
+       "断链仍然存在于库目录（前提成立）")
+    好, 说明 = 包管理器.卸(_断包)
+    检(好 and not os.path.lexists(_断点),
+       "断掉的联接也能卸掉、且只摘链接：%s" % 说明)
+
+# 安装侧：同名位置是联接时拒绝覆盖。否则 os.replace 会把联接挪去
+# `.旧`，装完再删 `.旧` —— 即便删得安全，用户「改源码立即生效」的
+# 开发目录也已经悄悄换成了固定版本，后续修改白做。
+_装联包 = "装联包"
+_装联点 = os.path.join(库目录, _装联包)
+if _建目录联接(_装联点, _联真身):
+    好, 说明 = 包管理器.装(_装联包, 本地=包A)
+    检(not 好 and "链接/目录联接" in 说明,
+       "同名位置是联接时拒绝安装：%s" % 说明.split("\n")[0])
+    检(os.path.isfile(_重要), "拒绝安装没有动联接指向的目标内容")
+    包管理器._删目录树(_装联点)
+
+
 # 恶意 zip：条目名带 ../，解压时会写到目标目录外面去
 恶意 = os.path.join(工作区, "恶意.zip")
 with zipfile.ZipFile(恶意, "w") as z:
@@ -614,6 +674,35 @@ with open(目标文件, "rb") as f:
     _重定向后 = f.read()
 检(_重定向报错, "HTTPS 被重定向到明文 HTTP 时拒绝")
 检(_重定向后 == b"OLD4", "拒绝重定向降级时不动已有目标文件")
+
+# 不只是 http 降级：服务端 302 到 ftp/file 等非 HTTP 协议也要拒绝，
+# 否则 urllib 可能把本地或外部资源当成包内容读进来。
+class _协议跳转响应:
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def geturl(self):
+        return "ftp://example.invalid/跳转.zip"
+    def read(self, n):
+        return b""
+
+with open(目标文件, "wb") as f:
+    f.write(b"OLD5")
+_原urlopen5 = _urllib_request.urlopen
+_urllib_request.urlopen = lambda *a, **k: _协议跳转响应()
+try:
+    try:
+        包管理器.下载("https://example.invalid/x.zip", 目标文件)
+        _协议报错 = False
+    except RuntimeError:
+        _协议报错 = True
+finally:
+    _urllib_request.urlopen = _原urlopen5
+with open(目标文件, "rb") as f:
+    _协议后 = f.read()
+检(_协议报错, "HTTPS 被重定向到 ftp 等非 HTTP 协议时拒绝")
+检(_协议后 == b"OLD5", "拒绝非 HTTP 协议跳转时不动已有目标文件")
 
 _坏校验索引 = os.path.join(包目录, "坏校验索引.json")
 with open(_坏校验索引, "w", encoding="utf-8") as f:

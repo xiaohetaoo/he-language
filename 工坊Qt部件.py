@@ -354,10 +354,11 @@ class 顶行(QWidget):
         self.项目名 = 省略标签("核语言")
         self.项目名.setObjectName("projectName")
         # 项目名也走省略：目录名可能很长，裸 QLabel 会把搜索框挤到右边，
-        # 窄窗口甚至挤出可视区。50px 是能放下三个汉字的底宽，120px 上限
-        # 保证它不会无限抢空间，也给版本钮/搜索框留出余量。
+        # 窄窗口甚至挤出可视区。50px 是能放下三个汉字的底宽；宽窗口
+        # 最多给到 240px（原来 120px 在 1920 宽屏上仍只显示七八个字，
+        # 左边空出一大截）。窄窗口没有余量时仍会回落到 50px 并自动省略。
         self.项目名.setMinimumWidth(50)
-        self.项目名.setMaximumWidth(120)
+        self.项目名.setMaximumWidth(240)
         # 宽窗口把它从最小 50px 撑到 120px，能多显示几个字；
         # 窄窗口没有余量时仍会回落到 50px 并自动省略。
         self.项目名.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -556,6 +557,30 @@ def 画图标(形状, 颜色, 大小=18):
         画.setBrush(QBrush(色))
         画.drawPolygon(QPolygonF([点(6.0, 4.0), 点(14.5, 9.0), 点(6.0, 14.0)]))
 
+    elif 形状 == "文件":
+        # 单页文档：右上折角 + 三条正文线。不用系统 QFileIconProvider：
+        # 它在浅色主题下给的是白页，白底白图标几乎看不见；深色下又和
+        # 目录的黄色系统图标不是一套。统一用主题「次要文本」色描边，
+        # 两种主题都清楚，项目树里也不会每行只剩一个空方框。
+        画.setPen(QPen(色, 1.3 * 单位))
+        画.setBrush(Qt.NoBrush)
+        路 = QPainterPath()
+        路.moveTo(点(4.0, 2.5))
+        路.lineTo(点(10.5, 2.5))
+        路.lineTo(点(14.0, 6.0))
+        路.lineTo(点(14.0, 15.5))
+        路.lineTo(点(4.0, 15.5))
+        路.closeSubpath()
+        画.drawPath(路)
+        画.drawLine(点(10.5, 2.5), 点(10.5, 6.0))
+        画.drawLine(点(10.5, 6.0), 点(14.0, 6.0))
+        # 正文线用更淡的色，避免 16px 下糊成一团
+        淡 = QColor(色)
+        淡.setAlpha(150)
+        画.setPen(QPen(淡, 1.1 * 单位))
+        for y in (9.0, 11.3, 13.6):
+            画.drawLine(点(6.2, y), 点(11.8, y))
+
     elif 形状 == "终端":
         # 运行窗口（控制台面板）的开关。
         # 以前这里也用播放三角，和顶行「运行」按钮的三角撞脸，分不出哪个是
@@ -605,7 +630,10 @@ def 画图标(形状, 颜色, 大小=18):
         画.drawEllipse(点(9.0, 9.0), 2.3 * 单位, 2.3 * 单位)
 
     画.end()
-    return 图.scaled(大小, 大小, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    # 2 倍位图 + devicePixelRatio：100% 屏上 Qt 平滑缩到 16/18，
+    # 150%/200% 屏上直接用 2 倍像素，不再把 16px 位图放大糊掉。
+    图.setDevicePixelRatio(倍)
+    return 图
 
 
 class 栏钮(QToolButton):

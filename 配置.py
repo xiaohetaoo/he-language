@@ -16,9 +16,11 @@ import tempfile
 def 配置目录():
     # 测试可以设 核工坊_配置目录 指到临时目录 —— 否则跑一轮测试就把
     # 用户真实的界面设置写坏了（曾经把制表宽写成 2，导致后续自测失败）。
+    # 统一转成绝对路径：环境变量里写相对路径时，库目录解析（库路径.py）
+    # 与配置文件读写必须落在同一个位置，不能一个跟 cwd、一个跟文件。
     覆盖 = os.environ.get("核工坊_配置目录")
     if 覆盖:
-        return 覆盖
+        return os.path.abspath(覆盖)
     if getattr(sys, "frozen", False):
         基 = os.environ.get("APPDATA") or os.path.expanduser("~")
         return os.path.join(基, "核工坊")

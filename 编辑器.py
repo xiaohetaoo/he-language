@@ -12,8 +12,9 @@ import unicodedata
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QTextBlockUserData,
-    QTextCharFormat, QTextCursor, QTextFormat, QSyntaxHighlighter, QKeyEvent,
+    QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
+    QTextBlockUserData, QTextCharFormat, QTextCursor, QTextFormat, QSyntaxHighlighter,
+    QKeyEvent,
 )
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
 
@@ -490,6 +491,9 @@ class 编辑器(QPlainTextEdit):
 
     def __init__(self, 主窗, 父=None):
         super().__init__(父)
+        # 只给编辑器自己的原生占位改色，不碰控制台/版本历史/diff 的
+        # 原生占位（它们还在用 setPlaceholderText 正常显示提示）。
+        self.setObjectName("editor")
         self.主窗 = 主窗
         # 空文件时的占位引导（截图审查 B 发现的空白问题）。
         #
@@ -506,8 +510,18 @@ class 编辑器(QPlainTextEdit):
         self.setPlaceholderText(
             "在这里写核语言代码，F5 运行。Ctrl+N 新建，Ctrl+O 打开。"
         )
-        # 用覆盖层显示（QPlainTextEdit 不绘制 placeholder，
-        # paintEvent 里画又会被 Qt 盖掉 —— 见 _建占位层 的说明）
+        # 原生 placeholder 只保留文字，不保留绘制。
+        #
+        # QPlainTextEdit 其实会自己画占位文字：13px 时它和下面的覆盖层
+        # 恰好叠在一起，看不出问题；字号拉到 40 时，原生那层用 40px
+        # 字体折成两行大字，覆盖层却是 13px 小字 —— 空文档上同时出现
+        # 一大一小两套提示（真实字体截图实测）。
+        #
+        # 由主题里的 `QPlainTextEdit#editor { placeholder-text-color:
+        # transparent; }` 把原生那层设透明（只针对编辑器，不影响控制台的
+        # 空态提示）。placeholderText() 仍返回原文，_画占位提示 和测试
+        # 都靠它取文字；真正显示的只有可缩短的那层 QLabel。
+        # 用覆盖层显示（原生那层已设透明，见上）
         self._建占位层()
         self.文件路径 = None
         self.已改 = False
@@ -588,6 +602,11 @@ class 编辑器(QPlainTextEdit):
             # 字号变了，行号栏需要的宽度也变了，必须重算
             self._更新行号宽()
             self.行号.update()
+            # 空文档的占位层是独立 QLabel：它不会自动跟字体/行号宽度走。
+            # 设置窗口拖动字号时如果只 setFont，占位文字会停在旧字号、
+            # 旧行高，还会因为视口变窄被裁掉。这里主动重摆一次。
+            if getattr(self, "_占位", None) is not None:
+                self._画占位提示()
         else:
             self.setTabStopDistance(
                 QFontMetrics(字体).horizontalAdvance(" ") * self.制表宽
@@ -617,6 +636,12 @@ class 编辑器(QPlainTextEdit):
         self.行号.update()
         # 应用样式表会重置 viewportMargins，必须重设，否则文字会贴到最左边
         self.重设行号边距()
+        # 占位层颜色是 _画占位提示 里按主题写进 QLabel 的；
+        # 不重画的话，空文档切主题后占位文字还是上一套的灰。
+        # 原生 placeholder 的透明度由 QSS 的 #editor 规则保证，
+        # 不需要每次换主题再改调色板。
+        if getattr(self, "_占位", None) is not None:
+            self._画占位提示()
         self._当前行变化()
 
     def 应用设置(self):
@@ -652,6 +677,10 @@ class 编辑器(QPlainTextEdit):
         self.行号.setVisible(bool(显示))
         self._更新行号宽()
         self.重设行号边距()
+        # 行号栏占了/让出了左边距，占位层的 x 与可用宽度都变了；
+        # 空文档切换「显示行号」时也要立刻重摆，不能等下次 resize。
+        if getattr(self, "_占位", None) is not None:
+            self._画占位提示()
 
     def 设制表宽(self, 宽):
         try:
@@ -1744,17 +1773,46 @@ class 编辑器(QPlainTextEdit):
         边距 = int(self.document().documentMargin())
         宽 = max(0, self.viewport().width() - 边距 * 2)
 
-        占.setText(文字)
+        # 占位提示是界面提示，不是正文：字号钉在 8~13px（小字号时跟着
+        # 正文缩小，否则 8px 行高里塞 13px 字会上下裁掉；20/40 号正文下
+        # 不再跟着变成巨字）。styleSheet 里的 font-size 会盖过 setFont，
+        # 所以必须在这里显式写进去，量宽度也才会用对字体。
+        色 = getattr(self.主窗, "主题", None) or {}
+        占字号 = min(13, max(8, int(getattr(self, "字号", 13))))
         占.setFont(self.font())
+        占.setStyleSheet(
+            "color: %s; background: transparent; padding: 0px; font-size: %dpx;"
+            % (色.get("次要文本", "#888888"), 占字号))
+
+        # 占位提示只有一行高（下面 setGeometry 用的是字高），不能换行。
+        # 字号调到 40、窗口又窄时，原文案会被视口硬裁成半句话。
+        # **量宽度必须用占位 QLabel 自己的字体度量**：它和正文的 40px
+        # 不是一回事；拿正文字号去量会过度缩短成“代码”。
+        字宽 = 占.fontMetrics().horizontalAdvance(文字)
+        if 宽 > 0 and 字宽 > 宽:
+            短文案 = (
+                "在这里写核语言代码，F5 运行",
+                "写核语言代码，F5 运行",
+                "写核语言代码",
+                "写代码",
+                "代码",
+            )
+            for _短 in 短文案:
+                if 占.fontMetrics().horizontalAdvance(_短) <= 宽:
+                    文字 = _短
+                    break
+            else:
+                # 连两个字都放不下（大字号 + 行号栏吃掉大半视口）：
+                # 宁可不显示，也不要把半句话硬裁在编辑区里。
+                占.hide()
+                return
+
+        占.setText(文字)
         # QLabel 默认是左对齐 + 顶部偏一点；显式设成垂直居中，
         # 去掉所有内边距，字才会在 21px 的行高里严格居中。
         占.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         占.setMargin(0)
         占.setIndent(0)
-        色 = getattr(self.主窗, "主题", None) or {}
-        占.setStyleSheet(
-            "color: %s; background: transparent; padding: 0px;"
-            % 色.get("次要文本", "#888888"))
         # 标签高度 = 行高，QLabel 内部按 fontMetrics 垂直居中
         占.setGeometry(边距, 行顶, 宽, 行高)
         占.show()

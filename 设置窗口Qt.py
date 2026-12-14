@@ -47,7 +47,11 @@ class 设置对话框(QDialog):
 
         self.setWindowTitle("设置")
         self.setModal(True)
-        self.resize(720, 560)
+        # 内容 sizeHint 为 450；旧的 560/500 在「外观」页下面留一大块空白。
+        # 460 比 sizeHint 只多 10px，既装得下最高的「关于」页（335），
+        # 也不会在「外观」页下留出过多空白。不要再往 420/390 压：
+        # 那会低于 sizeHint，回归里的「内容高度装得下」断言会失败。
+        self.resize(720, 460)
         # 独立窗口不会自动继承父窗口样式，必须显式套一份
         self.setStyleSheet(
             主题.生成样式(主窗.主题, 主窗.字号, 主窗.等宽字体名())

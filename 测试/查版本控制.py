@@ -238,6 +238,13 @@ try:
 except Exception as e:  # noqa: BLE001
     检("空仓库面板能构造", False, repr(e))
 
+print("== 七之三、未跟踪文件不能读出仓库外 ==")
+# 取差异() 是公开函数，调用方可能把 `../外部.txt` 这类路径直接传进来；
+# 真读出来就等于把仓库外的文件内容显示在版本面板里。
+_仓库外 = os.path.join(根, "..", "核外部读取探测.txt")
+检(版本控制._未跟踪内容(根, _仓库外) is None,
+   "拒绝读取仓库外的未跟踪路径")
+
 print("== 八、绝不能有写操作（只读保证）==")
 with open(os.path.join(根, "版本控制.py"), encoding="utf-8") as f:
     源码 = f.read()

@@ -30,15 +30,54 @@ import os
 def 规范路径(路径):
     """返回用于比较「是不是同一个文件」的规范路径；非法输入返回 None。
 
-    abspath 负责把相对路径、`..` 展开；normcase 在 Windows 上抹平
-    大小写和斜杠。两者缺一不可 —— 只 normcase 原始字符串时，
+    abspath 负责把相对路径、`..` 展开；realpath 再把符号链接/Windows
+    目录联接解析到真实目标 —— 否则 `项目/链接/a.xht` 与
+    `D:\\真实\\a.xht` 会被当成两个文件。最后 normcase 在 Windows 上
+    抹平大小写和斜杠。三者缺一不可 —— 只 normcase 原始字符串时，
     `a.xht` 与 `D:\\项目\\a.xht` 会被当成两个文件，同一个文件能开出
     两个标签，后保存的把先保存的覆盖掉。
     """
-    try:
-        return os.path.normcase(os.path.abspath(路径))
-    except (TypeError, ValueError):
+    # NUL 是 Windows/POSIX 路径的硬边界：realpath 对不存在的路径会原样
+    # 拼回去，不会报错，于是这个带 NUL 的字符串可能流到 open()/stat()，
+    # 在别处以 ValueError 炸掉。比较路径本身不该接受它。
+    if isinstance(路径, str) and "\x00" in 路径:
         return None
+    try:
+        # realpath 不是锦上添花：Windows 的目录联接（junction）和符号链接
+        # 会让 `abspath` 只压平 `..`、却把「链接路径」和「真实路径」当成
+        # 两个文件。用户从项目树和从真实路径各开一次，就是两个标签，
+        # 后保存的覆盖先保存的。先解析到真实路径，再 normcase。
+        return os.path.normcase(os.path.realpath(路径))
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def 是链接或目录联接(路径):
+    """这个路径本身是不是符号链接或 Windows 目录联接（junction）？
+
+    `os.path.islink` 只认符号链接：Windows 的目录联接在它眼里是普通
+    目录，`os.walk(followlinks=False)` 和项目树都会跟进去。项目里放一个
+    指向 C:\\Windows 的联接，快速打开就会扫外部目录；指向项目自己的
+    联接还会让遍历无限递归。这里把两种链接统一识别出来，调用方一律跳过。
+
+    Python 3.12 的 `os.path.isjunction` 是权威判断；更老的 Python 退回
+    读 `st_file_attributes` 的重解析点位（0x400）。
+    """
+    try:
+        if os.path.islink(路径):
+            return True
+    except OSError:
+        pass
+    判 = getattr(os.path, "isjunction", None)
+    if 判 is not None:
+        try:
+            return bool(判(路径))
+        except OSError:
+            return False
+    try:
+        return bool(getattr(os.lstat(路径), "st_file_attributes", 0) & 0x400)
+    except (OSError, AttributeError):
+        return False
 
 
 def 取磁盘签名(路径):
@@ -159,14 +198,19 @@ def 收集项目文件(根, 取消=None):
         子目录[:] = [
             d for d in 子目录
             if not 是项目隐藏目录(d, 扫描=True)
+            and not 是链接或目录联接(os.path.join(目录, d))
         ]
         for 名 in 文件:
             if _已取消(取消):
                 break
+            全 = os.path.join(目录, 名)
+            # 文件符号链接同样跳过：链接指向项目外时，快速打开会把外部
+            # 文件列进候选；指向项目内时又和真实路径重复。
+            if 是链接或目录联接(全):
+                continue
             if 是隐藏文件(名) or 名.lower().endswith(不可打开后缀):
                 continue
             if not 名.lower().endswith(可打开后缀):
                 continue
-            全 = os.path.join(目录, 名)
             结果.append((os.path.relpath(全, 根), 全))
     return 按拼音排(结果)

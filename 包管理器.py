@@ -56,7 +56,7 @@ pip 要处理 wheel、依赖解析、虚拟环境、源码编译 —— 那套�
 2. **解压总量上限**：防止 zip 炸弹（解出来几个 TB 把磁盘塞满）。
 3. **默认强制 sha256 校验**：远程包没有校验、格式不是 64 位十六进制，
    或对不上就拒装；只有本地离线 zip 允许省略。明文 http:// 默认拒绝，
-   HTTPS 被重定向到 HTTP 也拒绝。
+   HTTPS 被重定向到 HTTP 或其他非 HTTP(S) 协议也拒绝。
 4. **不执行任何东西**：安装过程只是搬文件，不跑包里的代码。
 5. **索引是纯 JSON**：不执行索引里的任何内容。
 
@@ -72,6 +72,7 @@ import os
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 import tempfile
 import zipfile
 
@@ -219,6 +220,67 @@ def _确保目录(路径):
         os.makedirs(路径, exist_ok=True)
 
 
+def _是链接或联接(路径):
+    """这个路径本身是不是符号链接 / Windows 目录联接（junction）？
+
+    为什么必须单独判：`shutil.rmtree` 只对**符号链接**有保护，对
+    Windows 的目录联接会把它当普通目录，**穿过链接去删目标目录里的
+    内容**。库目录里的一个包名如果被换成了指向别处的联接，
+    `卸()` 的 rmtree 就会删到库目录以外的文件 —— 这是不可逆的数据事故。
+
+    这里判的是「路径本身」，不是它指向的目标：`os.path.islink` 对
+    符号链接为真；3.12 起有 `os.path.isjunction`；更老的 Python 退回
+    读 Windows 的重解析点属性（FILE_ATTRIBUTE_REPARSE_POINT）。
+    """
+    try:
+        if os.path.islink(路径):
+            return True
+    except OSError:
+        pass
+    判 = getattr(os.path, "isjunction", None)
+    if 判 is not None:
+        try:
+            return bool(判(路径))
+        except OSError:
+            return False
+    try:
+        return bool(
+            getattr(os.lstat(路径), "st_file_attributes", 0) & 0x400)
+    except (OSError, AttributeError):
+        return False
+
+
+def _删链接本身(路径):
+    """只删链接/联接这个「门」，绝不跟进去删目标里的东西。
+
+    Windows 的目录联接要用 `os.rmdir` 删（RemoveDirectory 只摘掉
+    重解析点，目标目录原样保留 —— 实测：删完联接后目标里的文件还在）。
+    符号链接按平台不同，`os.remove` / `os.unlink` 可能才是对的，所以
+    三个动作依次试，全失败就放弃（留给调用方报「删不掉」，绝不强删）。
+    """
+    for 动作 in (os.rmdir, os.remove, os.unlink):
+        try:
+            动作(路径)
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def _删目录树(路径):
+    """删一个目录树；遇到链接/目录联接只删链接本身。
+
+    统一入口：装包失败清半成品、删旧版本备份、卸载，都走这里。
+    直接用 `shutil.rmtree` 会在目录联接上删到目标目录里去。
+    """
+    if not os.path.lexists(路径):
+        return
+    if _是链接或联接(路径):
+        _删链接本身(路径)
+        return
+    shutil.rmtree(路径, ignore_errors=True)
+
+
 def 安全包名(包名):
     """包名必须是**一个**普通路径段，不能带目录。
 
@@ -306,10 +368,22 @@ def 下载(url, 目标=None):
             # fdopen 接管文件号后，异常路径不能再 close 同一个 fd。
             with urllib.request.urlopen(url, timeout=60) as 响应:
                 最终地址 = 响应.geturl() if hasattr(响应, "geturl") else url
-                if str(最终地址).lower().startswith("http://") and not _允许明文HTTP():
+                # 不能只看初始 URL，也不能只盯 http://：服务端可以 302 到
+                # ftp://、file:// 或别的协议，urllib 会照跟。这里统一按
+                # 最终地址的 scheme 判定，只放行 http/https；其中明文
+                # HTTP 仍要用户显式允许。
+                最终 = str(最终地址 or url).strip()
+                try:
+                    方案 = urlsplit(最终).scheme.lower()
+                except ValueError:
+                    方案 = ""
+                if 方案 not in ("http", "https"):
+                    raise RuntimeError(
+                        "下载被重定向到不支持的协议（%s），已拒绝" % 最终)
+                if 方案 == "http" and not _允许明文HTTP():
                     raise RuntimeError(
                         "下载被重定向到明文 HTTP（%s），已拒绝；"
-                        "确需内网明文时设置 核语言_允许明文HTTP=1" % 最终地址
+                        "确需内网明文时设置 核语言_允许明文HTTP=1" % 最终
                     )
                 with os.fdopen(文件号, "wb") as f:
                     文件号 = None
@@ -634,6 +708,19 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         # 备份名不能固定 `落点 + ".旧"` 并直接删掉同名旧文件：用户可能
         # 恰好有一个叫 `包名.旧` 的包/文件，那会被当成上次的残留删掉。
         # 只有落点真的存在时才备份；备份名被占用就换一个唯一后缀。
+        # 落点是指向别处的链接/目录联接时，不要「备份挪走再覆盖」：
+        # 虽然 _删目录树 会安全地只删链接本身，但用户可能是拿联接指向
+        # 自己正在开发的包目录（改源码立即生效）。静默把链接摘掉换成
+        # 一份固定版本，会让他的后续修改白做。宁可直接说清楚，让他自己
+        # 决定是先卸载联接还是换个包名。
+        if _是链接或联接(落点):
+            return False, (
+                "库目录里的「%s」是一个链接/目录联接，指向别处：\n"
+                "        %s\n"
+                "        为免覆盖你正在用的目标目录，这里拒绝安装。\n"
+                "        如果确实要换成正式版本，请先手动删除这个链接本身"
+                "（不要删它指向的目标）。" % (包名, 落点))
+
         旧的 = None
         if os.path.exists(落点):
             旧的 = 落点 + ".旧"
@@ -657,7 +744,7 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
             # 却是坏的 —— 用户既没有旧包也没有新包。先把半成品清掉。
             try:
                 if os.path.isdir(落点):
-                    shutil.rmtree(落点, ignore_errors=True)
+                    _删目录树(落点)
                 elif os.path.exists(落点):
                     os.remove(落点)
             except OSError:
@@ -669,7 +756,7 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
                     pass
             raise
         if 旧的 and os.path.isdir(旧的):
-            shutil.rmtree(旧的, ignore_errors=True)
+            _删目录树(旧的)
         elif 旧的 and os.path.exists(旧的):
             try:
                 os.remove(旧的)
@@ -761,18 +848,28 @@ def 卸(包名):
     # 0.2 时期的单文件包放在 `库/工具.xht`，不是 `库/工具/`。
     # 只检查 落点 会让这种包装不上卸不掉：记录被抹了，文件还在。
     候选 = [落点, 落点 + ".xht"]
-    实际 = next((x for x in 候选 if os.path.isdir(x) or os.path.isfile(x)), None)
+    # 用 lexists 而不是 isdir/isfile：断掉的符号链接/目录联接两者都返回
+    # False，会被当成「没装过」——记录抹了、链接却还在库里，下次安装
+    # 又撞上它。lexists 能看见链接本身，后面 _删目录树 会安全摘掉它。
+    实际 = next((x for x in 候选 if os.path.lexists(x)), None)
     if 包名 not in 记录 and 实际 is None:
         return False, "没装过「%s」" % 包名
-    if 实际 is not None and os.path.isdir(实际):
-        shutil.rmtree(实际, ignore_errors=True)
-        # **删完要复查**（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
+    是链接 = False
+    if 实际 is not None and (_是链接或联接(实际) or os.path.isdir(实际)):
+        # 链接/联接（包括断掉的）都走这里：_删目录树 只摘链接本身，
+        # 不会跟进去删目标。
+        是链接 = _是链接或联接(实际)
+        _删目录树(实际)
+        # 删完要复查（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
         # 于是「文件正被占用 / 没权限」时目录还在，记录却被抹了 ——
         # 用户看到「已卸掉」，`核 列表` 里也没了，可包文件还在库里：
         # `核导入` 仍然成功，下次安装还报「已经装过」。两处口径对不上。
-        if os.path.isdir(实际):
+        #
+        # 复查用 lexists 而不是 isdir：断掉的符号链接/目录联接 isdir()
+        # 返回 False，删失败也会被当成成功，留下一个仍然能被导入的链接。
+        if os.path.lexists(实际):
             return False, (
-                "「%s」的目录删不掉（可能正被别的程序占用，或者没有权限）：\n"
+                "「%s」的目录或链接删不掉（可能正被别的程序占用，或者没有权限）：\n"
                 "        %s\n"
                 "        关掉占用它的程序后再试一次。" % (包名, 实际))
     elif 实际 is not None:
@@ -791,7 +888,10 @@ def 卸(包名):
         return False, (
             "「%s」的文件已经删掉，但已装记录写不进去：%s\n"
             "        列表里可能还会显示它，重启或修好权限后再确认为好。" % (包名, e))
-    return True, "已卸掉「%s」" % 包名
+    return True, (
+        "已卸掉「%s」（它是指向别处的链接/目录联接，只删了链接本身，"
+        "目标目录没动）" % 包名 if 实际 is not None and 是链接
+        else "已卸掉「%s」" % 包名)
 
 
 def 列(索引文件=None):

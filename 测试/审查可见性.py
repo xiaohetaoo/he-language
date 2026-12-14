@@ -18,6 +18,8 @@ if 根 not in sys.path:
     sys.path.insert(0, 根)
 
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0")
+# 审查只取渲染结果，不需要真窗口；默认离屏，别让它弹到前台。
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (

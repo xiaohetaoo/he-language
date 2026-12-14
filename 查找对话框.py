@@ -102,6 +102,10 @@ class 查找对话框(QDialog):
             # 不设 autoDefault：否则对话框显示时 Qt 会把「默认按钮」
             # 转给其中一个，回车键就去执行它，而不是用户以为的那个动作。
             钮.setAutoDefault(False)
+            # 主操作给主按钮色：查找框回车本来就走「查找下一个」，
+            # 视觉上要能看出这一列里哪个是默认动作；其余三个保持次级色。
+            if 文本 == "查找下一个":
+                钮.setProperty("primary", "true")
             钮.clicked.connect(槽)
             钮列.addWidget(钮)
         网.addLayout(钮列, 0, 2, 2, 1)
@@ -199,18 +203,17 @@ class 跳转对话框(QDialog):
         self.编辑器 = 编辑器
         self.setWindowTitle("转到行")
         self.setModal(True)
-        self.resize(260, 90)
         self.setStyleSheet(主窗.styleSheet())
         self.跟主题 = True
-        # 内容固定（一个标签 + 一个输入框 + 两个按钮），拉伸只会散架。
-        # 和 查找对话框 同一个道理。
-        self.setFixedSize(260, 90)
 
         布局 = QHBoxLayout(self)
         布局.setContentsMargins(主题.内边距, 主题.内边距, 主题.内边距, 主题.内边距)
         布局.addWidget(QLabel("行号"))
         self.框 = QLineEdit()
         self.框.setObjectName("输入框")
+        # 行号最多四五位，不需要 QLineEdit 默认的 200px 理想宽。
+        # 不限的话 sizeHint 是 371，而对话框原来固定 260，输入框只剩 100px。
+        self.框.setMaximumWidth(180)
         self.框.returnPressed.connect(self.跳)
         布局.addWidget(self.框, 1)
         钮 = QPushButton("跳转")
@@ -221,6 +224,12 @@ class 跳转对话框(QDialog):
         钮.setProperty("primary", "true")
         钮.clicked.connect(self.跳)
         布局.addWidget(钮)
+
+        # 内容固定（一个标签 + 一个输入框 + 一个按钮），拉伸只会散架；
+        # 但按内容 hint 定尺寸，不再写死 260×90，避免高 DPI/大字体下
+        # 把「行号」或「跳转」裁掉。
+        self.setFixedSize(max(260, self.sizeHint().width()),
+                          max(90, self.sizeHint().height()))
 
         if 编辑器 is not None:
             行, _ = 编辑器.当前行列()

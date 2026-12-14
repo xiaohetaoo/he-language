@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 import 主题
+import 界面核心
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 版本根 = os.path.join(这里, "版本")
@@ -103,6 +104,13 @@ def 已归档版本(额外=None, 带git=True):
             文件数 = 0
             try:
                 for _根, _子目录, 子文件 in os.walk(路径):
+                    # 版本归档里如果有人放了目录联接，不能为了统计文件数
+                    # 把项目外目录也走一遍；和快速打开/项目树同一口径。
+                    _子目录[:] = [
+                        d for d in _子目录
+                        if not 界面核心.是链接或目录联接(
+                            os.path.join(_根, d))
+                    ]
                     文件数 += len(子文件)
             except OSError:
                 # 某个归档目录权限异常/读不了，不能让整个版本历史打不开。
@@ -129,12 +137,18 @@ def _git标签(目录=None):
     import subprocess
     import 版本控制
     出 = []
+    # 和 版本控制._跑 用同一个 Git 路径：PATH 里没有 git、但装在
+    # Program Files 时，版本面板能读状态，版本历史却读不到 tag —— 两处
+    # 口径必须一致。找不到 git 就直接跳过这条数据源。
+    git = 版本控制.找git()
+    if not git:
+        return 出
     try:
         结果 = subprocess.run(
-            ["git", "tag", "-l", "v*", "--format=%(refname:short)|%(creatordate:iso-strict)"],
+            [git, "tag", "-l", "v*", "--format=%(refname:short)|%(creatordate:iso-strict)"],
             cwd=目录 or os.getcwd(),
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=10,
+            errors="replace", timeout=6,
             # GUI 进程里起 git 不能闪黑窗：和 版本控制._跑 用同一个标志。
             creationflags=版本控制.无窗口标志())
     except (OSError, subprocess.SubprocessError):
@@ -263,7 +277,11 @@ class 版本历史对话框(QDialog):
                 "    python 测试/归档版本.py"
             )
         行 = []
-        for 名, 时间, 文件数 in 版本们:
+        # **最新版本排在最上面**。已归档版本表按版本号升序排（归档脚本与
+        # 测试都依赖这个顺序），但历史对话框打开时停在第一行：原来从
+        # v0.0.1 开始列，当前版本在几十项之后，得滚到底才能看到
+        #「← 当前」。显示时反过来，当前版本和最新归档一眼就在顶部。
+        for 名, 时间, 文件数 in reversed(版本们):
             标记 = "　← 当前" if 名 == "v%s" % self.当前版本 else ""
             行.append("%s%s" % (名, 标记))
             if 时间:
@@ -327,10 +345,13 @@ class 关于对话框(QDialog):
         self.内核版本 = 内核版本
         self.setWindowTitle("关于核工坊")
         self.setModal(False)
-        self.resize(460, 320)
+        self.resize(460, 240)
         self.setStyleSheet(主窗.styleSheet())
         self.跟主题 = True
         self._建界面()
+        # 内容实际约 222px 高；写死 320 会在链接下面留一大块空白。
+        # 取「至少 240、内容要多少给多少」，大字号时不裁切。
+        self.resize(460, max(240, self.sizeHint().height()))
 
     def _内核指纹(self):
         """返回内核文件的一小段 sha256（前面带分隔），拿不到就返回空串。

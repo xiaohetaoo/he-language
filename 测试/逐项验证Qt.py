@@ -14,6 +14,9 @@ import time
 根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 根目录)
 sys.argv = ["x"]
+# 默认离屏：单独跑也不弹窗、不抢焦点。要看真实窗口就设
+# QT_QPA_PLATFORM=windows。
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFont, QTextCursor

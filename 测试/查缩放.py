@@ -6,6 +6,8 @@ import sys
 
 这里 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 这里)
+# 边缘判定只要窗口几何，不需要真窗口；默认离屏，免得测试弹窗抢焦点。
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication

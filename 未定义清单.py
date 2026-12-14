@@ -229,7 +229,9 @@ def 取报告(路径):
     """
     if not 路径:
         return 未定义报告(None)
-    键 = os.path.normcase(os.path.abspath(路径))
+    # 用 realpath 而不是 abspath：符号链接/目录联接打开的同一个文件
+    # 必须共享同一份报告，否则两条路径各存一份，后写覆盖前写。
+    键 = os.path.normcase(os.path.realpath(路径))
     with _报告锁:
         报 = _报告集.get(键)
         if 报 is None:
