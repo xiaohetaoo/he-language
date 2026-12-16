@@ -41,7 +41,8 @@ class 未定义报告:
 
     def 读取(self):
         if not self.路径 or not os.path.exists(self.路径):
-            return
+            self._已见签名 = self._磁盘签名()
+            return True
         try:
             # 这份清单是**给用户手工编辑**的。记事本在中文 Windows 上
             # 另存为「ANSI」时就是 GBK；以前写死 encoding="utf-8"，
@@ -51,7 +52,7 @@ class 未定义报告:
             # 与打开 .xht 是同一套探测口径。
             文本 = self._读文本(self.路径)
         except (OSError, UnicodeDecodeError):
-            return
+            return False
         行集 = 文本.splitlines()
         for 行 in 行集:
             行 = 行.rstrip("\r\n")
@@ -67,6 +68,7 @@ class 未定义报告:
                 次数 = 1
             self.条目[(写法, 类别)] = {"次数": 次数, "首次": 首次, "最近": 最近}
         self._已见签名 = self._磁盘签名()
+        return True
 
     def _磁盘签名(self):
         """磁盘上这份清单的「版本指纹」：mtime + 大小。不存在返回 None。"""
@@ -93,11 +95,18 @@ class 未定义报告:
         签名 = self._磁盘签名()
         if 签名 == getattr(self, "_已见签名", None):
             return False
-        self.条目 = {}
-        self.读取()
-        # 读不到文件（被删了）时也别留着旧内容 —— 那就是「用户清空了清单」。
         if 签名 is None:
+            # 读不到文件（被删了）时也别留着旧内容 —— 那就是「用户清空了清单」。
+            self.条目 = {}
             self._已见签名 = None
+            return True
+        # 文件被改坏/暂时读不了时**不能先清空内存**：否则本次会话刚记下的
+        # 条目会一起丢，而且旧签名没更新，下一次刷新还会再清一遍。
+        旧条目 = self.条目
+        self.条目 = {}
+        if not self.读取():
+            self.条目 = 旧条目
+            return False
         return True
 
     def 记录(self, 写法, 类别, 文件, 行, 列):
