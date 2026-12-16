@@ -128,7 +128,7 @@ def 已归档版本(额外=None, 带git=True):
 
 
 def _git标签(目录=None):
-    """读 git tag → [(版本名, 时间戳, 文件数), …]。
+    """读 git tag → [(版本名, 归档时间, 文件数), …]。
 
     拿不到就返回空列表 —— 这条数据源是**锦上添花**，
     不能因为它让版本历史打不开（没装 git、不是仓库、
@@ -170,15 +170,18 @@ def _git标签(目录=None):
             continue
         if not 名.startswith("v"):
             名 = "v" + 名
-        戳 = 0.0
+        归档时间 = ""
         try:
-            # `2026-12-02T09:54:47+08:00` → 时间戳
-            戳 = datetime.datetime.fromisoformat(
-                时间.strip().replace("Z", "+00:00")).timestamp()
+            # `2026-12-02T09:54:47+08:00` → 显示用日期时间。
+            # 直接格式化解析出的 datetime，保留 tag 自带时区，不再转时间戳
+            # （以前返回 float，版本历史里直接显示成 1764… 一串数字）。
+            时 = datetime.datetime.fromisoformat(
+                时间.strip().replace("Z", "+00:00"))
+            归档时间 = 时.strftime("%Y-%m-%d %H:%M")
         except (ValueError, OSError):
-            戳 = 0.0
+            归档时间 = ""
         # 文件数：git tag 没有这个概念，用 0 表示「只有版本记录，没有快照」
-        出.append((名, 戳, 0))
+        出.append((名, 归档时间, 0))
     return 出
 
 

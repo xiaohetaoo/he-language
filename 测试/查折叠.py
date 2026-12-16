@@ -316,8 +316,8 @@ def 三引号区(源, 行号):
 检("中文三引号串可折", 编q2.可折叠(编q2.document().findBlockByNumber(0)))
 检("中文三引号折到第 2 行", 编q2.折叠区(编q2.document().findBlockByNumber(0)) == 2,
    "区=%r" % (编q2.折叠区(编q2.document().findBlockByNumber(0)),))
-编q3 = 新编('x = """\n甲\n乙\n”””\n核说(x)\n')
-检("ASCII 开 + 中文收尾的三引号也能折",
+编q3 = 新编('x = “““\n甲\n乙"""\n”””\n核说(x)\n')
+检("中文三引号内容里的 ASCII 三引号不收尾，仍能折",
    编q3.折叠区(编q3.document().findBlockByNumber(0)) == 2,
    "区=%r" % (编q3.折叠区(编q3.document().findBlockByNumber(0)),))
 
