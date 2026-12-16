@@ -89,8 +89,8 @@ pypi映射 = {
     "核字文档库": "python-docx",   # .docx
     "核演示库": "python-pptx",     # .pptx
     "核文档库": "pypdf",
-    "核图像库": "pillow",
-    "核图像处理库": "pillow",
+    "核图像库": "PIL",
+    "核图像处理库": "PIL",
     "核配置库": "yaml",
     "核编解码库": "json",
     # —— 工具 / 其它 ——
@@ -118,7 +118,7 @@ pypi说明 = {
     "python-docx": "读写 .docx Word 文档",
     "python-pptx": "读写 .pptx 演示文稿",
     "pypdf": "读写 PDF：合并、拆分、提取文字",
-    "pillow": "图像处理：缩放、裁剪、格式转换",
+    "PIL": "图像处理：缩放、裁剪、格式转换",
     "yaml": "读写 YAML 配置（比 JSON 更适合人写）",
     "json": "标准库的 JSON 解析（不需要额外安装）",
     "datetime": "标准库的日期时间（不需要额外安装）",
@@ -145,8 +145,11 @@ def 英文名(中文名):
 #: 两者经常不一样 —— 这张表里的三条就是实测会踩的：
 #:   · `import yaml` 的发行包叫 **PyYAML**；PyPI 上确实有个叫 `yaml` 的包，
 #:     但它是早已废弃的占位包，装上去 import 仍然失败。
-#:   · `import PIL` / `import pillow` 的发行包叫 **Pillow**（大小写不敏感，
-#:     但写成小写在某些索引镜像上会 404）。
+#:   · `import PIL` 的发行包叫 **Pillow**（`pip install pillow`；
+#:     Pillow 只提供 `PIL` 顶层包，没有可导入的 `pillow` 模块，
+#:     所以 `核图像库` 必须映射到 `PIL` 而不是 `pillow`）。
+#:   · 小写 `pillow` 仍作为导入名到发行名的兼容输入保留在 `pip包名` 里，
+#:     因为拿到发行名/旧写法的调用方可能直接传给 `安装名`。
 #:   · `核统计分布库` 映射到 `scipy.stats`，那是**子模块**，没有同名的发行包，
 #:     要装的是 `scipy`。
 #: 映射里没有的走默认：取第一段（`scipy.stats` → `scipy`）。

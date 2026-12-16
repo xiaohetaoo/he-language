@@ -5588,23 +5588,41 @@ def _跑安装(参数):
     if 好:
         print(说明)
         if 走pip:
-            # PyPI 库名是英文的 —— 提示要按**英文名**写，
-            # 不然用户写「核导入 numpy」结果发现要写「核导入 核数值库」。
+            # 提示里的 `import` 名必须用真正的导入名（PIL / yaml），
+            # 不能用 pip 发行包名（Pillow / PyYAML）—— `import Pillow`
+            # 和 `import PyYAML` 都不存在。用户输入中文名时优先回显
+            # 他用的那个中文写法。
+            导入名 = None
             中文名 = None
             try:
                 import pypi映射
 
-                for 中, 英 in pypi映射.pypi映射.items():
-                    if 英 == 装名:
-                        中文名 = 中
-                        break
-            except Exception:  # noqa: BLE001
-                pass
+                中英 = pypi映射.pypi映射
+                if 包名 in 中英:
+                    导入名 = 中英[包名]
+                    中文名 = 包名
+                elif 包名 in set(中英.values()):
+                    导入名 = 包名
+                else:
+                    for 中, 英 in 中英.items():
+                        if pypi映射.安装名(英) == 装名:
+                            导入名 = 英
+                            中文名 = 中
+                            break
+                if 导入名 is None:
+                    导入名 = 包名
+                if 中文名 is None:
+                    for 中, 英 in 中英.items():
+                        if 英 == 导入名:
+                            中文名 = 中
+                            break
+            except Exception:  # noqa: BLE001 - 映射表不在就按装名提示
+                导入名 = 装名
             if 中文名:
                 print("提示：写「import %s」或「核导入 %s」都能用它了。"
-                      % (装名, 中文名))
+                      % (导入名, 中文名))
             else:
-                print("提示：写「import %s」就能用它了。" % 装名)
+                print("提示：写「import %s」就能用它了。" % 导入名)
         else:
             print("提示：现在可以直接写「核导入 %s」用它了。" % 包名)
         return 0

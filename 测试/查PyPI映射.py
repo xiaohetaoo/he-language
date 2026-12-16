@@ -51,7 +51,7 @@ for 中, 英 in pypi映射.pypi映射.items():
     "numpy": {"核矩阵库"},
     "pandas": {"核表格库"},
     "requests": {"核爬虫库"},
-    "pillow": {"核图像处理库"},
+    "PIL": {"核图像处理库"},
 }
 真问题 = {k: v for k, v in 重复.items() if not (k in 别名白名单)}
 检(not 真问题, "没有多余的别名：%s" % (真问题 or "无"))
@@ -142,6 +142,33 @@ for 中, 英 in sorted(pypi映射.pypi映射.items()):
         print("  !!   %s → %r（应该是 import %s）" % (中, 译, 英))
     else:
         print("  ok   %s → %s" % (中, 英))
+
+检("import PIL" in 核.转译("核导入 核图像库\n", "<测>")
+   and "import pillow" not in 核.转译("核导入 核图像库\n", "<测>"),
+   "核图像库 翻译成真实可导入的 import PIL，而不是不存在的 import pillow")
+# 安装成功后的提示必须给真实导入名（PIL/yaml），不能给发行名（Pillow/PyYAML）
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import 包管理器  # noqa: E402
+
+_原装PyPI = 包管理器.装PyPI
+try:
+    包管理器.装PyPI = lambda *a, **k: (True, "已装好")
+    for _中文, _应导入, _不应导入 in (
+        ("核配置库", "yaml", "PyYAML"),
+        ("核图像库", "PIL", "Pillow"),
+    ):
+        _缓冲 = io.StringIO()
+        with contextlib.redirect_stdout(_缓冲):
+            _码 = 核.命令行(["安装", _中文, "--pip"])
+        _输出 = _缓冲.getvalue()
+        检(_码 == 0
+           and ("import %s" % _应导入) in _输出
+           and ("核导入 %s" % _中文) in _输出
+           and ("import %s" % _不应导入) not in _输出,
+           "安装 %s 后提示用 import %s 而不是发行名 %s" % (_中文, _应导入, _不应导入))
+finally:
+    包管理器.装PyPI = _原装PyPI
 
 print()
 if 问题:
