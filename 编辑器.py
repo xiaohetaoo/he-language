@@ -549,6 +549,13 @@ class 编辑器(QPlainTextEdit):
         self._补全列表 = None
         self._补全前缀 = ""
         self._补全起点 = None
+        # **去抖**：自动弹补全要算候选，而候选要遍历全文找定义。
+        # 实测 5000 行文档每次按键 34ms、20000 行 140ms —— 每次按键都算
+        # 会明显卡手。改成停顿 180ms 后才算（和 大纲 的 220ms 同一模式）。
+        self._补全定时器 = QTimer(self)
+        self._补全定时器.setSingleShot(True)
+        self._补全定时器.setInterval(180)
+        self._补全定时器.timeout.connect(self.显示补全)
         # 出错行高亮（运行报错 / 语法检查定位用）：None 表示没有。
         self._错误行 = None
         # 当前行选区与出错行选区必须**共存**：两者都走 setExtraSelections，
@@ -756,6 +763,11 @@ class 编辑器(QPlainTextEdit):
             self.隐藏补全()
 
     def 隐藏补全(self):
+        # **停掉排队的刷新** —— 否则「打字 → 排队 → 按 Esc 收起 →
+        # 180ms 后定时器照样触发 → 候选又弹出来」。
+        定时 = getattr(self, "_补全定时器", None)
+        if 定时 is not None:
+            定时.stop()
         列表 = getattr(self, "_补全列表", None)
         if 列表 is not None:
             try:
@@ -927,17 +939,31 @@ class 编辑器(QPlainTextEdit):
         return super().eventFilter(对象, 事件)
 
     def _补全_按键后刷新(self, 事件):
-        """普通按键走完默认处理后，按敲下的字符决定刷新还是收起候选。"""
+        """普通按键走完默认处理后，按敲下的字符决定排队刷新还是收起候选。
+
+        **不在这里立即算候选** —— 候选要遍历全文找定义，
+        5000 行文档一次 34ms、20000 行 140ms，每次按键都算会明显卡手。
+        改成 `_补全_排队刷新()`，停顿 180ms 后才真正计算。
+
+        非词字符（空格、括号、标点）仍然**立即收起** —— 那是纯 UI 操作，
+        不涉及遍历，收得越及时越好。
+        """
         if not getattr(self, "_补全开", True):
             return
         if 事件.key() == Qt.Key_Backspace:
-            self.显示补全()
+            self._补全_排队刷新()
             return
         文本 = 事件.text()
         if 文本 and all(补全.是词字符(字) for 字 in 文本):
-            self.显示补全()
+            self._补全_排队刷新()
         else:
             self.隐藏补全()
+
+    def _补全_排队刷新(self):
+        """停顿 180ms 后再算候选；连续打字只算最后一次。"""
+        定时 = getattr(self, "_补全定时器", None)
+        if 定时 is not None:
+            定时.start()
 
     def mousePressEvent(self, 事件):
         # 鼠标点了别处，光标会挪走 —— 候选列表跟着收起，免得住留旧词表
@@ -2247,7 +2273,9 @@ class 编辑器(QPlainTextEdit):
         super().inputMethodEvent(事件)
         # 组字中收起补全（别跟输入法自己的候选窗打架）；上屏后再按前缀弹
         if not self._组字中 and getattr(self, "_补全开", True):
-            self.显示补全()
+            # 上屏后同样走排队：一次上屏可能带进多个字，
+            # 立即算候选一样会在大文档上卡一下。
+            self._补全_排队刷新()
         elif self._组字中:
             self.隐藏补全()
 
