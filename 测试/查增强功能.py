@@ -1010,6 +1010,32 @@ finally:
 检(净4.get("字号") == 20 and not 问4, "配置清洗：字号数字字符串仍转成整数")
 
 print()
+print("--- 启动器透传相对路径参数 ---")
+import subprocess  # noqa: E402
+import _启动器_核  # noqa: E402
+import _启动器_核工坊 as _启坊  # noqa: E402
+
+_rel基准 = tempfile.mkdtemp(prefix="核启动器_")
+清理目录.append(_rel基准)
+_rel文件 = os.path.join(_rel基准, "相对.xht")
+with open(_rel文件, "w", encoding="utf-8") as _f:
+    _f.write('核说("相对启动")\n')
+_p = subprocess.run(
+    [sys.executable, os.path.join(根, "_启动器_核.py"), "相对.xht"],
+    cwd=_rel基准, capture_output=True, timeout=60,
+    env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+)
+_rel输出 = ((_p.stdout or b"") + (_p.stderr or b"")).decode("utf-8", "replace")
+检(_p.returncode == 0 and "相对启动" in _rel输出,
+   "核启动器保留调用者工作目录，相对 .xht 路径能打开",
+   (_rel输出 or "")[:160])
+_预绝对 = os.path.abspath("绝对.xht")
+_转后 = _启坊._转绝对参数(["子/相对.xht", _预绝对, "--选项"], 基准=_rel基准)
+检(_转后 == [os.path.join(_rel基准, "子", "相对.xht"), _预绝对, "--选项"],
+   "核工坊启动器把相对路径参数按原目录转绝对，绝对路径与开关原样保留",
+   str(_转后))
+
+print()
 if 坏:
     print("增强功能：%d 处问题" % len(坏))
     for 一 in 坏:

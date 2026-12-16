@@ -56,7 +56,9 @@ def 主():
         print("或者改用完整打包版 HeLanguage-win64.exe（无需 Python）。")
         return 2
     命令 = 解释器 + [目标] + sys.argv[1:]
-    return subprocess.run(命令, cwd=这里).returncode
+    # 不改变工作目录：用户从别处写 `核.exe 相对路径.xht` / 相对输出路径时，
+    # 应当按调用者当前目录解析，和直接跑 `python 核.py` 一致。
+    return subprocess.run(命令).returncode
 
 
 if __name__ == "__main__":

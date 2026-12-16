@@ -54,6 +54,18 @@ def _报错对话框(标题, 内容):
         pass
 
 
+def _转绝对参数(参数, 基准=None):
+    """把相对路径参数按启动器当前目录转成绝对路径（子进程 cwd 要切到 exe 目录）。"""
+    基 = os.path.abspath(基准 or os.getcwd())
+    出 = []
+    for 项 in 参数:
+        if not 项 or 项.startswith("-") or os.path.isabs(项):
+            出.append(项)
+        else:
+            出.append(os.path.abspath(os.path.join(基, 项)))
+    return 出
+
+
 def 主():
     # 打包版：exe 与 核工坊Qt.py 同目录（sys.executable 所在处）。
     # 源码直接跑：__file__ 所在处才是脚本目录，sys.executable 是 Python
@@ -74,7 +86,7 @@ def 主():
                     "没找到 Python。\n\nzip 版需要 Python 3.12+；"
                     "不装 Python 请用完整打包版 HeLanguage-win64.exe。")
         return 2
-    命令 = 解释器 + [目标] + sys.argv[1:]
+    命令 = 解释器 + [目标] + _转绝对参数(sys.argv[1:])
     # 界面进程：detached，关闭启动器也不影响窗口
     subprocess.Popen(命令, cwd=这里,
                      creationflags=subprocess.CREATE_NO_WINDOW)
