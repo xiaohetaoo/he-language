@@ -795,6 +795,12 @@ class 编辑器(QPlainTextEdit):
         并且不受「在字符串/注释里不弹」的限制。自动弹出开关关闭时，
         手动强制呼出仍然可用（设置项文案就是「输入时弹出…Ctrl+Space 手动呼出」）。
         """
+        # 手动呼出（或别的路径直接调进来）时，之前排队的自动刷新已经过时：
+        # 不取消的话，它 180ms 后会在新光标位置重新判定，例如空前缀的手动
+        # 弹层会被那次非强制刷新当成「无前缀」立刻收掉。
+        定时 = getattr(self, "_补全定时器", None)
+        if 定时 is not None:
+            定时.stop()
         if self.isReadOnly() or (not 强制 and not getattr(self, "_补全开", True)):
             self.隐藏补全()
             return
@@ -949,12 +955,16 @@ class 编辑器(QPlainTextEdit):
         不涉及遍历，收得越及时越好。
         """
         if not getattr(self, "_补全开", True):
+            # 自动补全关着时也可以用 Ctrl+Space 手动呼出；之后再敲字或退格，
+            # 选手动弹层里还是旧前缀的候选，必须收起。
+            self.隐藏补全()
             return
-        if 事件.key() == Qt.Key_Backspace:
-            self._补全_排队刷新()
-            return
+        键 = 事件.key()
         文本 = 事件.text()
-        if 文本 and all(补全.是词字符(字) for 字 in 文本):
+        if 键 == Qt.Key_Backspace or (文本 and all(补全.是词字符(字) for 字 in 文本)):
+            # 先把旧候选收起再排队：新字符已经进了编辑区，但候选还没按新前缀
+            # 重算；这段窗口里若留着旧弹层，按回车会把旧候选顶到新前缀上。
+            self.隐藏补全()
             self._补全_排队刷新()
         else:
             self.隐藏补全()

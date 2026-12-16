@@ -676,7 +676,10 @@ class 主窗(QMainWindow):
             try:
                 if not os.path.isfile(路径):
                     continue
-                编 = self.打开(路径)
+                # 启动恢复不是用户主动打开：不能把上次会话的标签按打开顺序
+                # 重新塞进「最近打开」，否则 20 个恢复标签会把原有最近记录
+                # 全部挤掉。
+                编 = self.打开(路径, 记最近=False)
             except Exception:  # noqa: BLE001
                 continue
             if 编 is not None:
@@ -1882,7 +1885,7 @@ class 主窗(QMainWindow):
         self.状态("已重新加载 %s" % os.path.basename(路径))
         return True
 
-    def 打开(self, 路径):
+    def 打开(self, 路径, 记最近=True):
         # 去重要在 abspath 之后比（P1-27）：相对路径与绝对路径指向
         # 同一个文件时必须只开一个标签。
         规范 = self._规范路径(路径)
@@ -1929,7 +1932,8 @@ class 主窗(QMainWindow):
         self.文档集.append(编)
         self.标签栏.addTab(self._文件名(编))
         self._显示文档(编)
-        self.加最近(路径)
+        if 记最近:
+            self.加最近(路径)
         self.状态("已打开 %s" % os.path.basename(路径))
         return 编
 
@@ -3173,6 +3177,9 @@ class 主窗(QMainWindow):
         if self.当前 is None:
             self.状态("没有打开的文档")
             return
+        # 先清掉上一次的错误行高亮：本轮若检查通过、报错位置解析不出来，
+        # 或检查器自己出错，都不该继续挂着一条过期的红线。
+        self.当前.清除错误行()
         路径 = self.当前.文件路径 or os.path.join(self.项目目录, "未命名%s" % self.内核.扩展名)
         # 未定义清单写到**这个源文件所在的目录** —— 和 运行() 里内核自己
         # 写清单的位置保持同一个口径（见 核.默认报告路径）。
@@ -3233,8 +3240,6 @@ class 主窗(QMainWindow):
             except Exception:  # noqa: BLE001
                 pass
         else:
-            # 上一次失败留下的出错行高亮不该跟着「检查通过」继续挂着。
-            self.当前.清除错误行()
             if 详情.strip():
                 # 有提示（比如未定义名清单）也要让用户看见控制台。
                 self._露出运行窗()

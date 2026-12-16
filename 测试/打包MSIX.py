@@ -481,7 +481,12 @@ def 主():
         print("     占位包能装能跑，但**不能上传商店**（Identity 不匹配会被拒）。")
         if "--占位" in 参数:
             配置 = json.load(open(配置路径, encoding="utf-8"))
-            print("   （--占位 已指定，用占位值继续）")
+            # **换成合法 ASCII 占位值** —— 模板里的 `待填.待填` 含中文，
+            # makeappx 会拒（C00CE169）。占位包只用来验证打包流程。
+            配置["IdentityName"] = "NuclearWorkshop.NuclearWorkshop"
+            配置["Publisher"] = "CN=NuclearWorkshop"
+            print("   （--占位 已指定：用 ASCII 占位 Identity，"
+                  "**此包不能提交商店**）")
         else:
             return 1
 
