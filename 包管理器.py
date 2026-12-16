@@ -1183,7 +1183,9 @@ def 装PyPI(包名, 升级=False, 超时=900):
         try:
             return subprocess.run(
                 参数, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=超时), None
+                encoding="utf-8", errors="replace", timeout=超时,
+                # GUI 里装 pip 包不能闪控制台窗口
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)), None
         except subprocess.TimeoutExpired:
             return None, "pip 装超时（>%d 秒），多半是在下载大包" % 超时
         except OSError as e:
@@ -1237,7 +1239,8 @@ def 卸PyPI(包名, 超时=300):
     try:
         结果 = subprocess.run(
             命令 + ["uninstall", "--yes", 包名], capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=超时)
+            text=True, encoding="utf-8", errors="replace", timeout=超时,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         return False, "pip 卸超时"
     except OSError as e:

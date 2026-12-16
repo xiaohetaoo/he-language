@@ -627,6 +627,21 @@ print("--- 包名不能当目录用（否则能删到库目录外面）---")
 检(not 好 and "不能为空" in 说明, "pip 卸载拒收以 - 开头的包名：%s" % 说明[:60])
 好, 说明 = 包管理器.装PyPI("-r")
 检(not 好 and "以 - 开头" in 说明, "pip 安装拒收以 - 开头的包名：%s" % 说明[:60])
+# pip 子进程不能闪黑窗（GUI 装/卸包会看到控制台窗口）
+from unittest import mock  # noqa: E402
+_pip捕获 = []
+def _假piprun(参数, **选项):
+    _pip捕获.append(选项)
+    return subprocess.CompletedProcess(
+        参数, 0, "Successfully installed 演示包\n", "")
+with mock.patch.object(包管理器, "pip命令", return_value=["pip"]), \
+        mock.patch.object(包管理器.subprocess, "run", side_effect=_假piprun):
+    _好装, _ = 包管理器.装PyPI("演示包")
+    _好卸, _ = 包管理器.卸PyPI("演示包")
+检(_好装 and _好卸 and len(_pip捕获) >= 2
+   and all(项.get("creationflags", 0)
+           == getattr(subprocess, "CREATE_NO_WINDOW", 0) for 项 in _pip捕获),
+   "pip 安装与卸载子进程都带无窗口标志，不闪控制台")
 
 
 # ---------------------------------------------------------------------------
