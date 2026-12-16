@@ -66,7 +66,12 @@ class 函数任务(QRunnable):
         try:
             结果 = self._函数()
         except Exception as e:  # noqa: BLE001 - 后台错误必须回主线程，不能静默消失
-            self._发(self._信号.失败, self._任务号, str(e))
+            # 扫描跑到一半被新查询/关窗作废时，函数会抛异常退出；这时任务
+            # 已经作废，不能再把空异常文本当「失败」回调给界面。
+            if _已取消(self._取消):
+                self._发(self._信号.取消, self._任务号)
+            else:
+                self._发(self._信号.失败, self._任务号, str(e))
         else:
             self._发(self._信号.完成, self._任务号, 结果)
 

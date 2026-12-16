@@ -191,6 +191,9 @@ class 项目查找对话框(QDialog):
         # 只要按了查找（哪怕这次输入不合法），在途的旧后台结果就作废，
         # 否则旧结果回来会把「先输入／正则写错了」状态和结果树冲掉。
         self._作废旧()
+        # 结果树只属于上一次查询：这次输入为空、目录失效或正则写错时也要清掉，
+        # 否则状态栏已提示错误，下面还留着旧关键词的命中，双击会跳到无关位置。
+        self.结果树.clear()
         代 = self._代
         令牌 = self._令牌
         已取消 = lambda: 令牌[0] != 代
@@ -211,7 +214,6 @@ class 项目查找对话框(QDialog):
             except re.error as e:
                 self.状态.setText("正则写错了：%s" % e)
                 return
-        self.结果树.clear()
         self.状态.setText("正在查找「%s」…" % 词)
         self._池.跑(
             lambda: 扫描项目(目录, 词, 区分, 正则, 取消=已取消),
@@ -226,6 +228,7 @@ class 项目查找对话框(QDialog):
         词 给了就写进输入框。正则错误、目录不存在时返回 None。
         """
         self._作废旧()  # 一开始就作废在途旧结果，包括后面提前返回的失败分支
+        self.结果树.clear()
         if 词 is not None:
             self.输入框.setText(词)
         词 = self.输入框.text()
@@ -240,7 +243,6 @@ class 项目查找对话框(QDialog):
         try:
             结果 = 扫描项目(目录, 词, 区分, 正则)
         except re.error as e:
-            self.结果树.clear()
             self.状态.setText("正则写错了：%s" % e)
             return None
         self._显示结果(词, 结果)

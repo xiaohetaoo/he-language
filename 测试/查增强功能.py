@@ -155,6 +155,12 @@ print("=== 一、代码补全：纯逻辑 ===")
     "    核定义 取(自己)：\n"
     "        核返回 自己\n"
     "核从 数学 核导入 核正弦, 核余弦 核作为 余弦\n"
+    "核导入 核数学库 核作为 数\n"
+    "核导入 工具\n"
+    "import os as 系统库\n"
+    "import os.path\n"
+    "核定义 带[怪]：\n"
+    "    核通过\n"
     '核说("""\n'
     "核定义 假定义()：\n"
     "    核通过\n"
@@ -165,6 +171,10 @@ print("=== 一、代码补全：纯逻辑 ===")
 检("招呼" in 定义名 and "异步取" in 定义名 and "盒子" in 定义名 and "取" in 定义名,
    "文档定义名：核定义 / 核异步 / 核类 / 方法")
 检("核正弦" in 定义名 and "余弦" in 定义名, "文档定义名：核导入（含核作为别名）")
+检("数" in 定义名 and "工具" in 定义名 and "系统库" in 定义名,
+   "文档定义名：核导入/import 的模块名与别名", str(定义名))
+检("os.path" not in 定义名 and "带[怪]" not in 定义名,
+   "文档定义名：过滤点号模块与含符号的非法定义名", str(定义名))
 检("假定义" not in 定义名 and "注释假" not in 定义名,
    "文档定义名：跳过三引号字符串与注释里的假定义", str(定义名))
 
@@ -183,6 +193,9 @@ print("=== 一、代码补全：纯逻辑 ===")
 样式浅 = 主题.生成样式(主题.取主题("浅色"), 12, "Consolas")
 检("QListWidget#补全列表" in 样式深 and "QListWidget#补全列表" in 样式浅,
    "主题：深/浅色都包含补全弹层样式")
+检("QListWidget#补全列表 QScrollBar:vertical" in 样式深
+   and "QListWidget#补全列表 QScrollBar:vertical" in 样式浅,
+   "主题：补全弹层滚动条槽色跟浮层底一致")
 
 print("=== 二、代码补全：编辑器交互 ===")
 w = 核工坊Qt.主窗()
@@ -241,13 +254,56 @@ w = 核工坊Qt.主窗()
 编.显示补全()
 QApplication.sendEvent(编._补全列表,
                       QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, "呼"))
-检(编.toPlainText().splitlines()[-1] == "核说(招呼" and 编._补全可见()
-   and 编._补全列表.count() == 1 and 编._补全列表.item(0).text() == "招呼声",
-   "列表事件过滤器把普通字符转发给编辑器并刷新候选")
+检(编.toPlainText().splitlines()[-1] == "核说(招呼" and not 编._补全可见()
+   and 编._补全定时器.isActive(),
+   "列表事件过滤器把普通字符转发给编辑器，旧候选先收起再等去抖")
+等去抖(编)
+检(编._补全可见() and 编._补全列表.count() == 1
+   and 编._补全列表.item(0).text() == "招呼声",
+   "去抖结束后按新前缀刷新出正确候选")
 检(编._补全列表.item(0).sizeHint().height()
    == max(22, 编._补全列表.fontMetrics().height() + 8),
    "补全弹层按列表自身字体固定项高（高分屏下不会只露 4–5 项）")
 编.隐藏补全()
+
+# 弹层开着时继续输入：新字符已进编辑区、候选还没重算，旧弹层必须先收起，
+# 否则这时回车会把旧候选顶到新前缀上（实测「招」弹「招呼乙」，敲「声」后
+# 直接回车仍上屏「招呼乙」）。
+编.置文本(
+    "核定义 招呼乙()：\n    核通过\n核定义 招呼声()：\n    核通过\n核说(招"
+)
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+检(编._补全可见() and 编._补全列表.count() == 2, "「招」前缀弹出两个候选")
+旧首 = 编._补全列表.item(0).text()
+编.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, "声"))
+检(not 编._补全可见() and 编._补全定时器.isActive(),
+   "输入新字符后旧候选立即收起，不会拿旧候选误上屏", "旧首=" + 旧首)
+等去抖(编)
+检(not 编._补全可见() and 编.toPlainText().splitlines()[-1] == "核说(招声",
+   "新前缀无匹配时去抖后保持收起，文本不被旧候选改写",
+   repr(编.toPlainText().splitlines()[-1]))
+
+# 程序化改文本 / 跳到行（菜单动作、报错定位等）也要收起弹层
+编.置文本("核定义 招呼声()：\n    核通过\n核说(招")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+编.insertPlainText("呼")
+检(not 编._补全可见(), "程序化改文本（菜单动作/撤销）后旧候选收起")
+编.置文本("核定义 招呼声()：\n    核通过\n核说(招)\n乙 = 2\n")
+游 = 编.textCursor()
+块三 = 编.document().findBlockByNumber(2)
+游.setPosition(块三.position() + 4)
+编.setTextCursor(游)
+编.显示补全()
+检(编._补全可见(), "定位前弹层正常可见")
+检(编.跳到行(4) is True and not 编._补全可见()
+   and 编.textCursor().blockNumber() + 1 == 4,
+   "跳到行搬走光标时收起旧候选，不拿旧词替换新行前缀")
 
 # Ctrl+Space：空前缀也能呼出
 编.置文本("甲 = 1\n")
@@ -277,8 +333,26 @@ w.设自动补全(False)
 检(not 编._补全可见(), "关闭自动补全后不再自动弹层")
 按键(编, Qt.Key_Space, " ", Qt.ControlModifier)
 检(编._补全可见(), "关闭自动补全后 Ctrl+Space 仍可手动呼出")
+编.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, "呼"))
+检(not 编._补全可见(),
+   "关闭自动补全时，手动呼出的弹层在继续键入后也会收起（不残留旧候选）")
 编.隐藏补全()
 w.设自动补全(True)
+
+# 去抖还没触发时立刻手动呼出：旧定时器必须被取消，不能过会儿把弹层收掉
+编.置文本("")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, "a"))
+编.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Backspace, Qt.NoModifier, ""))
+检(编._补全定时器.isActive(), "退格后仍有排队的自动刷新")
+按键(编, Qt.Key_Space, " ", Qt.ControlModifier)
+检(编._补全可见() and not 编._补全定时器.isActive(),
+   "手动 Ctrl+Space 取消在途去抖（空前缀手动弹层不会被随后收掉）")
+QTest.qWait(280)
+检(编._补全可见(), "等过去抖时长后手动弹层仍在")
+编.隐藏补全()
 
 # 输入法组字时让路
 编._组字中 = True
@@ -384,6 +458,19 @@ try:
     框.勾正则.setChecked(True)
     检(框.同步查找("(") is None and "正则" in 框.状态.text(),
        "面板对写错的正则给出提示而不崩")
+    检(框.结果树.topLevelItemCount() == 0,
+       "同步查找正则在写错时清掉旧结果树（状态与列表一致）")
+    框.勾正则.setChecked(False)
+    框.同步查找("苹果")
+    框.勾正则.setChecked(True)
+    框.输入框.setText("(")
+    框.查找()
+    检(框.结果树.topLevelItemCount() == 0 and "正则" in 框.状态.text(),
+       "异步查找正则写错时也清掉旧结果树")
+    框.输入框.setText("")
+    框.查找()
+    检(框.结果树.topLevelItemCount() == 0 and "先输入" in 框.状态.text(),
+       "空关键词查找同样清掉旧结果树")
     框.勾正则.setChecked(False)
     框.状态.setText("正在查找「旧」…")
     框._失败(框._代 - 1, "旧失败")
@@ -479,6 +566,10 @@ w._写控制台(运行文)
 检(w._本轮输出字 <= 500000
    and 报错定位.解析出错位置("".join(w._本轮输出)) == (2, None),
    "超长输出只保留尾部，末尾报错仍可解析", str(w._本轮输出字))
+w._写控制台("清空前残留\n")
+w.清空控制台()
+检(w.控制台.toPlainText() == "" and w._本轮输出 == [] and w._本轮输出字 == 0,
+   "清空控制台同时清掉报错解析用的本轮输出缓冲")
 w._本轮输出 = None
 w._本轮输出字 = 0
 
@@ -629,19 +720,26 @@ print("=== 八、会话恢复与配置清洗 ===")
 清理目录.append(会话项目)
 甲 = os.path.join(会话项目, "甲.xht")
 乙 = os.path.join(会话项目, "乙.xht")
+旧 = os.path.join(会话项目, "旧最近.xht")
 with open(甲, "w", encoding="utf-8") as f:
     f.write("甲 = 1\n")
 with open(乙, "w", encoding="utf-8") as f:
     f.write("乙 = 2\n")
+with open(旧, "w", encoding="utf-8") as f:
+    f.write("旧 = 3\n")
 try:
     os.environ["核工坊_配置目录"] = 会话配置
     with open(os.path.join(会话配置, "工坊配置.json"), "w", encoding="utf-8") as f:
         json.dump({
             "项目目录": 会话项目,
+            "最近": [os.path.abspath(旧)],
             "上次标签": [甲, 乙, os.path.join(会话项目, "不存在.xht")],
             "上次当前标签": 乙,
         }, f, ensure_ascii=False)
     w会 = 核工坊Qt.主窗()
+    检(w会.最近 == [os.path.abspath(旧)],
+       "启动恢复标签不污染「最近打开」列表",
+       str([os.path.basename(x) for x in w会.最近]))
     检(w会.标签栏.count() == 2,
        "启动恢复上次打开的文件标签（跳过不存在的）",
        str([w会.标签栏.tabText(i) for i in range(w会.标签栏.count())]))

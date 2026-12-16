@@ -576,6 +576,9 @@ class 编辑器(QPlainTextEdit):
         self.textChanged.connect(self._文本变化)
         # 占位层也要跟着刷新：文档一有内容就该消失
         self.textChanged.connect(self._刷新占位)
+        # 文档内容一变，旧候选就作废（不管这次改动来自键盘还是菜单动作：
+        # 切换注释、撤销、跳转定位等程序化修改也走 textChanged）。
+        self.textChanged.connect(self.隐藏补全)
 
         self.高亮 = 高亮器(self.document(), 主窗)
 
@@ -2392,8 +2395,8 @@ class 编辑器(QPlainTextEdit):
         键 = 事件.key()
         文本 = 事件.text()
 
-        # 补全列表开着时先让补全处理上下选/回车/Tab/Esc（走 editor 的按键
-        # 以及 Qt.Popup 列表转过来的按键，最终都到 _补全_处理按键）
+        # 补全列表开着时先让补全处理上下选/回车/Tab/Esc（列表是编辑器
+        # 视口内的子控件，键盘事件本就走这里；事件过滤器只作兜底）
         if self._补全_处理按键(事件):
             事件.accept()
             return
@@ -2917,6 +2920,9 @@ class 编辑器(QPlainTextEdit):
         块 = self.document().findBlockByNumber(号 - 1)
         if not 块.isValid():
             return False
+        # 跳转把光标搬到了别处，弹在旧位置的候选列表必须收起，
+        # 否则回车会拿旧候选替换新行上的前缀。
+        self.隐藏补全()
         游 = QTextCursor(块)
         self.setTextCursor(游)
         self.centerCursor()

@@ -3160,6 +3160,12 @@ class 主窗(QMainWindow):
 
     def 清空控制台(self):
         self.控制台.clear()
+        # 报错定位用的本轮输出缓冲也要跟着清掉：用户点「清空」后再出错，
+        # 解析器不该还从已经不在界面上的旧输出里翻出过期的假报错。
+        缓 = getattr(self, "_本轮输出", None)
+        if isinstance(缓, list):
+            缓.clear()
+            self._本轮输出字 = 0
 
     def _吸输出(self):
         while True:

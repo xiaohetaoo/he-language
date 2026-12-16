@@ -728,6 +728,9 @@ QListWidget#补全列表 {
 QListWidget#补全列表::item {
     padding: 3px 8px; border-radius: 4px; font-size: 13px;
 }
+/* 弹层底色是 __浮层__，不是普通 QListWidget 的 __面板__：不改的话候选超过
+   8 项出现滚动条时，右侧槽位会按上面通用规则涂成 __面板__，多出一条异色竖带。 */
+QListWidget#补全列表 QScrollBar:vertical { background: __浮层__; }
 QGroupBox { color: __文本__; border: none; margin-top: 8px; }
 QLabel { background: transparent; }
 
