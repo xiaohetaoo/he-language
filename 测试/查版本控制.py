@@ -247,8 +247,49 @@ print("== 七之三、未跟踪文件不能读出仓库外 ==")
 # 取差异() 是公开函数，调用方可能把 `../外部.txt` 这类路径直接传进来；
 # 真读出来就等于把仓库外的文件内容显示在版本面板里。
 _仓库外 = os.path.join(根, "..", "核外部读取探测.txt")
-检(版本控制._未跟踪内容(根, _仓库外) is None,
-   "拒绝读取仓库外的未跟踪路径")
+检("拒绝读取仓库外的未跟踪路径",
+   版本控制._未跟踪内容(根, _仓库外) is None)
+
+# 仓库内指向仓库内目标的符号链接也按「不是普通文件」跳过。
+# 以前 islink 写在 realpath 之后，realpath 已经解析掉链接，那条检查恒为假。
+_链目标 = os.path.join(_空库, "链目标.txt")
+with open(_链目标, "w", encoding="utf-8") as f:
+    f.write("链接目标内容\n")
+_链接 = os.path.join(_空库, "链文件.txt")
+try:
+    os.symlink(_链目标, _链接)
+except (OSError, NotImplementedError) as _e:
+    print("  --   建不出符号链接，跳过真实链接测试：%r" % (_e,))
+    # 权限受限时用替换路径函数来验证「realpath 之前检查链接」的回归：
+    # 旧代码只查 realpath 之后的结果（已经解析成普通文件），会漏掉链接。
+    with open(_链接, "w", encoding="utf-8") as f:
+        f.write("占位链接文件\n")
+    _原islink = 版本控制.os.path.islink
+    _原realpath = 版本控制.os.path.realpath
+
+    def _同一路径(a, b):
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(
+            os.path.abspath(b))
+
+    def _模拟islink(路径):
+        return _同一路径(路径, _链接)
+
+    def _模拟realpath(路径):
+        if _同一路径(路径, _链接):
+            return _链目标
+        return _原realpath(路径)
+
+    版本控制.os.path.islink = _模拟islink
+    版本控制.os.path.realpath = _模拟realpath
+    try:
+        检("符号链接检查发生在 realpath 之前",
+           版本控制._未跟踪内容(_空库, "链文件.txt") is None)
+    finally:
+        版本控制.os.path.islink = _原islink
+        版本控制.os.path.realpath = _原realpath
+else:
+    检("仓库内符号链接不当成普通未跟踪文件读取",
+       版本控制._未跟踪内容(_空库, "链文件.txt") is None)
 
 print("== 七之四、git 引号路径里的转义要还原 ==")
 检(版本控制._去引号('"a\\tb.xht"') == "a\tb.xht", "\\t 还原成制表符")
