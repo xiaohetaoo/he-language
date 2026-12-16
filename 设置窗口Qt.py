@@ -8,7 +8,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QListWidgetItem, QPlainTextEdit, QPushButton, QSizePolicy, QSlider,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 import 主题
@@ -18,6 +19,7 @@ sys.path.insert(0, 这里)
 
 import 核  # noqa: E402
 from 核工坊Qt import 带箭头下拉框  # noqa: E402
+import 帮助窗口  # noqa: E402
 
 
 class 设置对话框(QDialog):
@@ -48,10 +50,11 @@ class 设置对话框(QDialog):
         self.setWindowTitle("设置")
         self.setModal(True)
         # 内容 sizeHint 为 450；旧的 560/500 在「外观」页下面留一大块空白。
-        # 460 比 sizeHint 只多 10px，既装得下最高的「关于」页（335），
-        # 也不会在「外观」页下留出过多空白。不要再往 420/390 压：
-        # 那会低于 sizeHint，回归里的「内容高度装得下」断言会失败。
-        self.resize(720, 460)
+        # 0.4.1 起「关于」页多了「更新历史」框（QPlainTextEdit 保底 140px），
+        # 关于页变成最高的一页：离屏 sizeHint 541、真实字体最小 601。
+        # 取 620 让真实字体也装得下，不再被 minimumSizeHint 顶高。
+        # 不要再往 420/390 压：那会低于 sizeHint，回归里的「内容高度装得下」断言会失败。
+        self.resize(720, 620)
         # 独立窗口不会自动继承父窗口样式，必须显式套一份
         self.setStyleSheet(
             主题.生成样式(主窗.主题, 主窗.字号, 主窗.等宽字体名())
@@ -376,7 +379,30 @@ class 设置对话框(QDialog):
         链.mousePressEvent = lambda e: self._打开发布页()
         布局.addWidget(链)
 
-        布局.addStretch(1)
+        # —— 更新历史 ——
+        # 读 版本记录.md 的「版本列表」表（每个版本一行要点，最新在前），
+        # 放在关于页底部随窗口伸缩；不用另开窗口，打开设置→关于就能看。
+        布局.addSpacing(6)
+        布局.addWidget(self._分组("更新历史"))
+        self.更新历史框 = QPlainTextEdit()
+        self.更新历史框.setObjectName("更新历史")
+        self.更新历史框.setReadOnly(True)
+        # 自动换行：要点一条几百字，不换行只能看到开头一截
+        self.更新历史框.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        # QPlainTextEdit 默认 sizeHint 高达 192px（256×192 的编辑区尺寸），
+        # 会把「关于」页的 sizeHint 撑到 562，设置窗口就得开到 700 高。
+        # 垂直方向用 Ignored：sizeHint 不计入页面高度，只保底 140px；
+        # 窗口拉高时它照样跟着伸展（Expanding），多出来的高度都给它。
+        self.更新历史框.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.更新历史框.setMinimumHeight(140)
+        # 路径和主窗「帮助 → 打开版本记录」同一套查找顺序：
+        # 源码目录 → 打包解包目录 → 当前项目目录
+        找文档 = getattr(self.主窗, "_找文档", None)
+        路径 = 找文档("版本记录.md") if 找文档 else None
+        self.更新历史框.setPlainText(
+            帮助窗口.拼更新历史文本(帮助窗口.读更新历史(路径))
+        )
+        布局.addWidget(self.更新历史框, 1)
         return 页
 
     # —— 立即预览 ——

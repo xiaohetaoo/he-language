@@ -763,6 +763,17 @@ _设.show()
 检(_设.sizeHint().height() <= _设.height(),
    "设置窗口：内容高度装得下（hint %d ≤ %d）"
    % (_设.sizeHint().height(), _设.height()))
+# 「关于」页的更新历史：只读文本框、最新版本在最前、随版本记录.md 更新
+_设.左栏.setCurrentRow(3)
+应用.processEvents()
+_盒 = getattr(_设, "更新历史框", None)
+检(_盒 is not None and _盒.isReadOnly(), "设置关于页有只读的更新历史框")
+if _盒 is not None:
+    _文 = _盒.toPlainText()
+    检(_文.startswith("v" + 核.版本),
+       "更新历史框最新一条在最前、是当前版本", _文[:60])
+    检("v0.0.1" in _文, "更新历史框含最早版本 v0.0.1")
+    检(_盒.height() >= 140, "更新历史框有可见高度（%d）" % _盒.height())
 _设.取消()
 _设.deleteLater()
 

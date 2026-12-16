@@ -518,7 +518,8 @@ QPlainTextEdit#editor { placeholder-text-color: transparent; }
  * 这里固定 13px，并且允许换行，和编辑器字号解耦。
  */
 QPlainTextEdit#console, QTextEdit#console,
-QPlainTextEdit#版本历史, QTextEdit#版本历史 {
+QPlainTextEdit#版本历史, QTextEdit#版本历史,
+QPlainTextEdit#更新历史, QTextEdit#更新历史 {
     background: __控制台底__; color: __控制台字__;
     selection-background-color: __选区__;
     font-size: 13px;
@@ -527,7 +528,8 @@ QPlainTextEdit#console, QTextEdit#console {
     /* 控制台保留等宽字体：运行输出里的对齐（表格、缩进）靠它 */
     font-family: "__等宽字体__";
 }
-QPlainTextEdit#版本历史, QTextEdit#版本历史 {
+QPlainTextEdit#版本历史, QTextEdit#版本历史,
+QPlainTextEdit#更新历史, QTextEdit#更新历史 {
     /* 这里不写 word-wrap：QSS 没有这个属性，写了 Qt 会打印
        「Unknown property word-wrap」并且完全不生效。
        换行由控件自己控制（QPlainTextEdit.setLineWrapMode）。 */
