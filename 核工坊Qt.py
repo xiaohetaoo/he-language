@@ -1590,8 +1590,6 @@ class 主窗(QMainWindow):
                 名 = "● " + 名
             if self.标签栏.tabText(i) != 名:
                 self.标签栏.setTabText(i, 名)
-            # 标签数/宽度变了要重新决定截断方式
-            self._调标签截断()
             # **tooltip 给全名**（截图审查发现的问题）：
             # 标签窄的时候 Qt 会把文字截断，`视觉审查_坏.xht` 变成
             # 「视觉审查_坏」—— 中间截断比结尾截断更难认（看不出是哪个文件）。
@@ -1600,6 +1598,8 @@ class 主窗(QMainWindow):
             提示 = 全名 or self._文件名(d)
             if self.标签栏.tabToolTip(i) != 提示:
                 self.标签栏.setTabToolTip(i, 提示)
+        # 标签数/宽度变了要重新决定截断方式（循环外一次即可）
+        self._调标签截断()
 
     def _调标签截断(self):
         """按「平均每个标签能分到多宽」决定截断方式。
@@ -1660,6 +1660,8 @@ class 主窗(QMainWindow):
             return False
         self.文档集.remove(编)
         self.标签栏.removeTab(索引)
+        # 关后台标签不会走 _显示文档，少了这次重算，标签变少后还会停在中间截断
+        self._调标签截断()
         编.setParent(None)
         编.deleteLater()
         if self.当前 is 编:
@@ -2534,6 +2536,7 @@ class 主窗(QMainWindow):
         self.制表宽 = self._安全制表宽(宽)
         for d in self.文档集:
             d.设制表宽(self.制表宽)
+        self._刷新大纲()
         self.更新状态栏()
         self.存配置()
 
@@ -2562,6 +2565,7 @@ class 主窗(QMainWindow):
         """
         for d in self.文档集:
             d.应用设置()
+        self._刷新大纲()
         self.更新状态栏()
         if 保存:
             self.存配置()
@@ -3229,6 +3233,8 @@ class 主窗(QMainWindow):
             except Exception:  # noqa: BLE001
                 pass
         else:
+            # 上一次失败留下的出错行高亮不该跟着「检查通过」继续挂着。
+            self.当前.清除错误行()
             if 详情.strip():
                 # 有提示（比如未定义名清单）也要让用户看见控制台。
                 self._露出运行窗()
@@ -4424,13 +4430,22 @@ class 主窗(QMainWindow):
         # 上次会话恢复完成前不写「上次标签」：启动途中 装载项目树() 也会
         # 调 存配置()，那时文档集还是空的，写了会把用户上次的标签记录冲掉。
         if getattr(self, "_会话已恢复", False):
-            self.配置["上次标签"] = [
-                d.文件路径 for d in self.文档集 if getattr(d, "文件路径", None)
-            ][:20]
             当前 = getattr(self, "当前", None)
-            self.配置["上次当前标签"] = (
+            当前路径 = (
                 当前.文件路径 if 当前 is not None and getattr(当前, "文件路径", None) else ""
             )
+            路径们 = [
+                d.文件路径 for d in self.文档集 if getattr(d, "文件路径", None)
+            ][:20]
+            # 超过 20 个标签时当前标签可能落在截断范围外，恢复后就会跳到别人身上；
+            # 把它补进列表（替换最后一项），保证「上次当前标签」一定可恢复。
+            if 当前路径 and 当前路径 not in 路径们:
+                if len(路径们) >= 20:
+                    路径们[-1] = 当前路径
+                else:
+                    路径们.append(当前路径)
+            self.配置["上次标签"] = 路径们
+            self.配置["上次当前标签"] = 当前路径
         self.配置.update({
             "主题": self.主题名,
             "字号": self.字号,
@@ -4539,6 +4554,22 @@ class 主窗(QMainWindow):
         """
         self.close()
 
+    def _关掉辅助浮窗(self):
+        """关掉挂在主窗上的非模态辅助窗口。
+
+        它们是独立的顶层窗口，主窗关闭不会连带收起；留着会让最后一个
+        顶层窗口仍然可见，程序退不出去，只剩一个孤儿窗口挂在桌面上。
+        """
+        for 名 in ("_项目查找窗", "_查找窗", "_版本窗", "_版本历史", "_关于"):
+            窗 = getattr(self, 名, None)
+            if 窗 is None:
+                continue
+            try:
+                if _还活着(窗) and 窗.isVisible():
+                    窗.close()
+            except RuntimeError:
+                continue
+
     def _收尾退出(self, 真退出=True):
         """停子进程、停后台线程、写配置。
 
@@ -4547,6 +4578,7 @@ class 主窗(QMainWindow):
         不碰任何还活着的后台东西** —— 一旦停了就再也起不回来了。
         """
         if 真退出:
+            self._关掉辅助浮窗()
             self.停止(静默=True)
             查询器 = getattr(self, "_版本查询", None)
             if 查询器 is not None:

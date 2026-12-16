@@ -29,7 +29,21 @@ import 主题
 默认上限 = 2000
 
 
-def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=默认上限, 内核=None):
+class 扫描已取消(Exception):
+    """后台扫描被新查找或面板关闭作废（内部信号，不展示给用户）。"""
+
+
+def _该停(取消):
+    if 取消 is None:
+        return False
+    try:
+        return bool(取消())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=默认上限,
+             内核=None, 取消=None):
     """在项目目录的可编辑文本里找 `词`。
 
     返回 `(命中列表, 跳过列表, 总数, 截断)`：
@@ -39,6 +53,8 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
       · 截断：是否因为超过上限而只收集了前 上限 条。
 
     正则写错时抛 re.error，由界面层显示给用户。
+    `取消` 是可选的零参回调；返回真时抛 `扫描已取消`，让被新查找或
+    已关闭面板淘汰的旧任务尽快让出单线程后台池。
     """
     词 = 词 or ""
     if 正则:
@@ -57,6 +73,8 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
     总数 = 0
     截了 = False
     for 目录, 子目录, 文件 in os.walk(项目目录):
+        if _该停(取消):
+            raise 扫描已取消()
         # 与项目树共用同一份隐藏/构建目录清单；目录联接、符号链接不进
         子目录[:] = [
             d for d in 子目录
@@ -64,6 +82,8 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
             and not 界面核心.是链接或目录联接(os.path.join(目录, d))
         ]
         for 名 in 文件:
+            if _该停(取消):
+                raise 扫描已取消()
             if 名 in 界面核心.项目隐藏项 or 名.startswith("."):
                 continue
             if not 名.lower().endswith(界面核心.可打开后缀):
@@ -79,8 +99,12 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
             if "\x00" in 内容:
                 跳过.append(os.path.relpath(全, 项目目录))
                 continue
+            if _该停(取消):
+                raise 扫描已取消()
             相对 = os.path.relpath(全, 项目目录)
             for 号, 行 in enumerate(内容.splitlines(), 1):
+                if 号 % 256 == 0 and _该停(取消):
+                    raise 扫描已取消()
                 if 找(行):
                     总数 += 1
                     if 总数 <= 上限:
@@ -98,6 +122,9 @@ class 项目查找对话框(QDialog):
         self.主窗 = 主窗
         self.跟主题 = True
         self._代 = 0
+        # 取消回调只捕获这个可变的列表，不持有窗口引用：窗口被销毁后
+        # 排队中的旧任务再读它也安全，不会触发 RuntimeError。
+        self._令牌 = [0]
         self._池 = 后台任务.后台池(self)
         self.setWindowTitle("在项目中查找")
         self.setModal(False)
@@ -154,12 +181,19 @@ class 项目查找对话框(QDialog):
 
     # —— 查找入口 ——
 
+    def _作废旧(self):
+        """新查找 / 同步查找 / 关闭面板时作废所有更早的后台任务。"""
+        self._代 += 1
+        self._令牌[0] = self._代
+
     def 查找(self):
         """按当前输入启动后台扫描（按钮 / 回车都走这里）。"""
         # 只要按了查找（哪怕这次输入不合法），在途的旧后台结果就作废，
         # 否则旧结果回来会把「先输入／正则写错了」状态和结果树冲掉。
-        self._代 += 1
+        self._作废旧()
         代 = self._代
+        令牌 = self._令牌
+        已取消 = lambda: 令牌[0] != 代
         词 = self.输入框.text()
         if not 词:
             self.状态.setText("先输入要查找的文字")
@@ -180,9 +214,10 @@ class 项目查找对话框(QDialog):
         self.结果树.clear()
         self.状态.setText("正在查找「%s」…" % 词)
         self._池.跑(
-            lambda: 扫描项目(目录, 词, 区分, 正则),
+            lambda: 扫描项目(目录, 词, 区分, 正则, 取消=已取消),
             完成=lambda 结果, 代=代, 词=词: self._完成(代, 词, 结果),
             失败=lambda 说明, 代=代: self._失败(代, 说明),
+            取消=已取消,
         )
 
     def 同步查找(self, 词=None):
@@ -190,7 +225,7 @@ class 项目查找对话框(QDialog):
 
         词 给了就写进输入框。正则错误、目录不存在时返回 None。
         """
-        self._代 += 1  # 一开始就作废在途旧结果，包括后面提前返回的失败分支
+        self._作废旧()  # 一开始就作废在途旧结果，包括后面提前返回的失败分支
         if 词 is not None:
             self.输入框.setText(词)
         词 = self.输入框.text()
@@ -277,4 +312,9 @@ class 项目查找对话框(QDialog):
 
     def reject(self):
         # Esc 关掉面板即可；WA_DeleteOnClose 负责回收
+        self._作废旧()
         super().reject()
+
+    def closeEvent(self, 事件):
+        self._作废旧()
+        super().closeEvent(事件)

@@ -168,6 +168,9 @@ QApplication.sendEvent(编._补全列表,
 检(编.toPlainText().splitlines()[-1] == "核说(招呼" and 编._补全可见()
    and 编._补全列表.count() == 1 and 编._补全列表.item(0).text() == "招呼声",
    "列表事件过滤器把普通字符转发给编辑器并刷新候选")
+检(编._补全列表.item(0).sizeHint().height()
+   == max(22, 编._补全列表.fontMetrics().height() + 8),
+   "补全弹层按列表自身字体固定项高（高分屏下不会只露 4–5 项）")
 编.隐藏补全()
 
 # Ctrl+Space：空前缀也能呼出
@@ -256,6 +259,17 @@ try:
 except re.error:
     正则错了 = True
 检(正则错了, "正则写错时抛 re.error 由界面层提示")
+取消次数 = [0]
+def _该取消():
+    取消次数[0] += 1
+    return 取消次数[0] >= 3
+已取消 = False
+try:
+    项目查找窗口.扫描项目(项目录, "苹果", 取消=_该取消)
+except 项目查找窗口.扫描已取消:
+    已取消 = True
+检(已取消 and 取消次数[0] >= 3,
+   "扫描项目支持取消回调，被作废时抛 扫描已取消", str(取消次数))
 
 print("=== 四、项目内查找：面板与跳转 ===")
 原目录 = w.项目目录
@@ -300,6 +314,23 @@ try:
     检(框.状态.text() == "正在查找「旧」…", "过期的旧任务失败不覆盖当前状态")
     框._失败(框._代, "新失败")
     检("查找出错" in 框.状态.text(), "当前任务失败时显示错误提示")
+    原跑 = 框._池.跑
+    发记 = []
+    def 替跑(函数, 完成=None, 失败=None, 取消=None):
+        发记.append(取消)
+    框._池.跑 = 替跑
+    try:
+        框.输入框.setText("苹果")
+        框.查找()
+        旧取消 = 发记[-1]
+        框.查找()
+        新取消 = 发记[-1]
+        检(旧取消 is not None and callable(旧取消) and 旧取消() is True,
+           "新查找作废旧后台任务：旧任务的取消回调返回真")
+        检(新取消 is not None and 新取消() is False,
+           "当前新任务的取消回调保持未取消")
+    finally:
+        框._池.跑 = 原跑
     框.close()
 finally:
     w.装载项目树(原目录, 记住=False)
@@ -380,6 +411,10 @@ w._显示文档(编)
 编.置文本("核定义 f(：\n    核通过\n")
 w.检查语法()
 检(编._错误行 == 1, "F9 语法检查失败后标出出错行", str(编._错误行))
+编.置文本("核定义 f()：\n    核通过\n")
+编.标出错行(1)
+w.检查语法()
+检(编._错误行 is None, "F9 语法检查通过后清除旧的出错行高亮")
 
 # 端到端：真的跑一次带运行错误的文件
 运行目录 = tempfile.mkdtemp(prefix="核增强跑_")
@@ -467,6 +502,32 @@ QTest.qWait(320)
        for i in range(w.大纲.topLevelItemCount())),
    "编辑后大纲自动刷新（去抖定时器）")
 
+原制表 = w.制表宽
+w.设制表宽(4)
+编.置文本("核类 盒：\n      核定义 父()：\n    核通过\n\t核定义 子()：\n    核通过\n")
+w._刷新大纲()
+顶层 = w.大纲.topLevelItem(0)
+同级 = [顶层.child(i).text(0) for i in range(顶层.childCount())]
+检(同级 == ["父()", "子()"], "制表宽 4 时缩进 6 列与一个 Tab(4) 同级", str(同级))
+w.设制表宽(8)
+顶层 = w.大纲.topLevelItem(0)
+父项 = None
+for i in range(顶层.childCount()):
+    if 顶层.child(i).text(0) == "父()":
+        父项 = 顶层.child(i)
+        break
+检(顶层.childCount() == 1 and 父项 is not None and 父项.childCount() == 1
+   and 父项.child(0).text(0) == "子()",
+   "设制表宽后大纲立即按新制表宽重排（不用等下次编辑）")
+w.设制表宽(4)
+w.制表宽 = 8
+w.应用设置(保存=False)
+顶层 = w.大纲.topLevelItem(0)
+检(顶层.childCount() == 1 and 顶层.child(0).text(0) == "父()"
+   and 顶层.child(0).childCount() == 1,
+   "应用设置后大纲也同步按新制表宽重排")
+w.设制表宽(原制表)
+
 print("=== 七、标签拖动重排 ===")
 检(w.标签栏.isMovable(), "标签栏开启可拖动重排")
 排序 = w.标签栏.count()
@@ -517,6 +578,23 @@ try:
     检(存后.get("上次标签") == [os.path.abspath(甲), os.path.abspath(乙)]
        and os.path.basename(存后.get("上次当前标签", "")) == "乙.xht",
        "存配置写回上次标签列表与当前标签", str(存后.get("上次标签")))
+    多文件 = []
+    for _i in range(19):
+        多路径 = os.path.join(会话项目, "批%02d.xht" % _i)
+        with open(多路径, "w", encoding="utf-8") as f:
+            f.write("甲 = %d\n" % _i)
+        多文件.append(多路径)
+    for 多路径 in 多文件:
+        w会.打开(多路径)
+    w会.存配置()
+    with open(os.path.join(会话配置, "工坊配置.json"), encoding="utf-8") as f:
+        存多 = json.load(f)
+    存当前 = 存多.get("上次当前标签", "")
+    检(len(存多.get("上次标签", [])) == 20
+       and 存当前 == os.path.abspath(多文件[-1])
+       and 存当前 in 存多.get("上次标签", []),
+       "超过 20 个标签时仍保证当前标签在保存列表里",
+       str(存多.get("上次标签", []))[-80:])
     w会.close()
 
     # 全新配置：没有「上次标签」，照旧给一页未命名
@@ -526,7 +604,40 @@ try:
     w新 = 核工坊Qt.主窗()
     检(w新.标签栏.count() == 1 and w新.标签栏.tabText(0).startswith("未命名"),
        "没有会话记录时仍打开一页未命名")
+    for _i in range(7):
+        w新.新建()
+    w新.标签栏.setFixedWidth(650)
+    w新._调标签截断()
+    检(w新.标签栏.count() == 8 and w新.标签栏.elideMode() == Qt.ElideMiddle,
+       "8 个标签在 650px 宽度下用中间截断")
+    for _i in range(4):
+        背景 = w新.文档集[0] if w新.文档集[0] is not w新.当前 else w新.文档集[-1]
+        w新.关闭文档(背景)
+    QApplication.processEvents()
+    检(w新.标签栏.count() == 4 and w新.标签栏.elideMode() == Qt.ElideRight,
+       "关闭后台标签后重新计算标签截断方式")
+    w新.show()
+    QApplication.processEvents()
+    找窗 = w新.在项目中查找()
+    w新.查找()
+    查窗 = w新._查找窗
+    w新.版本历史()
+    历史窗 = w新._版本历史
+    w新.关于()
+    关窗 = w新._关于
+    浮窗们 = [找窗, 查窗, 历史窗, 关窗]
+    检(all(窗 is not None and 窗.isVisible() for 窗 in 浮窗们),
+       "主窗的四个非模态浮窗都能同时打开")
     w新.close()
+    QApplication.processEvents()
+    剩 = 0
+    for 窗 in 浮窗们:
+        try:
+            if 窗.isVisible():
+                剩 += 1
+        except RuntimeError:
+            pass
+    检(剩 == 0, "关闭主窗时一并关闭非模态辅助窗口，不留孤儿窗")
 finally:
     if 原配置env is None:
         os.environ.pop("核工坊_配置目录", None)

@@ -725,8 +725,8 @@ class 编辑器(QPlainTextEdit):
     # —— 代码补全 ——
     #
     # 不依赖语言服务器：候选来自 补全.py 拼的对照表词表 + 当前文档的
-    # 核定义/核类/核导入 名字，输入前缀就弹一个 QListWidget（Qt.Popup）。
-    # 列表本身设了焦点策略 NoFocus 风格的 Qt.Popup —— 按键由
+    # 核定义/核类/核导入 名字，输入前缀就弹一个 QListWidget。
+    # 列表挂在编辑器 viewport 里、设焦点策略 NoFocus —— 按键由
     # _补全_处理按键 统一接管（keyPressEvent 与 eventFilter 两条路都走它），
     # 这样列表弹着的时候上下键/回车/Tab/Esc 都作用在补全上，其余键照常敲字。
     # 输入法组字期间一律收起：中文输入法自己会弹候选窗，两个框并排打架。
@@ -808,19 +808,26 @@ class 编辑器(QPlainTextEdit):
         列表 = self._建补全层()
         列表.clear()
         列表.addItems(候选)
+        # 用列表自己的字体度量和显式行高：高分屏下列表默认项高会被样式撑到
+        # 30+ px，按编辑器单行高度算出来的弹层只能露出 4–5 项并出现滚动条。
+        列表.ensurePolished()
+        度量 = 列表.fontMetrics()
+        行高 = max(22, 度量.height() + 8)
+        for 序 in range(列表.count()):
+            列表.item(序).setSizeHint(QSize(0, 行高))
         列表.setCurrentRow(0)
         self._补全前缀 = 前缀
         self._补全起点 = 游.position() - len(前缀)
         # 宽度按最长候选估算（中文按一个汉字 ≈ 2 个拉丁字符宽），夹在 140–360
-        度量 = self.fontMetrics()
         宽 = 0
         for 词 in 候选[:20]:
             宽 = max(宽, 度量.horizontalAdvance(词) + sum(
                 1 for 字 in 词 if ord(字) > 127
             ) * 度量.horizontalAdvance(" "))
         视 = self.viewport().rect()
-        宽 = max(140, min(360, 宽 + 32))
-        行高 = max(22, 度量.height() + 8)
+        # 超过 8 项还要给右侧滚动条留位置，不然最长的词会被滚动条压住
+        滚动余量 = 14 if len(候选) > 8 else 0
+        宽 = max(140, min(360, 宽 + 32 + 滚动余量))
         高 = min(8, len(候选)) * 行高 + 10
         if 视.width() > 0:
             宽 = min(宽, max(60, 视.width() - 2))
