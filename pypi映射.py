@@ -169,7 +169,10 @@ def 安装名(英文名):
         return 名
     if 名 in pip包名:
         return pip包名[名]
-    return 名.split(".")[0]
+    顶层 = 名.split(".")[0]
+    if 顶层 in pip包名:
+        return pip包名[顶层]
+    return 顶层
 
 
 def 说明(英文名):

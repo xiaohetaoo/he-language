@@ -121,7 +121,8 @@ print("--- 安装名：导入名 → pip 的发行包名 ---")
 # 或对子模块（scipy.stats）报「找不到版本」。
 for 导入名, 应装 in (
     ("yaml", "PyYAML"), ("scipy.stats", "scipy"), ("pillow", "Pillow"),
-    ("PIL", "Pillow"), ("numpy", "numpy"), ("urllib.request", "urllib"),
+    ("PIL", "Pillow"), ("PIL.Image", "Pillow"), ("yaml.safe", "PyYAML"),
+    ("pillow.foo", "Pillow"), ("numpy", "numpy"), ("urllib.request", "urllib"),
     ("", ""),
 ):
     检(pypi映射.安装名(导入名) == 应装,
