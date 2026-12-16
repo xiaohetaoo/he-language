@@ -18,6 +18,33 @@ import subprocess
 import sys
 
 
+def _解释器合格(候选):
+    """探测候选解释器：Python 3.12+ 且能 import PySide6。
+
+    以前只跑 `--version` 看返回码：`python`/`python3` 指向 Python 2 时
+    也可能返回 0，或者选到没装 PySide6 的解释器，界面进程启动后静默
+    失败（无控制台，用户什么都看不到）。
+    """
+    码 = (
+        "import sys; raise SystemExit("
+        "0 if sys.version_info >= (3, 12) else 1)"
+    )
+    try:
+        探 = subprocess.run(
+            [候选, "-c", 码],
+            capture_output=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if 探.returncode != 0:
+            return False
+        探2 = subprocess.run(
+            [候选, "-c", "import PySide6"],
+            capture_output=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return 探2.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def _找解释器():
     """无控制台版优先 pythonw / pyw；找不到再退普通解释器。
 
@@ -26,16 +53,8 @@ def _找解释器():
     """
     if getattr(sys, "frozen", False):
         for 候选 in ("pythonw", "pyw", "python", "py"):
-            try:
-                探 = subprocess.run(
-                    [候选, "--version"],
-                    capture_output=True, timeout=10,
-                    # 这是 --noconsole 的启动器；探测解释器时也不能闪黑窗。
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if 探.returncode == 0:
-                    return [候选]
-            except (OSError, subprocess.TimeoutExpired):
-                continue
+            if _解释器合格(候选):
+                return [候选]
         return None
     # 源码/zip 目录跑时优先同目录 pythonw.exe；有些精简/嵌入式
     # Python 发行版没有 pythonw.exe，直接 Popen 会抛 FileNotFoundError，

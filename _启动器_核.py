@@ -21,19 +21,39 @@ import subprocess
 import sys
 
 
+def _解释器命令(候选):
+    """`py` 启动器要带 `-3`；python/python3 本身已是解释器，不能再塞 `-3`。"""
+    if 候选 == "py":
+        return ["py", "-3"]
+    return [候选]
+
+
+def _解释器合格(候选):
+    """探测候选解释器能不能跑本项目（Python 3.12+）。
+
+    注意不能在 python/python3 后面固定加 `-3`：Python 3.12 起已移除
+    `-3` 选项，会直接报 Unknown option；只有 Windows 的 `py` 启动器
+    才认 `-3`。
+    """
+    命令 = _解释器命令(候选) + [
+        "-c",
+        "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)",
+    ]
+    try:
+        探 = subprocess.run(命令, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return 探.returncode == 0
+
+
 def _找解释器():
     """优先 pythonw/pyw 的兄弟解释器；frozen 时 sys.executable 就是自身。"""
     if getattr(sys, "frozen", False):
         # PyInstaller 冻结时 sys.executable 是核.exe 自己，不是 Python。
         # 依次找：PATH 上的 py → python → python3
         for 候选 in ("py", "python", "python3"):
-            try:
-                探 = subprocess.run([候选, "-3", "--version"],
-                                    capture_output=True, timeout=10)
-                if 探.returncode == 0:
-                    return [候选, "-3"]
-            except (OSError, subprocess.TimeoutExpired):
-                continue
+            if _解释器合格(候选):
+                return _解释器命令(候选)
         return None
     return [sys.executable]
 
