@@ -4712,20 +4712,20 @@ class 主窗(QMainWindow):
             事件.accept()
             return
 
+        # 关之前先把窗口状态拍下来：用户随时可能点「取消」，
+        # 那时要按原样还原（P3-3）。必须在 accept() 之前拍 ——
+        # accept() 返回、窗口藏起来之后 isMaximized() 就不可靠了。
+        self._关窗窗口状态 = (
+            "fullscreen" if self.isFullScreen()
+            else "maximized" if self.isMaximized()
+            else "normal"
+        )
         # 有未保存的改动 → 先让窗口关掉（accept），再弹非模态框问。
         # 不能 ignore()：那会把程序自己的 quit() 也卡住。
         # ⚠️ 这里**不能**调 查询器.停()：用户随时可能点「取消」把窗口拉回来，
         # 那时版本状态就再也不刷新了（实测「取消」后 查() 被 _停 挡掉，
         # 顶行版本号与保存后的刷新全部失效）。真正停线程放到 _真正关窗。
         事件.accept()
-        # 关之前先把窗口状态拍下来：用户随时可能点「取消」，
-        # 那时要按原样还原（P3-3）。必须在这里拍 —— accept() 之后
-        # isMaximized() 就不可靠了。
-        self._关窗窗口状态 = (
-            "fullscreen" if self.isFullScreen()
-            else "maximized" if self.isMaximized()
-            else "normal"
-        )
         self._收尾退出(真退出=False)
         if getattr(self, "_关窗确认中", False):
             return          # 已经在问了，别再弹第二个
@@ -4850,7 +4850,9 @@ class 主窗(QMainWindow):
         又弹一次。实测：单份文档点「不保存」弹 2 次，三份文档弹 8 次。
         closeEvent 开头靠这个标志直接放行，不再重复盘问。
         """
-        self._收尾退出()
+        # 先置位再 close()：closeEvent 的 _正在退出 分支负责唯一一次
+        # _收尾退出() 并 accept。以前这里先手动调一次 _收尾退出()，close()
+        # 又触发 closeEvent 再调一次，会导致配置连写两遍、后台线程重复等。
         self._正在退出 = True
         self.close()
 
