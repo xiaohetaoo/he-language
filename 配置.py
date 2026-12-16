@@ -96,7 +96,7 @@ def _清洗配置(原):
             else:
                 值 = 数
 
-        elif 键 in ("缩进线", "行号", "自动高亮", "窗口最大化", "项目树", "对照表", "运行前清空"):
+        elif 键 in ("缩进线", "行号", "自动高亮", "自动补全", "窗口最大化", "项目树", "对照表", "运行前清空"):
             if not isinstance(值, bool):
                 坏 = "不是 true/false"
 
@@ -111,6 +111,17 @@ def _清洗配置(原):
                     问题.append((键, 坏))
                     净[键] = 值
                     continue
+
+        elif 键 == "上次标签":
+            # 上次会话开着哪些文件（只恢复文件标签，不恢复未保存的草稿）
+            if not isinstance(值, list):
+                坏 = "不是列表"
+            else:
+                值 = [x for x in 值 if isinstance(x, str)][:20]
+
+        elif 键 == "上次当前标签":
+            if not isinstance(值, str):
+                坏 = "不是字符串"
 
         elif 键 in ("窗口尺寸", "窗口位置"):
             if not isinstance(值, str):

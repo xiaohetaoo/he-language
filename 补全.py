@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""编辑器代码补全的纯逻辑（不依赖 Qt）。
+
+候选词表由两部分拼成：
+
+1. 内核对照表里的中文名与英文名（关键字、内置函数、方法、关键字参数、
+   异常类型、标准库模块、库成员）；
+2. 当前文档里用 `核定义` / `核类` 定义的名字，以及 `核从 … 核导入 …`
+   导入进来的名字。
+
+只做「前缀匹配」这一种最保守的补全，不猜类型、不读 AST ——
+核语言本来就把中英文写法混在一张对照表里，这已经能覆盖绝大多数场景。
+真实文件里三引号字符串里的「核定义」只是文字，用 核.扫描行 跳过。
+"""
+
+import re
+
+import 核
+
+_词字符 = re.compile(r"[0-9A-Za-z_\u4e00-\u9fff]")
+_定义行 = re.compile(
+    r"^[ \t\u3000]*(?:核异步[ \t\u3000]+)?"
+    r"(?P<种类>核定义|核类)[ \t\u3000]+(?P<名>[^\s(（:：,，]+)"
+)
+_导入行 = re.compile(
+    r"^[ \t\u3000]*核从[ \t\u3000]+\S+[ \t\u3000]+核导入[ \t\u3000]+(?P<名们>.+)$"
+)
+
+#: 内置词表缓存：id(内核模块) -> (词, …)。
+#: 对照表在进程里不会变（补语言改的是磁盘上的 核.py，要重启才生效），
+#: 没必要每敲一个字都重新拼七张表。
+_内置缓存 = {}
+
+
+def 是词字符(字):
+    """这个字符算不算「一个词的一部分」——汉字/字母/数字/下划线。"""
+    return bool(字) and _词字符.fullmatch(字) is not None
+
+
+def 取前缀(行文, 列):
+    """取行内光标前连续词字符组成的前缀，返回 (前缀, 起点列)。"""
+    列 = max(0, min(int(列), len(行文)))
+    起 = 列
+    while 起 > 0 and 是词字符(行文[起 - 1]):
+        起 -= 1
+    return 行文[起:列], 起
+
+
+def _是标识符(词):
+    return bool(词) and all(是词字符(字) for 字 in 词)
+
+
+def 内置词表(内核=None):
+    """内核对照表里的全部可输入名字（中英文都算），去重、保序。"""
+    内核 = 内核 if 内核 is not None else 核
+    键 = id(内核)
+    缓 = _内置缓存.get(键)
+    if 缓 is not None:
+        return 缓
+    词 = []
+    见 = set()
+    for 表名 in (
+        "关键词表", "函数表", "方法表", "参数表",
+        "异常表", "模块表", "库成员表",
+    ):
+        表 = getattr(内核, 表名, None)
+        if not isinstance(表, dict):
+            continue
+        for 中, 英 in 表.items():
+            for 项 in (中, 英):
+                if isinstance(项, str) and _是标识符(项) and 项 not in 见:
+                    见.add(项)
+                    词.append(项)
+    缓 = tuple(词)
+    _内置缓存[键] = 缓
+    return 缓
+
+
+def 文档定义名(文本):
+    """当前文档里定义的函数/类名，以及从别处导入的名字。"""
+    名们 = []
+    见 = set()
+    起始引号 = None
+    for 行 in (文本 or "").splitlines():
+        _, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
+        在串里 = 起始引号 is not None
+        起始引号 = 未闭合
+        if 在串里:
+            continue
+        码 = 行[:注释起] if 注释起 is not None and 注释起 >= 0 else 行
+        m = _定义行.match(码)
+        if m:
+            名 = m.group("名")
+            if 名 not in 见:
+                见.add(名)
+                名们.append(名)
+            continue
+        m = _导入行.match(码)
+        if m:
+            for 段 in re.split(r"[,，]", m.group("名们")):
+                片段 = 段.strip().split()
+                if not 片段:
+                    continue
+                # `核正弦 核作为 正弦` → 补全用别名；否则用原名
+                if len(片段) >= 3 and 片段[1] == "核作为":
+                    名 = 片段[2]
+                else:
+                    名 = 片段[0]
+                if _是标识符(名) and 名 not in 见:
+                    见.add(名)
+                    名们.append(名)
+    return 名们
+
+
+def 候选(文本, 前缀, 内核=None, 上限=40):
+    """按前缀给出候选词，最长不超过 `上限` 个。
+
+    · 前缀为空（Ctrl+Space 手动触发）时按词表原序返回前 `上限` 个；
+    · 中文前缀按原文比较；ASCII 前缀不区分大小写（大小写混写更顺手）；
+    · 完全等于前缀的词不列出（已经打完了，没有补的意义）。
+    """
+    池 = list(内置词表(内核))
+    已有 = set(池)
+    for 名 in 文档定义名(文本):
+        if 名 not in 已有:
+            已有.add(名)
+            池.append(名)
+    if not 前缀:
+        return 池[:上限]
+    低 = 前缀.lower() if 前缀.isascii() else None
+    命中 = []
+    见 = set()
+    for 词 in 池:
+        if 词 == 前缀:
+            continue
+        if 低 is not None:
+            ok = 词.isascii() and 词.lower().startswith(低)
+        else:
+            ok = 词.startswith(前缀)
+        if ok and 词 not in 见:
+            见.add(词)
+            命中.append(词)
+    # 短的在前：打「核」时先看到「核若」「核说」，而不是一整排长名字
+    命中.sort(key=lambda w: (len(w), w.lower()))
+    return 命中[:上限]

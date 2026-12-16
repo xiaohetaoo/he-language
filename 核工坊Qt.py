@@ -35,6 +35,7 @@ import 主题
 import 配置
 import 版本控制
 import 界面核心
+import 大纲
 from 编辑器 import 编辑器
 
 这里 = os.path.dirname(os.path.abspath(__file__))
@@ -120,13 +121,14 @@ def _问保存三选(父, 标题, 文本, 默认=QMessageBox.Save):
 # 顶行、左竖条、图标绘制等纯 UI 部件已独立到 工坊Qt部件.py；
 # 因为测试和旧调用方会从 `核工坊Qt.顶行` 这类路径取类，这里保留同名导入。
 from 工坊Qt部件 import (  # noqa: E402
-    _按拼音排, _隐藏项, _默认项目目录, 安装控件样式, 省略标签,
+    _按拼音排, _默认项目目录, 安装控件样式, 省略标签,
     图标路径, 可打开后缀, 顶行, 缩放品牌图, 画图标, 左竖条,
 )
 import 工坊Qt部件  # noqa: E402
 
 # 这四个类只在部件模块内部使用，但旧测试/调用方会从 核工坊Qt 取；
 # 用模块属性转成兼容别名，既不限制 __all__，也不会被当成死导入。
+_隐藏项 = 工坊Qt部件._隐藏项
 _控件样式 = 工坊Qt部件._控件样式
 窗口钮 = 工坊Qt部件.窗口钮
 带箭头下拉框 = 工坊Qt部件.带箭头下拉框
@@ -151,6 +153,7 @@ class 主窗(QMainWindow):
         self.显示缩进线 = self.配置.get("缩进线", True) is not False
         self.显示行号 = self.配置.get("行号", True) is not False
         self.自动高亮 = self.配置.get("自动高亮", True) is not False
+        self.自动补全 = self.配置.get("自动补全", True) is not False
         self.运行前清空 = self.配置.get("运行前清空", True) is not False
         self.最近 = [x for x in self.配置.get("最近", [])
                      if isinstance(x, str)] if isinstance(
@@ -184,6 +187,11 @@ class 主窗(QMainWindow):
         #: 窗口是否已经显示过一次（用于 存配置 区分「初始化未 show」
         #: 和「退出流程里先藏起来，其实已经显示过」）。
         self._已显示过 = False
+        # 上次会话（开着哪些标签、停在哪个）：必须在任何 存配置() 之前读出来，
+        # 否则启动时 装载项目树() 里的 存配置() 会拿空文档集把它冲掉。
+        self._待恢复标签 = self.配置.get("上次标签")
+        self._待恢复当前 = self.配置.get("上次当前标签")
+        self._会话已恢复 = False
 
         self.setWindowTitle("核工坊 v%s" % 核.版本)
         self._还原窗口尺寸()
@@ -199,6 +207,11 @@ class 主窗(QMainWindow):
             样式.配色 = self.主题
 
         self._建界面()
+        # 大纲刷新节流：连续输入时不必每个字符都重建整棵树
+        self._大纲定时器 = QTimer(self)
+        self._大纲定时器.setSingleShot(True)
+        self._大纲定时器.setInterval(220)
+        self._大纲定时器.timeout.connect(self._刷新大纲)
         self._绑快捷键()
         self._套样式()
         self._应用窗口外观()
@@ -215,7 +228,9 @@ class 主窗(QMainWindow):
             QTimer.singleShot(0, self._装项目树首屏)
         else:
             self.装载项目树(self.项目目录)
-        self.新建()
+        # 恢复上次打开的文件标签（只恢复磁盘上还在的文件，不恢复未保存改动）；
+        # 一个都恢复不了时照旧给一页空白「未命名」，和以前行为一致。
+        self._恢复标签页()
         self._刷新标题()
         # 三个面板默认都是显示状态：竖条按钮的按下态要跟它们对齐
         self._同步栏钮()
@@ -570,10 +585,114 @@ class 主窗(QMainWindow):
         self.树.itemExpanded.connect(self._展开树)
         self.树.setContextMenuPolicy(Qt.CustomContextMenu)
         self.树.customContextMenuRequested.connect(self._树右键)
-        布局.addWidget(self.树, 1)
+
+        # 项目树 + 大纲上下分栏：树在上（主位）、大纲在下，中间可拖分隔条
+        分割 = QSplitter(Qt.Vertical)
+        分割.setObjectName("项目分割")
+        分割.setChildrenCollapsible(False)
+        分割.addWidget(self.树)
+
+        大纲区 = QWidget()
+        大纲区.setObjectName("sidePanel")
+        大纲布局 = QVBoxLayout(大纲区)
+        大纲布局.setContentsMargins(0, 0, 0, 0)
+        大纲布局.setSpacing(0)
+        大纲头 = QWidget()
+        大纲头.setObjectName("panelHeader")
+        大纲头.setFixedHeight(主题.高_面板头)
+        大纲头布局 = QHBoxLayout(大纲头)
+        大纲头布局.setContentsMargins(主题.内边距, 0, 主题.内边距, 0)
+        大纲头布局.setSpacing(主题.间距_紧)
+        大纲头布局.addWidget(self._取面板图标("列表"))
+        大纲标 = QLabel("大纲")
+        大纲标.setObjectName("crumb")
+        大纲头布局.addWidget(大纲标)
+        大纲头布局.addStretch(1)
+        self.大纲提示 = QLabel("")
+        self.大纲提示.setObjectName("hintText")
+        大纲头布局.addWidget(self.大纲提示)
+        大纲布局.addWidget(大纲头)
+
+        self.大纲 = 大纲.大纲树()
+        self.大纲.setToolTip("当前文件的函数与类；单击跳到对应行")
+        self.大纲.跳转.connect(self._大纲跳到)
+        大纲布局.addWidget(self.大纲, 1)
+        分割.addWidget(大纲区)
+        分割.setStretchFactor(0, 3)
+        分割.setStretchFactor(1, 2)
+        分割.setSizes([380, 240])
+        布局.addWidget(分割, 1)
 
         框.setMinimumWidth(180)
         return 框
+
+    def _大纲跳到(self, 行号):
+        if self.当前 is not None:
+            try:
+                self.当前.跳到行(行号)
+            except (TypeError, ValueError):
+                pass
+
+    def _大纲_排队刷新(self, *_):
+        """编辑器内容变了就让大纲晚 220ms 再重建（连续输入只刷一次）。"""
+        任务 = getattr(self, "_大纲定时器", None)
+        if 任务 is not None:
+            任务.start()
+
+    def _刷新大纲(self):
+        if not hasattr(self, "大纲"):
+            return
+        if self.当前 is None:
+            try:
+                self.大纲.设大纲([])
+            except RuntimeError:
+                pass
+            self.大纲提示.setText("")
+            return
+        try:
+            条目 = 大纲.取大纲(self.当前.取文本())
+            self.大纲.设大纲(条目)
+            self.大纲提示.setText(("%d 项" % len(条目)) if 条目 else "")
+        except RuntimeError:
+            pass
+
+    def _恢复标签页(self):
+        """按配置里的「上次标签」恢复文件标签；没有就开一页空白未命名。
+
+        只恢复有路径的文件（未命名的草稿不落盘，无从恢复），文件已被
+        删掉/改名/打不开的跳过；最后停在「上次当前标签」那个文件上。
+        """
+        路径们 = getattr(self, "_待恢复标签", None)
+        if not isinstance(路径们, list):
+            路径们 = []
+        已开 = []
+        for 路径 in 路径们[:20]:
+            if not isinstance(路径, str) or not 路径.strip():
+                continue
+            try:
+                if not os.path.isfile(路径):
+                    continue
+                编 = self.打开(路径)
+            except Exception:  # noqa: BLE001
+                continue
+            if 编 is not None:
+                已开.append(编)
+        if not 已开:
+            self.新建()
+            self._会话已恢复 = True
+            return
+        上次当前 = getattr(self, "_待恢复当前", "")
+        if isinstance(上次当前, str) and 上次当前.strip():
+            try:
+                规范 = self._规范路径(上次当前)
+            except Exception:  # noqa: BLE001
+                规范 = None
+            if 规范 is not None:
+                for 编 in 已开:
+                    if 编.文件路径 and self._规范路径(编.文件路径) == 规范:
+                        self._显示文档(编)
+                        break
+        self._会话已恢复 = True
 
     def _建编辑区(self):
         框 = QWidget()
@@ -584,6 +703,10 @@ class 主窗(QMainWindow):
         self.标签栏 = QTabBar()
         self.标签栏.setObjectName("tabBar")
         self.标签栏.setExpanding(False)
+        # 标签可拖动重排：拖完 tabMoved 会把 文档集 的顺序同步过去，
+        # 否则标签顺序变了、文档集还是旧的，点标签会切到别的文件。
+        self.标签栏.setMovable(True)
+        self.标签栏.tabMoved.connect(self._标签移动)
         self.标签栏.currentChanged.connect(self._切标签)
         self.标签栏.setTabsClosable(True)
         self.标签栏.tabCloseRequested.connect(self._关标签)
@@ -1236,100 +1359,82 @@ class 主窗(QMainWindow):
         self.状态("已重命名为 %s" % 新名)
 
     def 在项目中查找(self):
-        """Ctrl+Shift+F：在项目可编辑文本里搜索文字，结果列在控制台。"""
-        from PySide6.QtWidgets import QInputDialog
+        """Ctrl+Shift+F：打开项目内查找面板（可点击跳转到命中行）。
 
-        词, 确定 = QInputDialog.getText(self, "在项目中查找", "要查找的文字：")
-        if not 确定 or not 词:
-            return
-        命中 = 0
-        跳过 = []
-        self.清空控制台()
-        self._写控制台("在项目中查找：%s\n" % 词)
-        if not os.path.isdir(self.项目目录 or ""):
-            self._写控制台("项目目录不存在：%s\n" % self.项目目录)
-            self.状态("项目目录不存在，先在左侧选一个项目")
-            return
-        # 结果全部写进运行窗控制台；面板关着就把它打开，否则用户只看到
-        # 状态栏一句「找到 N 处」，列表在看不见的地方。
-        self._露出运行窗()
-        # 命中上限：控制台本身只留 6000 行，命中几万处时逐条 insertPlainText
-        # 会把界面卡住好几十秒，而用户真正要看的是前几处。
-        上限 = 2000
-        截了 = False
-        for 目录, 子目录, 文件 in os.walk(self.项目目录):
-            # 目录过滤也走同一份隐藏清单，不能各写一份：
-            # 以前这里只写了 __pycache__/build/dist/版本，漏了
-            # build_v001、release —— 项目树和快速打开不显示的构建目录，
-            # Ctrl+Shift+F 仍会进去搜，搜出来的命中点开却没有文件。
-            子目录[:] = [
-                d for d in 子目录
-                # 项目树仍显示 `版本/`；扫描入口用 扫描=True 额外跳过它。
-                # 目录联接/符号链接一律不进：Windows 的联结在 os.walk
-                # 看来是普通目录，会扫到项目外甚至无限递归。
-                if not 界面核心.是项目隐藏目录(d, 扫描=True)
-                and not 界面核心.是链接或目录联接(os.path.join(目录, d))
-            ]
-            for 名 in 文件:
-                # 与项目树共用隐藏清单：`工坊配置.json`、`未定义.txt`
-                # 在树里不显示，项目内查找也不该把它们的 JSON/报告内容
-                # 当用户源码搜出来。
-                if 名 in _隐藏项 or 名.startswith("."):
-                    continue
-                # 与项目树/拖放/打开对话框/快速打开共用同一份后缀表。
-                # 以前这里写死 .xht：核.py、说明.md 在树里看得见、双击能开，
-                # 但 Ctrl+Shift+F 永远搜不到，用户以为文件内容没写。
-                if not 名.lower().endswith(可打开后缀):
-                    continue
-                全 = os.path.join(目录, 名)
-                if 界面核心.是链接或目录联接(全):
-                    continue
-                # **用内核的编码探测，不要用 errors="replace" 假装读到了**（P1-13）。
-                # 以前固定 `encoding="utf-8", errors="replace"`：
-                # GBK 编码的文件里写「苹果 = 1」，读出来是乱码，搜「苹果」
-                # 永远 0 命中 —— 文件明明在项目里、明明写着这两个字。
-                # 内核的 读源码 已经按 UTF-8-sig → UTF-8 → GBK 探测过，
-                # 和打开文件时用的是同一套口径，这里直接复用。
+        以前弹 QInputDialog 拿到词后把命中写进运行窗控制台：只能看不能点、
+        不能区分大小写/正则，而且会把控制台里上一次运行的输出清掉。
+        现在打开非模态面板（项目查找窗口.项目查找对话框），结果按文件
+        分组、双击跳到对应标签页的那一行；面板已开着就提到前面。
+        """
+        try:
+            import 项目查找窗口
+
+            旧 = getattr(self, "_项目查找窗", None)
+            if 旧 is not None and _还活着(旧):
                 try:
-                    内容 = self.内核.读源码(全, 严格=True)
-                except (OSError, UnicodeDecodeError):
-                    # 读不了（二进制、权限、编码都猜不中）就跳过并计数，
-                    # 不崩、也不把它当成「没命中」悄悄吞掉。
-                    跳过.append(os.path.relpath(全, self.项目目录))
-                    continue
-                # 含 NUL 的是二进制（exe/png 被误命名成 .xht）。UTF-8
-                # 解码本身不拒绝 NUL，不挡的话会把整段乱码当「行」
-                # 往控制台里灌。口径与 打开()/`核 运行` 的守卫一致。
-                if "\x00" in 内容:
-                    跳过.append(os.path.relpath(全, self.项目目录))
-                    continue
-                for 号, 行 in enumerate(内容.splitlines(), 1):
-                    if 词 in 行:
-                        命中 += 1
-                        if 命中 <= 上限:
-                            相对 = os.path.relpath(全, self.项目目录)
-                            self._写控制台(
-                                "%s:%d:  %s\n" % (相对, 号, 行.rstrip())
-                            )
-                        else:
-                            截了 = True
-        if 截了:
-            self._写控制台("\n（命中太多，只列出前 %d 处）\n" % 上限)
-        self._写控制台("\n共 %d 处\n" % 命中)
-        if 跳过:
-            self._写控制台("跳过 %d 个读不了的文件：%s\n"
-                           % (len(跳过), "、".join(跳过[:5])))
-        self.状态(
-            "项目内找到 %d 处%s" % (
-                命中, ("，跳过 %d 个读不了的文件" % len(跳过)) if 跳过 else ""
-            )
-        )
+                    if 旧.isVisible():
+                        旧.raise_()
+                        旧.activateWindow()
+                        旧.输入框.setFocus()
+                        旧.输入框.selectAll()
+                        return 旧
+                except RuntimeError:
+                    pass
+            框 = 项目查找窗口.项目查找对话框(self)
+            self._项目查找窗 = 框
+            # 顶行搜索框有词就预填进去，省得再敲一遍
+            词 = ""
+            try:
+                词 = self.顶行.搜索.text().strip()
+            except (AttributeError, RuntimeError):
+                词 = ""
+            if 词:
+                框.输入框.setText(词)
+                框.输入框.selectAll()
+            框.show()
+            框.raise_()
+            框.activateWindow()
+            框.输入框.setFocus()
+            return 框
+        except Exception as e:  # noqa: BLE001
+            self.状态("打不开项目查找框：%s" % e)
+            return None
+
+    def 跳到查找命中(self, 路径, 行号):
+        """跳到项目查找结果里的那一条：切到对应标签并定位到行。"""
+        目标 = None
+        try:
+            规范 = self._规范路径(路径)
+        except Exception:  # noqa: BLE001
+            规范 = None
+        for d in self.文档集:
+            if d.文件路径 and self._规范路径(d.文件路径) == 规范:
+                目标 = d
+                break
+        if 目标 is None:
+            try:
+                目标 = self.打开(路径)
+            except Exception as e:  # noqa: BLE001
+                目标 = None
+                self.状态("打不开：%s（%s）" % (路径, e))
+        if 目标 is None:
+            return False
+        if 目标 is not self.当前:
+            self._显示文档(目标)
+        try:
+            if 目标.跳到行(行号):
+                self.状态("已定位到第 %d 行" % int(行号))
+                return True
+        except (TypeError, ValueError):
+            pass
+        return False
 
     # ================= 文档管理 =================
 
     def 新建(self):
         编 = 编辑器(self)
         编.已改 = False
+        编.textChanged.connect(self._大纲_排队刷新)
         编.hide()
         编.未命名标题 = self._未命名标题()
         self.文档集.append(编)
@@ -1381,6 +1486,7 @@ class 主窗(QMainWindow):
         self._刷新标题()
         self.更新状态栏()
         编.setFocus()
+        self._刷新大纲()
 
     def _标签按下(self, 事件):
         索引 = self.标签栏.tabAt(事件.position().toPoint())
@@ -1439,6 +1545,31 @@ class 主窗(QMainWindow):
                     subprocess.run(["explorer", "/select,", os.path.normpath(路径)])
                 except OSError:
                     self.状态("打不开文件管理器")
+
+    def _标签移动(self, 从, 到):
+        """标签被用户拖动重排后，把 文档集 的顺序同步成标签栏的新顺序。
+
+        注意信号先后：QTabBar 在内部换位的过程中可能先发 currentChanged，
+        所以这里只动 文档集 的顺序，当前文档对象（self.当前）不变 ——
+        真正选中哪个文档由 _显示文档 按 当前 对象决定，不依赖索引。
+        重排完成后再按 当前 把标签高亮对齐一遍（必要时由 _切标签 修正）。
+        """
+        if not (0 <= 从 < len(self.文档集) and 0 <= 到 < len(self.文档集)):
+            return
+        if 从 == 到:
+            return
+        编 = self.文档集.pop(从)
+        self.文档集.insert(到, 编)
+        # 拖完标签的选中项应该还是同一个文档；若中间某一步 currentChanged
+        # 把 当前 换成了错的对象，这里按标签栏当前索引纠回来。
+        当前 = getattr(self, "当前", None)
+        if 当前 is not None and 当前 in self.文档集:
+            应 = self.文档集.index(当前)
+            if self.标签栏.currentIndex() != 应:
+                self.标签栏.blockSignals(True)
+                self.标签栏.setCurrentIndex(应)
+                self.标签栏.blockSignals(False)
+        self._刷新大纲()
 
     def _切标签(self, 索引):
         if 0 <= 索引 < len(self.文档集):
@@ -1535,6 +1666,7 @@ class 主窗(QMainWindow):
                 self.无文档提示.show()
                 self._刷新标题()
                 self.更新状态栏()
+                self._刷新大纲()
         return True
 
     def 关闭当前(self):
@@ -1781,6 +1913,7 @@ class 主窗(QMainWindow):
             return None
         编 = 编辑器(self)
         编.文件路径 = os.path.abspath(路径)
+        编.textChanged.connect(self._大纲_排队刷新)
         # 记住这个文件原本是什么编码，保存时按它写回（见 编辑器.编码）。
         编.编码 = 编码
         编.行尾 = self._认行尾(内容)
@@ -2406,6 +2539,12 @@ class 主窗(QMainWindow):
             d.设自动高亮(self.自动高亮)
         self.存配置()
 
+    def 设自动补全(self, 开):
+        self.自动补全 = bool(开)
+        for d in self.文档集:
+            d.设自动补全(self.自动补全)
+        self.存配置()
+
     def 设运行前清空(self, 开):
         self.运行前清空 = bool(开)
         self.存配置()
@@ -2470,6 +2609,9 @@ class 主窗(QMainWindow):
         self.停止(静默=True)
         if self.运行前清空:
             self.清空控制台()
+        # 开跑前撤掉上一次的出错行标记，免得旧红线留到新一轮
+        if self.当前 is not None:
+            self.当前.清除错误行()
         # 队列要在开新进程之前换一个新的：旧读线程可能已经在关流前读到了
         # 数据、只是还没被 _吸输出 取走，那些残留会打在新一轮运行的开头。
         换队列 = getattr(self, "_输出", None)
@@ -2477,6 +2619,10 @@ class 主窗(QMainWindow):
         # 解码器也要跟着这一轮走：_再捞管道 补捞尾巴时要用**同一个**，
         # 否则读线程攥着的半个汉字和补捞到的后半个会各变成一个替换符。
         self._输出解码 = codecs.getincrementaldecoder("utf-8")("replace")
+        # 本轮输出另存一份纯文本：进程结束后解析报错行号用（见 _定位报错）。
+        self._本轮输出 = []
+        self._本轮输出字 = 0
+        self._本轮运行路径 = self.当前.文件路径
         if 换队列 is not None:
             while True:
                 try:
@@ -2604,6 +2750,12 @@ class 主窗(QMainWindow):
             self._刷新运行状态样式("就绪")
             self.竖条.设状态点("空闲")
             self.状态("运行结束（返回 %s）" % 码)
+            # 本轮跑完了：从输出里找报错行号并跳过去标红（语法错 / 运行错都认）。
+            # 放在「运行结束」之后：定位成功时状态栏改写成「定位到第 N 行」，更具体。
+            try:
+                self._定位报错("".join(getattr(self, "_本轮输出", [])))
+            except Exception:  # noqa: BLE001
+                pass
             if self._轮询:
                 self._轮询.stop()
 
@@ -2959,6 +3111,11 @@ class 主窗(QMainWindow):
         """
         if not 文本:
             return
+        # 本轮输出缓冲（报错定位用）：最多留 50 万字，别让死循环打印把内存吃光
+        缓 = getattr(self, "_本轮输出", None)
+        if 缓 is not None and getattr(self, "_本轮输出字", 0) < 500000:
+            缓.append(文本)
+            self._本轮输出字 = getattr(self, "_本轮输出字", 0) + len(文本)
         # 先记下「用户原来是不是停在底部附近」，再插入。
         #
         # 以前无条件 setValue(条.maximum())：用户把日志往上翻着看，
@@ -3049,12 +3206,87 @@ class 主窗(QMainWindow):
             self._露出运行窗()
             self._写控制台((详情.rstrip("\n") if 详情 else "语法有误") + "\n")
             self.状态("语法有误，详情见运行窗口")
+            # 语法错误也直接定位到当前文档的出错行（和 F5 报错一套逻辑）
+            try:
+                self._定位报错(详情 or "")
+            except Exception:  # noqa: BLE001
+                pass
         else:
             if 详情.strip():
                 # 有提示（比如未定义名清单）也要让用户看见控制台。
                 self._露出运行窗()
                 self._写控制台(详情.rstrip("\n") + "\n")
             self.状态("检查通过")
+
+    def _定位报错(self, 输出文本):
+        """从运行/语法检查的输出里解析报错行号，切到对应文档并标红那一行。
+
+        语法错误带文件名直接比对；运行错误没有文件名，按本轮运行的文件
+        （`_本轮运行路径`）找还开着的标签。找不到对应文档就不硬跳，
+        免得把行号标到别的文件上。
+        """
+        try:
+            import 报错定位
+
+            位 = 报错定位.解析出错位置(输出文本)
+        except Exception:  # noqa: BLE001
+            return False
+        if not 位:
+            return False
+        行号, 文件 = 位
+        目标 = None
+        if 文件:
+            try:
+                规范 = self._规范路径(文件)
+            except Exception:  # noqa: BLE001
+                规范 = None
+            if 规范 is not None:
+                for d in self.文档集:
+                    if d.文件路径 and self._规范路径(d.文件路径) == 规范:
+                        目标 = d
+                        break
+        else:
+            try:
+                规范 = self._规范路径(getattr(self, "_本轮运行路径", None) or "")
+            except Exception:  # noqa: BLE001
+                规范 = None
+            if 规范 is not None:
+                for d in self.文档集:
+                    if d.文件路径 and self._规范路径(d.文件路径) == 规范:
+                        目标 = d
+                        break
+        if 目标 is None:
+            # 没见过这个报错文件（比如导入的 .xht 模块）就别拿当前文档凑数：
+            # 行号对不上文件，标出来是误导。只有报错文件就是当前文档
+            # （未保存的文档按 检查语法 的占位名 未命名.xht 编译）时才回退。
+            if 文件:
+                现 = None
+                if self.当前 is not None:
+                    现 = self.当前.文件路径 or os.path.join(
+                        self.项目目录 or "",
+                        "未命名%s" % getattr(self.内核, "扩展名", ".xht"),
+                    )
+                if 现 is None:
+                    return False
+                try:
+                    if self._规范路径(文件) != self._规范路径(现):
+                        return False
+                except Exception:  # noqa: BLE001
+                    return False
+            目标 = self.当前
+        if 目标 is None:
+            return False
+        if 目标 is not self.当前:
+            self._显示文档(目标)
+        try:
+            if 目标.跳到行(行号):
+                # 不在这里改状态栏：调用方（运行结束 / 语法有误）已经写了自己的
+                # 提示，覆盖掉会让「语法有误，详情见运行窗口」这类关键信息消失。
+                目标.标出错行(行号)
+                return True
+        except (TypeError, ValueError):
+            pass
+        return False
 
     def 打开未定义清单(self):
         # 清单写在**运行的文件所在目录**（见 核.默认报告路径）。
@@ -4164,6 +4396,16 @@ class 主窗(QMainWindow):
             几 = self.normalGeometry()
         else:
             几 = self.geometry()
+        # 上次会话恢复完成前不写「上次标签」：启动途中 装载项目树() 也会
+        # 调 存配置()，那时文档集还是空的，写了会把用户上次的标签记录冲掉。
+        if getattr(self, "_会话已恢复", False):
+            self.配置["上次标签"] = [
+                d.文件路径 for d in self.文档集 if getattr(d, "文件路径", None)
+            ][:20]
+            当前 = getattr(self, "当前", None)
+            self.配置["上次当前标签"] = (
+                当前.文件路径 if 当前 is not None and getattr(当前, "文件路径", None) else ""
+            )
         self.配置.update({
             "主题": self.主题名,
             "字号": self.字号,
@@ -4171,6 +4413,7 @@ class 主窗(QMainWindow):
             "缩进线": self.显示缩进线,
             "行号": self.显示行号,
             "自动高亮": self.自动高亮,
+            "自动补全": self.自动补全,
             "运行前清空": self.运行前清空,
             "最近": self.最近[:12],
             # **写持久值，不写会话值**（P1-14）。

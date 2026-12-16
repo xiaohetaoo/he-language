@@ -1,0 +1,102 @@
+# -*- coding: utf-8 -*-
+"""当前文件的函数 / 类大纲（项目栏下方那棵小树）。
+
+提取逻辑是纯函数 `取大纲(文本)`：逐行扫，跳过三引号字符串与注释，
+认出 `核定义`、`核类`（前面可带 `核异步`）和它们的缩进层级，
+返回 [(缩进列数, 种类, 名字, 行号), …]。
+
+界面部分是 `大纲树(QTreeWidget)`：按缩进拼成可展开的树，单击发
+`跳转(行号)` 信号，由主窗把光标跳到当前文档的那一行。
+"""
+
+import re
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+
+import 核
+
+_定义 = re.compile(
+    r"^[ \t\u3000]*(?:(?:核异步)[ \t\u3000]+)?"
+    r"(?P<种类>核定义|核类)[ \t\u3000]+(?P<名>[^\s(（:：,，]+)"
+)
+
+
+def _缩进列数(空白):
+    列 = 0
+    for 字 in 空白:
+        if 字 == "\t":
+            列 += 4 - (列 % 4)
+        elif 字 == "\u3000":
+            列 += 2
+        else:
+            列 += 1
+    return 列
+
+
+def 取大纲(文本):
+    """扫出文本里全部 核定义 / 核类，带缩进列数、种类、名字和 1 起行号。"""
+    结果 = []
+    起始引号 = None
+    for 号, 行 in enumerate((文本 or "").splitlines(), 1):
+        _, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
+        在串里 = 起始引号 is not None
+        起始引号 = 未闭合
+        if 在串里:
+            continue
+        码 = 行[:注释起] if 注释起 is not None and 注释起 >= 0 else 行
+        m = _定义.match(码)
+        if not m:
+            continue
+        名 = m.group("名")
+        缩进文本 = 码[:len(码) - len(码.lstrip(" \t\u3000"))]
+        结果.append((
+            _缩进列数(缩进文本),
+            m.group("种类"),
+            名,
+            号,
+        ))
+    return 结果
+
+
+class 大纲树(QTreeWidget):
+    """显示当前文件大纲的树，单击条目发出 跳转(行号)。"""
+
+    跳转 = Signal(int)
+
+    def __init__(self, 父=None):
+        super().__init__(父)
+        self.setObjectName("大纲树")
+        self.setHeaderHidden(True)
+        self.setUniformRowHeights(True)
+        self.setIndentation(14)
+        self.itemClicked.connect(self._点了)
+        self.itemActivated.connect(self._点了)
+
+    def 设大纲(self, 条目):
+        """按 取大纲 的返回值重建整棵树。"""
+        self.clear()
+        栈 = []
+        for 缩进, 种类, 名, 行号 in 条目:
+            while 栈 and 缩进 <= 栈[-1][0]:
+                栈.pop()
+            文本 = ("类 " + 名) if 种类 == "核类" else (名 + "()")
+            项 = QTreeWidgetItem([文本])
+            项.setData(0, Qt.UserRole, 行号)
+            项.setToolTip(0, "第 %d 行" % 行号)
+            if 栈:
+                栈[-1][1].addChild(项)
+            else:
+                self.addTopLevelItem(项)
+            栈.append((缩进, 项))
+        self.expandAll()
+
+    def _点了(self, 项, _列=0):
+        if 项 is None:
+            return
+        行号 = 项.data(0, Qt.UserRole)
+        if 行号:
+            try:
+                self.跳转.emit(int(行号))
+            except (TypeError, ValueError):
+                pass

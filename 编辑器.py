@@ -10,16 +10,17 @@
 import re
 import unicodedata
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
     QTextBlockUserData, QTextCharFormat, QTextCursor, QTextFormat, QSyntaxHighlighter,
     QKeyEvent,
 )
-from PySide6.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
+from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QTextEdit, QWidget
 
 import 核
 import 主题
+import 补全
 
 
 def 挑等宽字体():
@@ -543,6 +544,13 @@ class 编辑器(QPlainTextEdit):
         # 最近一次文本改动落在哪个字符位置（-1 = 自上次建缓存以来没改过）。
         # 折叠区缓存靠它判断缓存是否还成立，见 折叠区 / _缓存边界。
         self._编辑位置 = -1
+        # 代码补全：弹出列表第一次用到才建（见 _建补全层），平时不占资源。
+        self._补全开 = bool(getattr(主窗, "自动补全", True))
+        self._补全列表 = None
+        self._补全前缀 = ""
+        self._补全起点 = None
+        # 出错行高亮（运行报错 / 语法检查定位用）：None 表示没有。
+        self._错误行 = None
 
         self.设置字体()
 
@@ -636,6 +644,9 @@ class 编辑器(QPlainTextEdit):
         self.行号.update()
         # 应用样式表会重置 viewportMargins，必须重设，否则文字会贴到最左边
         self.重设行号边距()
+        # 出错行的淡错误底是按旧主题算的颜色，换主题要按新色表重铺一遍
+        if getattr(self, "_错误行", None):
+            self._应用错误选区()
         # 占位层颜色是 _画占位提示 里按主题写进 QLabel 的；
         # 不重画的话，空文档切主题后占位文字还是上一套的灰。
         # 原生 placeholder 的透明度由 QSS 的 #editor 规则保证，
@@ -664,6 +675,7 @@ class 编辑器(QPlainTextEdit):
         )
         self.设行号(getattr(主窗, "显示行号", True))
         self.设自动高亮(getattr(主窗, "自动高亮", True))
+        self.设自动补全(getattr(主窗, "自动补全", True))
         # 缩进线要走 设缩进线()，它除了改属性还会调 viewport().update()。
         # 只改属性的话，勾选框切换后要等下一次重绘才看得出变化。
         self.设缩进线(getattr(主窗, "显示缩进线", True))
@@ -705,6 +717,243 @@ class 编辑器(QPlainTextEdit):
         """
         self.高亮.开 = bool(开)
         self.高亮.rehighlight()
+
+    # —— 代码补全 ——
+    #
+    # 不依赖语言服务器：候选来自 补全.py 拼的对照表词表 + 当前文档的
+    # 核定义/核类/核导入 名字，输入前缀就弹一个 QListWidget（Qt.Popup）。
+    # 列表本身设了焦点策略 NoFocus 风格的 Qt.Popup —— 按键由
+    # _补全_处理按键 统一接管（keyPressEvent 与 eventFilter 两条路都走它），
+    # 这样列表弹着的时候上下键/回车/Tab/Esc 都作用在补全上，其余键照常敲字。
+    # 输入法组字期间一律收起：中文输入法自己会弹候选窗，两个框并排打架。
+
+    def _建补全层(self):
+        if getattr(self, "_补全列表", None) is not None:
+            return self._补全列表
+        表 = QListWidget(self)
+        表.setObjectName("补全列表")
+        表.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
+        表.setFocusPolicy(Qt.NoFocus)
+        表.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        表.setUniformItemSizes(True)
+        表.setCursor(Qt.PointingHandCursor)
+        表.installEventFilter(self)
+        表.itemClicked.connect(lambda 项: self.接受补全(项.text()))
+        表.hide()
+        self._补全列表 = 表
+        return 表
+
+    def 设自动补全(self, 开):
+        self._补全开 = bool(开)
+        if not self._补全开:
+            self.隐藏补全()
+
+    def 隐藏补全(self):
+        列表 = getattr(self, "_补全列表", None)
+        if 列表 is not None:
+            try:
+                列表.hide()
+            except RuntimeError:
+                pass
+        self._补全前缀 = ""
+        self._补全起点 = None
+
+    def _补全可见(self):
+        列表 = getattr(self, "_补全列表", None)
+        if 列表 is None:
+            return False
+        try:
+            return bool(列表.isVisible())
+        except RuntimeError:
+            return False
+
+    def 显示补全(self, 强制=False):
+        """按光标前的前缀刷新候选列表；没有候选就收起。
+
+        `强制=True`（Ctrl+Space）时前缀为空也列出词表前几十个，
+        并且不受「在字符串/注释里不弹」的限制。
+        """
+        if not getattr(self, "_补全开", True) or self.isReadOnly():
+            self.隐藏补全()
+            return
+        if self._输入法组字中():
+            return
+        游 = self.textCursor()
+        if 游.hasSelection():
+            self.隐藏补全()
+            return
+        if not 强制 and self._在串或注释里(游):
+            self.隐藏补全()
+            return
+        行文 = 游.block().text()
+        列 = 游.positionInBlock()
+        前缀, _ = 补全.取前缀(行文, 列)
+        if not 前缀 and not 强制:
+            self.隐藏补全()
+            return
+        候选 = 补全.候选(self.toPlainText(), 前缀, getattr(self.主窗, "内核", None))
+        if not 候选:
+            self.隐藏补全()
+            return
+        列表 = self._建补全层()
+        列表.clear()
+        列表.addItems(候选)
+        列表.setCurrentRow(0)
+        self._补全前缀 = 前缀
+        self._补全起点 = 游.position() - len(前缀)
+        # 宽度按最长候选估算（中文按一个汉字 ≈ 2 个拉丁字符宽），夹在 140–360
+        度量 = self.fontMetrics()
+        宽 = 0
+        for 词 in 候选[:20]:
+            宽 = max(宽, 度量.horizontalAdvance(词) + sum(
+                1 for 字 in 词 if ord(字) > 127
+            ) * 度量.horizontalAdvance(" "))
+        列表.setFixedWidth(max(140, min(360, 宽 + 32)))
+        行高 = max(22, 度量.height() + 8)
+        列表.setFixedHeight(min(8, len(候选)) * 行高 + 10)
+        位置 = self.viewport().mapToGlobal(self.cursorRect().bottomLeft())
+        列表.move(位置)
+        列表.show()
+        列表.raise_()
+
+    def 接受补全(self, 词=None):
+        """把当前前缀替换为选中的候选词（默认取列表当前项）。"""
+        列表 = getattr(self, "_补全列表", None)
+        if 词 is None:
+            if 列表 is None:
+                return False
+            项 = 列表.currentItem()
+            if 项 is None:
+                return False
+            词 = 项.text()
+        if not 词:
+            return False
+        游 = self.textCursor()
+        if 游.hasSelection():
+            self.隐藏补全()
+            return False
+        前缀 = getattr(self, "_补全前缀", "")
+        起点 = getattr(self, "_补全起点", None)
+        if 起点 is None or 游.position() - len(前缀) != 起点:
+            # 列表弹出后光标又动过（极少见）：按当前位置重算，宁可不补也不错位
+            前缀, 起 = 补全.取前缀(游.block().text(), 游.positionInBlock())
+            起点 = 游.position() - len(前缀)
+        终点 = 游.position()
+        游.beginEditBlock()
+        游.setPosition(起点)
+        游.setPosition(终点, QTextCursor.KeepAnchor)
+        游.insertText(词)
+        游.endEditBlock()
+        self.setTextCursor(游)
+        self.隐藏补全()
+        return True
+
+    def _补全_处理按键(self, 事件):
+        """候选列表开着时的按键：上下选、回车/Tab 上屏、Esc 关。
+
+        `QKeyEvent` 和列表上的事件过滤器共用这一份判断 ——
+        Qt.Popup 的列表会先把按键送进自己的事件队列，不走编辑器的
+        keyPressEvent；两条路都接上，焦点在谁那儿都能用。
+        """
+        if not self._补全可见():
+            return False
+        键 = 事件.key()
+        if 键 in (Qt.Key_Down, Qt.Key_Up):
+            列表 = self._补全列表
+            n = 列表.count()
+            if n:
+                当前 = 列表.currentRow()
+                方向 = 1 if 键 == Qt.Key_Down else -1
+                列表.setCurrentRow((当前 + 方向) % n)
+            return True
+        if 键 in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab):
+            self.接受补全()
+            return True
+        if 键 == Qt.Key_Escape:
+            self.隐藏补全()
+            return True
+        if 键 in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End,
+                  Qt.Key_PageUp, Qt.Key_PageDown):
+            # 光标离开当前词：收起，键本身交回编辑器照常移动光标
+            self.隐藏补全()
+            return False
+        return False
+
+    def eventFilter(self, 对象, 事件):
+        if (对象 is getattr(self, "_补全列表", None)
+                and 事件.type() == QEvent.KeyPress):
+            if self._补全_处理按键(事件):
+                事件.accept()
+                return True
+        return super().eventFilter(对象, 事件)
+
+    def _补全_按键后刷新(self, 事件):
+        """普通按键走完默认处理后，按敲下的字符决定刷新还是收起候选。"""
+        if not getattr(self, "_补全开", True):
+            return
+        if 事件.key() == Qt.Key_Backspace:
+            self.显示补全()
+            return
+        文本 = 事件.text()
+        if 文本 and all(补全.是词字符(字) for 字 in 文本):
+            self.显示补全()
+        else:
+            self.隐藏补全()
+
+    def mousePressEvent(self, 事件):
+        # 鼠标点了别处，光标会挪走 —— 候选列表跟着收起，免得住留旧词表
+        self.隐藏补全()
+        super().mousePressEvent(事件)
+
+    def focusOutEvent(self, 事件):
+        self.隐藏补全()
+        super().focusOutEvent(事件)
+
+    # —— 出错行高亮 ——
+
+    def 标出错行(self, 行号):
+        """把第 `行号` 行（1 起）整行铺一层淡错误色，返回是否成功。"""
+        try:
+            号 = int(行号)
+        except (TypeError, ValueError):
+            return False
+        总 = self.document().blockCount()
+        if 号 < 1 or 号 > 总:
+            return False
+        块 = self.document().findBlockByNumber(号 - 1)
+        if not 块.isValid():
+            return False
+        self._错误行 = 号
+        self._应用错误选区()
+        return True
+
+    def 清除错误行(self):
+        if getattr(self, "_错误行", None) is not None or getattr(self, "_错误选区", None):
+            self._错误行 = None
+            self._错误选区 = []
+            self.setExtraSelections([])
+
+    def _应用错误选区(self):
+        行号 = getattr(self, "_错误行", None)
+        if not 行号:
+            self._错误选区 = []
+            self.setExtraSelections([])
+            return
+        总 = self.document().blockCount()
+        if 行号 > 总:
+            self.清除错误行()
+            return
+        块 = self.document().findBlockByNumber(行号 - 1)
+        游 = QTextCursor(块)
+        色 = QColor(self.主窗.主题.get("错误", "#C7221F"))
+        # 半透明铺底：整行可辨，又不会盖住语法高亮和选区
+        色.setAlpha(48)
+        选 = QTextEdit.ExtraSelection()
+        选.cursor = 游
+        选.format.setBackground(色)
+        选.format.setProperty(QTextFormat.FullWidthSelection, True)
+        self._错误选区 = [选]
+        self.setExtraSelections(self._错误选区)
 
     # —— 代码折叠 ——
     #
@@ -1601,6 +1850,9 @@ class 编辑器(QPlainTextEdit):
         """
         if getattr(self, "_载入中", False):
             return
+        # 用户一改内容，之前标出的出错行位置就不可信了，先撤掉高亮
+        if getattr(self, "_错误行", None) is not None:
+            self.清除错误行()
         # 记下这次改动落在哪儿：折叠区缓存靠它判断「还管不管用」。
         # 拿不到就别用缓存（_缓存边界 会一律判失效），宁慢不错。
         游 = self.textCursor()
@@ -1935,6 +2187,11 @@ class 编辑器(QPlainTextEdit):
         预编辑 = 事件.preeditString() if 事件 is not None else ""
         self._组字中 = bool(预编辑)
         super().inputMethodEvent(事件)
+        # 组字中收起补全（别跟输入法自己的候选窗打架）；上屏后再按前缀弹
+        if not self._组字中 and getattr(self, "_补全开", True):
+            self.显示补全()
+        elif self._组字中:
+            self.隐藏补全()
 
     def _输入法组字中(self):
         """是否正在用输入法组字（自己记账，不依赖平台接口）。"""
@@ -2039,12 +2296,27 @@ class 编辑器(QPlainTextEdit):
         键 = 事件.key()
         文本 = 事件.text()
 
+        # 补全列表开着时先让补全处理上下选/回车/Tab/Esc（走 editor 的按键
+        # 以及 Qt.Popup 列表转过来的按键，最终都到 _补全_处理按键）
+        if self._补全_处理按键(事件):
+            事件.accept()
+            return
+        # Ctrl+Space 手动弹出补全：前缀为空也能列（词表前 40 个）
+        if 键 == Qt.Key_Space and (
+            int(事件.modifiers().value) & int(Qt.ControlModifier.value)
+        ):
+            self.显示补全(强制=True)
+            事件.accept()
+            return
+
         if 键 in (Qt.Key_Return, Qt.Key_Enter):
+            self.隐藏补全()
             self._自动缩进(事件)
             return
         if 键 == Qt.Key_Tab:
             # 有选区 → 整块缩进（原来的行为）；行首 → 整行缩进；
             # 行中且无选区 → 只在光标处补空格。
+            self.隐藏补全()
             游 = self.textCursor()
             if 游.hasSelection() or 游.positionInBlock() == 0:
                 self._缩进选中行(1)
@@ -2052,6 +2324,7 @@ class 编辑器(QPlainTextEdit):
                 self._插入行中缩进()
             return
         if 键 == Qt.Key_Backtab:
+            self.隐藏补全()
             self._缩进选中行(-1)
             return
         # 自动配对括号与引号。
@@ -2079,6 +2352,7 @@ class 编辑器(QPlainTextEdit):
                 位 = 游.positionInBlock()
                 if 行文[位:位 + 1] == self.配对表[文本]:
                     # 右边就是配对的那一半 —— 光标移过去即可
+                    self.隐藏补全()
                     游.movePosition(QTextCursor.Right)
                     self.setTextCursor(游)
                     return
@@ -2086,10 +2360,12 @@ class 编辑器(QPlainTextEdit):
         if 文本 and 文本 in self.配对表.values() and not 组字中 and self._无配对外修饰(事件):
             游 = self.textCursor()
             if not 游.hasSelection() and 游.block().text()[游.positionInBlock():游.positionInBlock() + 1] == 文本:
+                self.隐藏补全()
                 游.movePosition(QTextCursor.Right)
                 self.setTextCursor(游)
                 return
         if 文本 in self.配对表 and self._无配对外修饰(事件) and not 组字中 and not 在串里:
+            self.隐藏补全()
             self._自动配对(文本, self.配对表[文本])
             return
         if 组字中 and 文本 in self.配对表:
@@ -2109,6 +2385,7 @@ class 编辑器(QPlainTextEdit):
                     右 = 行[列]
                     if self.配对表.get(左) == 右 and self._右字符是自动配对的(游):
                         # 用文档游标删掉这两个字符，位置从「列-1」到「列+1」
+                        self.隐藏补全()
                         起 = 游.position() - 1
                         止 = 游.position() + 1
                         删 = QTextCursor(self.document())
@@ -2117,6 +2394,8 @@ class 编辑器(QPlainTextEdit):
                         删.removeSelectedText()
                         return
         super().keyPressEvent(事件)
+        # 普通字符/退格敲完，按新前缀刷新或收起候选列表
+        self._补全_按键后刷新(事件)
 
     def wheelEvent(self, 事件):
         """Ctrl+滚轮 缩放字号（编辑器通用操作）。"""
@@ -2572,6 +2851,8 @@ class 编辑器(QPlainTextEdit):
             # 之后 _文本变化 被这道闸挡住，用户打字不再被算作「已修改」，
             # 保存按钮一直是灰的、关标签也不提示保存。
             self._载入中 = False
+        # 整份文本换了，旧的出错行高亮也不再有意义
+        self.清除错误行()
         # 整份文本都换了，旧的折叠状态没有意义（userState 也随旧块一起没了）
         self._折叠数 = 0
         # 同理，**三引号状态缓存必须整份作废**（0.2.7 修）。

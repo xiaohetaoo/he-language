@@ -706,20 +706,24 @@ def 主():
         _f.write("苹果也写在 Markdown 里\n")
     _原目录 = w.项目目录
     w.装载项目树(目录, 记住=False)
-    from PySide6.QtWidgets import QInputDialog
-
-    _原输入 = QInputDialog.getText
-    QInputDialog.getText = staticmethod(lambda *a, **k: ("苹果", True))
     try:
-        w.在项目中查找()
+        _框 = w.在项目中查找()
+        查(_框 is not None, "在项目中查找打开了面板")
+        if _框 is not None:
+            _框.同步查找("苹果")
+            _根文 = [
+                _框.结果树.topLevelItem(i).text(0)
+                for i in range(_框.结果树.topLevelItemCount())
+            ]
+            _说明文 = _框.状态.text()
+            查(any("好文件.xht" in 文 for 文 in _根文), "正常文件被搜到")
+            查(any("说明.md" in 文 for 文 in _根文),
+               "项目内查找也搜可编辑的 Markdown（不只看 .xht）")
+            查("跳过" in _说明文, "报告了被跳过的文件（不静默忽略）")
+            查("坏编码.xht" in _说明文, "跳过的文件名写清楚了")
+            _框.close()
     finally:
-        QInputDialog.getText = _原输入
         w.装载项目树(_原目录, 记住=False)
-    _台 = w.控制台.toPlainText()
-    查("好文件.xht" in _台, "正常文件被搜到")
-    查("说明.md" in _台, "项目内查找也搜可编辑的 Markdown（不只看 .xht）")
-    查("跳过" in _台, "报告了被跳过的文件（不静默忽略）")
-    查("坏编码.xht" in _台, "跳过的文件名写清楚了")
     # 打开也不能用替换符把坏字节读进来：读进来后保存一次就会毁原文件。
     _坏路径 = os.path.join(目录, "坏编码.xht")
     with open(_坏路径, "rb") as _f:

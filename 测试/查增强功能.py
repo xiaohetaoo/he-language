@@ -1,0 +1,498 @@
+# -*- coding: utf-8 -*-
+"""增强功能回归：编辑器补全 / 项目查找面板 / 运行报错定位 / 大纲 / 标签重排与会话恢复。
+
+用法：python 测试/查增强功能.py（默认离屏，不弹窗）
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_测试配置 = tempfile.mkdtemp(prefix="核增强配置_")
+os.environ["核工坊_配置目录"] = _测试配置
+
+根 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if 根 not in sys.path:
+    sys.path.insert(0, 根)
+
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
+from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+应用 = QApplication.instance() or QApplication([])
+import 主题  # noqa: E402
+import 核  # noqa: E402
+import 核工坊Qt  # noqa: E402
+import 大纲  # noqa: E402
+import 报错定位  # noqa: E402
+import 补全  # noqa: E402
+import 设置窗口Qt  # noqa: E402
+import 配置 as 配置模块  # noqa: E402
+import 项目查找窗口  # noqa: E402
+
+坏 = []
+通过 = [0]
+
+
+def 检(条件, 说明, 详情=""):
+    if 条件:
+        通过[0] += 1
+        print("  ok   " + 说明)
+    else:
+        坏.append(说明)
+        print("  !!   " + 说明 + (("  " + 详情) if 详情 else ""))
+
+
+def 按键(编, 键, 文本="", 修饰=Qt.NoModifier):
+    """直接给编辑器发一个按键事件（QTest 对中文文本不可靠）。"""
+    事件 = QKeyEvent(QEvent.KeyPress, 键, 修饰, 文本)
+    编.keyPressEvent(事件)
+
+
+清理目录 = [_测试配置]
+
+
+print("=== 一、代码补全：纯逻辑 ===")
+检(补全.取前缀("核说(招", 4) == ("招", 3), "取前缀：中文前缀")
+检(补全.取前缀("abc_1", 5) == ("abc_1", 0), "取前缀：英文/数字/下划线")
+检(补全.取前缀("x 1", 3) == ("1", 2), "取前缀：数字前停")
+检(补全.是词字符("核") and 补全.是词字符("_") and not 补全.是词字符("-"),
+   "是词字符：汉字/下划线是，减号不是")
+
+词表 = 补全.内置词表(核)
+检("核定义" in 词表 and "核说" in 词表 and "print" in 词表,
+   "内置词表含对照表里的关键词/函数（中英文）")
+检(len(词表) > 300, "内置词表数量够大", str(len(词表)))
+
+样文 = (
+    "核定义 招呼(名字)：\n"
+    "    核返回 名字\n"
+    "核异步 核定义 异步取()：\n"
+    "    核通过\n"
+    "核类 盒子：\n"
+    "    核定义 取(自己)：\n"
+    "        核返回 自己\n"
+    "核从 数学 核导入 核正弦, 核余弦 核作为 余弦\n"
+    '核说("""\n'
+    "核定义 假定义()：\n"
+    "    核通过\n"
+    '""")\n'
+    "# 核定义 注释假()：\n"
+)
+定义名 = 补全.文档定义名(样文)
+检("招呼" in 定义名 and "异步取" in 定义名 and "盒子" in 定义名 and "取" in 定义名,
+   "文档定义名：核定义 / 核异步 / 核类 / 方法")
+检("核正弦" in 定义名 and "余弦" in 定义名, "文档定义名：核导入（含核作为别名）")
+检("假定义" not in 定义名 and "注释假" not in 定义名,
+   "文档定义名：跳过三引号字符串与注释里的假定义", str(定义名))
+
+检(补全.候选(样文, "招") == ["招呼"], "候选：按中文前缀匹配")
+检("招呼" not in 补全.候选(样文, "招呼"), "候选：完全等于前缀的词不列出")
+检("print" in [w.lower() for w in 补全.候选("", "PR")],
+   "候选：ASCII 前缀不区分大小写")
+检(补全.候选("", "", 上限=5) and len(补全.候选("", "", 上限=5)) == 5,
+   "候选：空前缀（手动呼出）按上限截断")
+检(all(补全.是词字符(c) for w in 补全.候选("", "") for c in w),
+   "候选：词表里没有带点/空格的非法标识符")
+
+样式深 = 主题.生成样式(主题.取主题("深色"), 12, "Consolas")
+样式浅 = 主题.生成样式(主题.取主题("浅色"), 12, "Consolas")
+检("QListWidget#补全列表" in 样式深 and "QListWidget#补全列表" in 样式浅,
+   "主题：深/浅色都包含补全弹层样式")
+
+print("=== 二、代码补全：编辑器交互 ===")
+w = 核工坊Qt.主窗()
+编 = w.新建()
+编.置文本(
+    "核定义 招呼声()：\n    核通过\n核定义 招呼乙()：\n    核通过\n核说(招"
+)
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+检(编._补全可见(), "输入前缀调 显示补全 后弹层可见")
+检(编._补全列表 is not None and 编._补全列表.count() == 2
+   and all(编._补全列表.item(i).text().startswith("招")
+           for i in range(编._补全列表.count())),
+   "候选列表只列出以「招」开头的定义名")
+检(编._补全列表.currentRow() == 0, "默认选中第一项")
+按键(编, Qt.Key_Down)
+检(编._补全列表.currentRow() == 1, "下键把选中项移到第二项")
+第二 = 编._补全列表.item(1).text()
+按键(编, Qt.Key_Return)
+检(not 编._补全可见() and 编.toPlainText().endswith("核说(" + 第二),
+   "回车接受候选：前缀被替换成选中的词并收起弹层",
+   repr(编.toPlainText().splitlines()[-1]))
+
+# 输入字符触发 + Esc 关闭
+编.置文本("核定义 招呼声()：\n    核通过\n核说(招")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+按键(编, 0, "呼")
+检(编.toPlainText().splitlines()[-1] == "核说(招呼", "键入字符正常进入文档")
+检(编._补全可见() and 编._补全列表.count() == 1
+   and 编._补全列表.item(0).text() == "招呼声",
+   "键入后按新前缀刷新出唯一候选")
+按键(编, Qt.Key_Tab)
+检(编.toPlainText().splitlines()[-1] == "核说(招呼声" and not 编._补全可见(),
+   "Tab 接受补全（弹层开着时 Tab 不再缩进）")
+
+编.置文本("核定义 招呼声()：\n    核通过\n核说(招")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+按键(编, Qt.Key_Escape)
+检(not 编._补全可见() and 编.toPlainText().splitlines()[-1] == "核说(招",
+   "Esc 只收起弹层、不改文本")
+
+# Ctrl+Space：空前缀也能呼出
+编.置文本("甲 = 1\n")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+按键(编, Qt.Key_Space, " ", Qt.ControlModifier)
+检(编._补全可见() and 编._补全列表.count() > 0, "Ctrl+Space 空前缀手动呼出")
+按键(编, Qt.Key_Escape)
+
+# 字符串里不自动弹
+编.置文本('核说("招呼")\n')
+游 = 编.textCursor()
+游.setPosition(5)   # 光标在字符串里，前缀为「招」
+编.setTextCursor(游)
+编.显示补全()
+检(not 编._补全可见(), "字符串里不自动弹补全")
+编.隐藏补全()
+
+# 关掉开关后不弹
+w.设自动补全(False)
+编.置文本("核定义 招呼声()：\n    核通过\n核说(招")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+检(not 编._补全可见(), "关闭自动补全后不再弹层")
+w.设自动补全(True)
+
+# 输入法组字时让路
+编._组字中 = True
+编.显示补全()
+检(not 编._补全可见(), "输入法组字期间不弹补全")
+编._组字中 = False
+
+# 设置窗口里的勾选框
+设 = 设置窗口Qt.设置对话框(w)
+检(设.勾补全.isChecked() == w.自动补全, "设置窗口有「代码补全」勾选项且与当前值一致")
+设.勾补全.setChecked(False)
+检(w.自动补全 is False and not 编._补全开, "取消勾选立即生效到编辑器")
+设.取消()
+设.deleteLater()
+检(w.自动补全 is True and 编._补全开, "设置窗口取消后补全开关被还原")
+编.隐藏补全()
+
+print("=== 三、项目内查找：扫描逻辑 ===")
+项目录 = tempfile.mkdtemp(prefix="核增强项目_")
+清理目录.append(项目录)
+os.makedirs(os.path.join(项目录, "build"), exist_ok=True)
+with open(os.path.join(项目录, "好.xht"), "w", encoding="utf-8") as f:
+    f.write("苹果 = 1\n乙 = 2\n")
+with open(os.path.join(项目录, "说明.md"), "w", encoding="utf-8") as f:
+    f.write("第一行\n第二行 苹果\n")
+with open(os.path.join(项目录, "英.xht"), "w", encoding="utf-8") as f:
+    f.write("Apple = 1\napple = 2\n")
+with open(os.path.join(项目录, "坏编码.xht"), "wb") as f:
+    f.write(b"\xff\xfe\x00\x01\xff\x80 not utf8 and not gbk")
+with open(os.path.join(项目录, "二进制.xht"), "wb") as f:
+    f.write(b"abc\x00def")
+with open(os.path.join(项目录, "build", "注释.xht"), "w", encoding="utf-8") as f:
+    f.write("苹果 在隐藏目录里\n")
+
+命中, 跳过, 总数, 截了 = 项目查找窗口.扫描项目(项目录, "苹果")
+相对们 = [h[1] for h in 命中]
+检(总数 == 2 and len(命中) == 2 and not 截了, "默认找到 2 处（好.xht、说明.md）")
+检("好.xht" in 相对们 and "说明.md" in 相对们, "结果覆盖 .xht 与 .md")
+检(not any("注释.xht" in r for r in 相对们), "build 目录不进项目内查找")
+检(len(跳过) == 2 and any("坏编码.xht" in s for s in 跳过)
+   and any("二进制.xht" in s for s in 跳过),
+   "读不了的坏编码与含 NUL 的二进制都列入跳过", str(跳过))
+
+_命, _跳, 总, _截 = 项目查找窗口.扫描项目(项目录, "apple")
+_命2, _跳2, 总2, _截2 = 项目查找窗口.扫描项目(项目录, "apple", 区分大小写=True)
+检(总 == 2 and 总2 == 1, "区分大小写开关生效（apple 默认 2 处、区分后 1 处）")
+_命3, _跳3, 总3, _截3 = 项目查找窗口.扫描项目(项目录, r"^苹果", 正则=True)
+检(总3 == 1 and _命3[0][1] == "好.xht", "正则模式按行首匹配")
+_命4, _跳4, 总4, 截4 = 项目查找窗口.扫描项目(项目录, "苹果", 上限=1)
+检(总4 == 2 and len(_命4) == 1 and 截4, "超过上限时仍统计总数并标记截断")
+正则错了 = False
+try:
+    项目查找窗口.扫描项目(项目录, "(", 正则=True)
+except re.error:
+    正则错了 = True
+检(正则错了, "正则写错时抛 re.error 由界面层提示")
+
+print("=== 四、项目内查找：面板与跳转 ===")
+原目录 = w.项目目录
+w.装载项目树(项目录, 记住=False)
+try:
+    框 = w.在项目中查找()
+    检(框 is not None and 框.isVisible(), "在项目中查找 打开非模态面板")
+    结果 = 框.同步查找("苹果")
+    检(结果 is not None and 框.结果树.topLevelItemCount() == 2,
+       "面板按文件分组（2 个文件）")
+    检("找到 2 处" in 框.状态.text() and "跳过 2 个" in 框.状态.text(),
+       "面板状态写清命中数与跳过数", 框.状态.text())
+    根1 = 框.结果树.topLevelItem(0)
+    检(根1.childCount() >= 1 and "第 1 行" in 根1.child(0).text(0),
+       "子项带行号与行内容", 根1.child(0).text(0) if 根1.childCount() else "")
+    # 跳第 2 行的命中：说明.md 的第二行
+    说明组 = None
+    for i in range(框.结果树.topLevelItemCount()):
+        if "说明.md" in 框.结果树.topLevelItem(i).text(0):
+            说明组 = 框.结果树.topLevelItem(i)
+    检(说明组 is not None, "找到说明.md 分组")
+    if 说明组 is not None:
+        条目 = 说明组.child(0)
+        框._双击(条目, 0)
+        检(w.当前 is not None and w.当前.文件路径
+           and os.path.basename(w.当前.文件路径) == "说明.md",
+           "双击结果切到对应文件标签")
+        检(w.当前.textCursor().blockNumber() + 1 == 2, "光标跳到命中行（第 2 行）")
+    检(w.在项目中查找() is 框, "面板开着时再按 Ctrl+Shift+F 复用同一个面板")
+    # 区分大小写 + 正则选项
+    框.勾区分.setChecked(True)
+    框.同步查找("apple")
+    检(框.结果树.topLevelItemCount() >= 1
+       and "找到 1 处" in 框.状态.text(), "面板的区分大小写选项生效", 框.状态.text())
+    框.勾区分.setChecked(False)
+    框.勾正则.setChecked(True)
+    检(框.同步查找("(") is None and "正则" in 框.状态.text(),
+       "面板对写错的正则给出提示而不崩")
+    框.勾正则.setChecked(False)
+    框.close()
+finally:
+    w.装载项目树(原目录, 记住=False)
+
+print("=== 五、运行报错定位 ===")
+检(报错定位.解析出错位置("语法错误：C:\\项目\\错.xht 第 7 行\n  原文：核定义 f(：\n")
+   == (7, "C:\\项目\\错.xht"), "解析语法错误：文件名 + 行号")
+运行文 = (
+    "运行出错：名字错误：名字 'x' 没有定义\n"
+    "  第 4 行，在 <module>：核说(平方(3))\n"
+    "  第 2 行，在 平方：核返回 x * x\n"
+    "  提示：检查名字\n"
+)
+检(报错定位.解析出错位置(运行文) == (2, None),
+   "解析运行错误：取最后一条帧（真正抛异常的行）")
+检(报错定位.解析出错位置(
+    "运行出错：甲\n  第 9 行，在 a：x\n运行出错：乙\n  第 5 行，在 b：y\n"
+) == (5, None), "多个运行出错块取最后一个")
+检(报错定位.解析出错位置("普通输出\n没有错误\n") is None, "没有报错时返回 None")
+检(报错定位.解析出错位置("") is None, "空文本返回 None")
+检(报错定位.解析出错位置(
+    "语法错误：a.xht 第 3 行\n运行出错：X\n  第 8 行，在 f：x\n"
+) == (3, "a.xht"), "语法错误优先于运行错误")
+
+编.置文本("甲 = 1\n乙 = 2\n丙 = 3\n")
+检(编.标出错行(2) is True and 编._错误行 == 2, "编辑器标出错行成功")
+检(len(编.extraSelections()) == 1, "出错行有整行高亮选区")
+检(编.标出错行(0) is False and 编.标出错行(99) is False, "越界行号拒绝标记")
+检(编._错误行 == 2, "非法行号不覆盖已有的出错行")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+游.insertText("\n丁 = 4")
+检(编._错误行 is None and len(编.extraSelections()) == 0,
+   "用户一编辑就撤掉旧的出错行高亮")
+
+# 主窗：按运行输出定位（未命名文档走当前文档）
+w._显示文档(编)
+编.置文本("核定义 平方(甲)：\n    核返回 甲 + 没定义\n\n核说(平方(3))\n")
+w._本轮运行路径 = None
+检(w._定位报错(运行文) is True, "主窗按运行输出定位成功")
+检(编._错误行 == 2 and 编.textCursor().blockNumber() + 1 == 2,
+   "未命名文档被定位到第 2 行")
+编.清除错误行()
+检(w._定位报错("语法错误：别的文件.xht 第 3 行\n") is False
+   and 编._错误行 is None, "报错文件不是当前文档时不硬标")
+
+# F9 语法检查也会定位
+w._显示文档(编)
+编.置文本("核定义 f(：\n    核通过\n")
+w.检查语法()
+检(编._错误行 == 1, "F9 语法检查失败后标出出错行", str(编._错误行))
+
+# 端到端：真的跑一次带运行错误的文件
+运行目录 = tempfile.mkdtemp(prefix="核增强跑_")
+清理目录.append(运行目录)
+错路径 = os.path.join(运行目录, "错.xht")
+with open(错路径, "w", encoding="utf-8") as f:
+    f.write("x\n")
+跑编 = w.打开(错路径)
+跑编.置文本("核定义 平方(甲)：\n    核返回 甲 + 没定义\n\n核说(平方(3))\n")
+跑编.已改 = True
+w.运行()
+截止 = time.time() + 15
+while time.time() < 截止:
+    if w.进程 is not None and w.进程.poll() is not None:
+        break
+    QTest.qWait(50)
+# 等到轮询定时器把收尾也跑完（_检查进程 会停止轮询并写「程序结束」）
+截止 = time.time() + 5
+while time.time() < 截止:
+    if (w._轮询 is not None and not w._轮询.isActive()
+            and w.进程 is not None and w.进程.poll() is not None):
+        break
+    QTest.qWait(50)
+检(跑编._错误行 == 2 and 跑编.textCursor().blockNumber() + 1 == 2,
+   "真实运行报错后自动定位到第 2 行", str(getattr(跑编, "_错误行", None)))
+
+print("=== 六、大纲视图 ===")
+大纲文 = (
+    "核定义 甲(乙)：\n"
+    "    核返回 乙\n"
+    "\n"
+    "核类 盒子：\n"
+    "    核定义 取(自己)：\n"
+    "        核返回 自己\n"
+    "\n"
+    "核异步 核定义 异步跑()：\n"
+    "    核通过\n"
+    "\n"
+    '核说("""\n'
+    "核定义 假()：\n"
+    "    核通过\n"
+    '""")\n'
+    "# 核定义 注释假()：\n"
+)
+条 = 大纲.取大纲(大纲文)
+名序 = [t[2] for t in 条]
+检(名序 == ["甲", "盒子", "取", "异步跑"], "取大纲：按顺序提出函数/类，跳过串与注释",
+   str(名序))
+检(条[0][0] == 0 and 条[1][0] == 0 and 条[2][0] == 4 and 条[3][0] == 0,
+   "取大纲：缩进列数正确", str([t[0] for t in 条]))
+检(条[2][3] == 5 and 条[3][1] == "核定义", "取大纲：行号与种类正确", str(条))
+
+w._显示文档(编)
+编.置文本(大纲文)
+w._刷新大纲()
+检(w.大纲.topLevelItemCount() == 3, "大纲树：3 个顶层条目（甲、盒子、异步跑）")
+盒子项 = None
+for i in range(w.大纲.topLevelItemCount()):
+    if w.大纲.topLevelItem(i).text(0) == "类 盒子":
+        盒子项 = w.大纲.topLevelItem(i)
+检(盒子项 is not None and 盒子项.childCount() == 1
+   and 盒子项.child(0).text(0) == "取()",
+   "大纲树：类下面的方法成为子项")
+检("4 项" in w.大纲提示.text(), "大纲标题栏显示条目数", w.大纲提示.text())
+if 盒子项 is not None and 盒子项.childCount():
+    w.大纲._点了(盒子项.child(0))
+    检(编.textCursor().blockNumber() + 1 == 5, "单击大纲条目跳到对应行（第 5 行）")
+
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+游.insertText("\n核定义 新加()：\n    核通过\n")
+QTest.qWait(320)
+检(any(w.大纲.topLevelItem(i).text(0) == "新加()"
+       for i in range(w.大纲.topLevelItemCount())),
+   "编辑后大纲自动刷新（去抖定时器）")
+
+print("=== 七、标签拖动重排 ===")
+检(w.标签栏.isMovable(), "标签栏开启可拖动重排")
+排序 = w.标签栏.count()
+原当前 = w.当前
+原位 = w.文档集.index(原当前)
+目标位 = 0 if 原位 != 0 else 排序 - 1
+w.标签栏.moveTab(原位, 目标位)
+检(w.当前 is 原当前, "拖动当前标签后当前文档对象不变")
+检(w.文档集.index(w.当前) == w.标签栏.currentIndex()
+   and w.文档集[目标位] is 原当前,
+   "文档集顺序与标签栏顺序同步")
+标签对 = all(
+    w.标签栏.tabText(i).lstrip("● ").strip() == w._文件名(d).lstrip("● ").strip()
+    for i, d in enumerate(w.文档集)
+)
+检(标签对, "每个标签的文字与文档集对应项一致")
+
+print("=== 八、会话恢复与配置清洗 ===")
+原配置env = os.environ.get("核工坊_配置目录")
+会话配置 = tempfile.mkdtemp(prefix="核增强会话_")
+清理目录.append(会话配置)
+会话项目 = tempfile.mkdtemp(prefix="核增强会话项_")
+清理目录.append(会话项目)
+甲 = os.path.join(会话项目, "甲.xht")
+乙 = os.path.join(会话项目, "乙.xht")
+with open(甲, "w", encoding="utf-8") as f:
+    f.write("甲 = 1\n")
+with open(乙, "w", encoding="utf-8") as f:
+    f.write("乙 = 2\n")
+try:
+    os.environ["核工坊_配置目录"] = 会话配置
+    with open(os.path.join(会话配置, "工坊配置.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "项目目录": 会话项目,
+            "上次标签": [甲, 乙, os.path.join(会话项目, "不存在.xht")],
+            "上次当前标签": 乙,
+        }, f, ensure_ascii=False)
+    w会 = 核工坊Qt.主窗()
+    检(w会.标签栏.count() == 2,
+       "启动恢复上次打开的文件标签（跳过不存在的）",
+       str([w会.标签栏.tabText(i) for i in range(w会.标签栏.count())]))
+    检(w会.当前 is not None and w会.当前.文件路径
+       and os.path.basename(w会.当前.文件路径) == "乙.xht",
+       "恢复后停在「上次当前标签」那个文件")
+    w会.存配置()
+    with open(os.path.join(会话配置, "工坊配置.json"), encoding="utf-8") as f:
+        存后 = json.load(f)
+    检(存后.get("上次标签") == [os.path.abspath(甲), os.path.abspath(乙)]
+       and os.path.basename(存后.get("上次当前标签", "")) == "乙.xht",
+       "存配置写回上次标签列表与当前标签", str(存后.get("上次标签")))
+    w会.close()
+
+    # 全新配置：没有「上次标签」，照旧给一页未命名
+    新配置 = tempfile.mkdtemp(prefix="核增强新_")
+    清理目录.append(新配置)
+    os.environ["核工坊_配置目录"] = 新配置
+    w新 = 核工坊Qt.主窗()
+    检(w新.标签栏.count() == 1 and w新.标签栏.tabText(0).startswith("未命名"),
+       "没有会话记录时仍打开一页未命名")
+    w新.close()
+finally:
+    if 原配置env is None:
+        os.environ.pop("核工坊_配置目录", None)
+    else:
+        os.environ["核工坊_配置目录"] = 原配置env
+
+净, 问 = 配置模块._清洗配置({
+    "上次标签": "不是列表",
+    "上次当前标签": 123,
+    "自动补全": True,
+})
+检("上次标签" not in 净 and "上次当前标签" not in 净
+   and any(k == "上次标签" for k, _ in 问),
+   "配置清洗：上次标签类型不对时丢弃并记问题")
+检(净.get("自动补全") is True, "配置清洗：自动补全布尔字段保留")
+净2, 问2 = 配置模块._清洗配置({"上次标签": ["a.xht", 3, "b.xht"]})
+检(净2.get("上次标签") == ["a.xht", "b.xht"], "配置清洗：上次标签过滤非字符串项")
+
+print()
+if 坏:
+    print("增强功能：%d 处问题" % len(坏))
+    for 一 in 坏:
+        print("   -", 一)
+else:
+    print("增强功能全部通过（%d 项）" % 通过[0])
+
+try:
+    w.close()
+except Exception:  # noqa: BLE001
+    pass
+for d in 清理目录:
+    shutil.rmtree(d, ignore_errors=True)
+if 坏:
+    sys.exit(1)

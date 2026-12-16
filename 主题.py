@@ -717,6 +717,17 @@ QListWidget {
 QListWidget::item { padding: 9px 14px; border-radius: 6px; }
 QListWidget::item:selected { background: __选中行__; color: __选中行字__; }
 QListWidget::item:hover:!selected { background: __悬停__; }
+/* 编辑器代码补全弹层（编译区上方弹出的窄列表）。和设置左栏那种大行距
+   列表不同：行距紧凑、带细边框，字号跟控制台/版本历史一样固定 13px，
+   不随编辑器字号放大把弹框撑得又高又宽。 */
+QListWidget#补全列表 {
+    background: __浮层__; color: __文本__;
+    border: 1px solid __边框__; border-radius: 6px;
+    padding: 4px; outline: none;
+}
+QListWidget#补全列表::item {
+    padding: 3px 8px; border-radius: 4px; font-size: 13px;
+}
 QGroupBox { color: __文本__; border: none; margin-top: 8px; }
 QLabel { background: transparent; }
 

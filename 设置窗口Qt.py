@@ -41,6 +41,7 @@ class 设置对话框(QDialog):
             "缩进线": 主窗.显示缩进线,
             "行号": 主窗.显示行号,
             "自动高亮": 主窗.自动高亮,
+            "自动补全": 主窗.自动补全,
             "运行前清空": 主窗.运行前清空,
             # 项目目录也要记：_选目录 会立刻换项目树，
             # 不还原的话按「取消」等于没取消。
@@ -285,6 +286,11 @@ class 设置对话框(QDialog):
         self.勾高亮.stateChanged.connect(self._换高亮)
         布局.addWidget(self.勾高亮)
 
+        self.勾补全 = QCheckBox("输入时弹出代码补全（Ctrl+Space 手动呼出）")
+        self.勾补全.setChecked(getattr(self.主窗, "自动补全", True))
+        self.勾补全.stateChanged.connect(self._换补全)
+        布局.addWidget(self.勾补全)
+
         self.勾清空 = QCheckBox("每次运行前清空输出窗口")
         self.勾清空.setChecked(getattr(self.主窗, "运行前清空", True))
         self.勾清空.stateChanged.connect(self._换清空)
@@ -496,6 +502,9 @@ class 设置对话框(QDialog):
     def _换高亮(self, _状态):
         self.主窗.设自动高亮(self.勾高亮.isChecked())
 
+    def _换补全(self, _状态):
+        self.主窗.设自动补全(self.勾补全.isChecked())
+
     def _换清空(self, _状态):
         self.主窗.设运行前清空(self.勾清空.isChecked())
 
@@ -558,6 +567,7 @@ class 设置对话框(QDialog):
             "缩进线": bool(主窗.显示缩进线),
             "行号": bool(主窗.显示行号),
             "自动高亮": bool(主窗.自动高亮),
+            "自动补全": bool(主窗.自动补全),
             "运行前清空": bool(主窗.运行前清空),
             "项目目录": 主窗.项目目录,
         }
@@ -602,6 +612,7 @@ class 设置对话框(QDialog):
         主窗.设缩进线(self.原始["缩进线"])
         主窗.设行号(self.原始["行号"])
         主窗.设自动高亮(self.原始["自动高亮"])
+        主窗.设自动补全(self.原始["自动补全"])
         主窗.设运行前清空(self.原始["运行前清空"])
         # 项目目录也要还原：_选目录 已经换了树，
         # 不还原的话按「取消」等于把项目目录也改了。
