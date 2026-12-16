@@ -1329,7 +1329,7 @@ class 主窗(QMainWindow):
         # 老代码于是报「A.xht 已经存在」，用户永远改不了大小写。
         # 判据是 normcase 之后是不是同一个路径。
         仅改大小写 = (os.path.normcase(新路径) == os.path.normcase(旧路径))
-        if not 仅改大小写 and os.path.exists(新路径):
+        if not 仅改大小写 and os.path.lexists(新路径):
             self.状态("重命名失败：%s 已经存在" % 新名)
             return
         编 = self.当前
@@ -1349,7 +1349,7 @@ class 主窗(QMainWindow):
                 # 不能让 os.rename 把它覆盖掉。
                 临时 = 旧路径 + ".renaming"
                 序 = 1
-                while os.path.exists(临时):
+                while os.path.lexists(临时):
                     临时 = 旧路径 + ".renaming.%d" % 序
                     序 += 1
                 os.rename(旧路径, 临时)

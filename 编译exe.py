@@ -275,7 +275,7 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
             序 = 1
             # 固定 `.新` 可能正好是用户自己的文件；先换成唯一名，
             # 不能让 copy2 把它覆盖掉。
-            while os.path.exists(临时产物):
+            while os.path.lexists(临时产物):
                 临时产物 = 产物路径 + ".新.%d" % 序
                 序 += 1
             try:
@@ -283,7 +283,7 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
                 os.replace(临时产物, 产物路径)
             finally:
                 try:
-                    if os.path.exists(临时产物):
+                    if os.path.lexists(临时产物):
                         os.remove(临时产物)
                 except OSError:
                     pass

@@ -516,6 +516,17 @@ with mock.patch.object(编译exe.subprocess, "run", side_effect=_假PyInstaller)
    == getattr(subprocess, "CREATE_NO_WINDOW", 0),
    "调 PyInstaller 带无窗口标志，GUI 编译不闪黑窗")
 
+# 输出旁边已有用户的 `.新` 文件时，不能覆盖它；换唯一后缀后仍应正常落盘
+_占位新 = os.path.join(工作区, "模拟产物.exe.新")
+with open(_占位新, "wb") as _f:
+    _f.write(b"keep-me")
+with mock.patch.object(编译exe.subprocess, "run", side_effect=_假PyInstaller):
+    _成功, _说明 = 编译exe.编译(源, os.path.join(工作区, "模拟产物.exe"))
+检(_成功 and open(_占位新, "rb").read() == b"keep-me"
+   and open(os.path.join(工作区, "模拟产物.exe"), "rb").read() == b"fake-exe",
+   "编译输出旁的 `.新` 是用户文件时原样保留，换唯一临时名正常落盘（%s）"
+   % _说明[:50])
+
 # 目标目录不可建（父路径是文件）时要给中文说明，不能甩 OSError
 _拦路 = os.path.join(工作区, "不是目录")
 with open(_拦路, "w", encoding="utf-8") as f:
