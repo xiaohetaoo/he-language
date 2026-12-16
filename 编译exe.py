@@ -153,9 +153,10 @@ def 转译(源码, 文件名="<编译>"):
 
 def 找解释器():
     """找能跑 PyInstaller 的 python。"""
-    候选 = sys.executable
-    if 候选:
-        return 候选
+    # 打包成 exe 后 sys.executable 是 核工坊.exe，不是 Python 解释器；
+    # 拿它去跑 `-m PyInstaller` 会重新拉起界面进程并一直挂到超时。
+    if sys.executable and not getattr(sys, "frozen", False):
+        return sys.executable
     return shutil.which("python") or shutil.which("py")
 
 

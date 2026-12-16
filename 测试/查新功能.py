@@ -425,6 +425,24 @@ import 编译exe  # noqa: E402
    "编译exe 的根目录指向仓库根（实际 %s）" % 编译exe.根目录)
 检(os.path.isfile(os.path.join(编译exe.根目录, "素材", "核图标.ico")),
    "能按 根目录/素材/核图标.ico 找到图标")
+# 打包态下 sys.executable 是 核工坊.exe，不能当 Python 解释器去跑 -m PyInstaller
+_原冻结 = getattr(sys, "frozen", None)
+_有冻结 = hasattr(sys, "frozen")
+_原which = 编译exe.shutil.which
+try:
+    sys.frozen = True
+    编译exe.shutil.which = lambda 名: None
+    检(编译exe.找解释器() is None,
+       "打包态不把 sys.executable（exe）当 Python 解释器")
+finally:
+    if _有冻结:
+        sys.frozen = _原冻结
+    else:
+        try:
+            del sys.frozen
+        except AttributeError:
+            pass
+    编译exe.shutil.which = _原which
 源 = os.path.join(工作区, "程序.xht")
 with open(源, "w", encoding="utf-8", newline="\n") as f:
     f.write("核说(\"编译测试\")\n核说(1 + 2)\n")
