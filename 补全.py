@@ -115,6 +115,7 @@ def 文档定义名(文本):
     起始引号 = None
     待续导入 = None
     续导入 = False
+    续模块 = False
     for 行 in (文本 or "").splitlines():
         _, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
         在串里 = 起始引号 is not None
@@ -132,6 +133,22 @@ def 文档定义名(文本):
             for 名 in _导入成员名(re.split(r"[;；]", 去, 1)[0]):
                 加(名)
             续导入 = 有续
+            continue
+        if 续模块:
+            去 = 码.rstrip()
+            有续 = 去.endswith("\\")
+            if 有续:
+                去 = 去[:-1]
+            for 段 in re.split(r"[,，]", re.split(r"[;；]", 去, 1)[0]):
+                片段 = 段.strip().strip("()（）").strip().split()
+                if not 片段:
+                    continue
+                if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
+                    名 = 片段[2]
+                else:
+                    名 = 片段[0].split(".")[0]
+                加(名)
+            续模块 = 有续
             continue
         if 待续导入 is not None:
             待续导入 += "\n" + 码
@@ -161,10 +178,14 @@ def 文档定义名(文本):
             continue
         m = _导入模块行.match(码)
         if m:
+            体 = m.group("体")
+            去尾 = 体.rstrip()
+            有续 = 去尾.endswith("\\")
+            首体 = 去尾[:-1] if 有续 else 体
             # `import os; import sys` / `核导入 核数学库; 核导入 核时间库`
             # 也要把分号后的模块收进来；但 `import os; x = 1` 里的 `x`
             # 不是导入名，后续分句必须自己以导入关键字开头才算。
-            for 序, 语句 in enumerate(re.split(r"[;；]", m.group("体"))):
+            for 序, 语句 in enumerate(re.split(r"[;；]", 首体)):
                 语句 = 语句.strip()
                 if 序 > 0 and not re.match(r"^(?:核导入|import)\s+", 语句):
                     continue
@@ -180,6 +201,9 @@ def 文档定义名(文本):
                     else:
                         名 = 片段[0].split(".")[0]
                     加(名)
+            if 有续:
+                续模块 = True
+            continue
     if 待续导入 is not None:
         for 名 in _导入成员名(待续导入):
             加(名)
