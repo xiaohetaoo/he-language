@@ -138,14 +138,19 @@ def 文档定义名(文本):
             if _括号未闭合(体):
                 待续导入 = 体
             else:
-                for 名 in _导入成员名(体.split(";", 1)[0]):
+                # 分号（含全角）后的赋值等语句不是导入成员，不能整段拿去拆
+                for 名 in _导入成员名(re.split(r"[;；]", 体, 1)[0]):
                     加(名)
             continue
         m = _导入模块行.match(码)
         if m:
             # `import os; import sys` / `核导入 核数学库; 核导入 核时间库`
-            # 也要把分号后的模块收进来。
-            for 语句 in re.split(r"[;；]", m.group("体")):
+            # 也要把分号后的模块收进来；但 `import os; x = 1` 里的 `x`
+            # 不是导入名，后续分句必须自己以导入关键字开头才算。
+            for 序, 语句 in enumerate(re.split(r"[;；]", m.group("体"))):
+                语句 = 语句.strip()
+                if 序 > 0 and not re.match(r"^(?:核导入|import)\s+", 语句):
+                    continue
                 语句 = re.sub(r"^\s*(?:核导入|import)\s+", "", 语句).strip()
                 for 段 in re.split(r"[,，]", 语句):
                     片段 = 段.strip().strip("()（）").strip().split()

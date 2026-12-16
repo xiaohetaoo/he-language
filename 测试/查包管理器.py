@@ -307,6 +307,52 @@ except OSError:
    "写盘失败后回滚已写文件并清理本次新建目录（实际 %r）"
    % (os.listdir(_目标4) if os.path.isdir(_目标4) else []))
 
+# 目标目录非空时必须拒绝：否则会覆盖已有文件，后续失败回滚还会把原文件删掉
+_非空目标 = os.path.join(工作区, "解包非空")
+os.makedirs(_非空目标)
+_已有文件 = os.path.join(_非空目标, "已有.xht")
+with open(_已有文件, "w", encoding="utf-8", newline="\n") as _f:
+    _f.write("原有内容")
+_覆盖包 = os.path.join(工作区, "覆盖.zip")
+with zipfile.ZipFile(_覆盖包, "w") as z:
+    z.writestr("已有.xht", "覆盖内容")
+    z.writestr("新文件.xht", "新")
+try:
+    包管理器.解包(_覆盖包, _非空目标)
+    检(False, "非空目标目录应该被拒绝解包")
+except ValueError as e:
+    检("不是空" in str(e), "非空目标目录被拒绝：%s" % str(e)[:60])
+with open(_已有文件, encoding="utf-8") as _f:
+    _原样 = _f.read()
+检(_原样 == "原有内容" and not os.path.exists(os.path.join(_非空目标, "新文件.xht")),
+   "拒绝解包没有改动目标目录里已有的文件")
+
+# 复制中途失败（磁盘满/中断）时，已经创建了一半的文件也要回滚删掉
+_中断目标 = os.path.join(工作区, "解包中断")
+_中断包 = os.path.join(工作区, "中断.zip")
+with zipfile.ZipFile(_中断包, "w") as z:
+    z.writestr("半截.xht", "内容")
+_原拷贝 = 包管理器.shutil.copyfileobj
+
+
+def _写一半就炸(源, 目标):
+    目标.write(b"half")
+    raise OSError("模拟磁盘写满")
+
+
+try:
+    包管理器.shutil.copyfileobj = _写一半就炸
+    try:
+        包管理器.解包(_中断包, _中断目标)
+        检(False, "复制中途失败应该抛出 OSError")
+    except OSError as e:
+        检("模拟磁盘写满" in str(e), "复制中途失败原样抛出")
+finally:
+    包管理器.shutil.copyfileobj = _原拷贝
+检((not os.path.exists(_中断目标)) or not os.listdir(_中断目标),
+   "复制中途失败后半截文件被回滚删除（实际 %r）"
+   % (os.listdir(_中断目标) if os.path.isdir(_中断目标) else []))
+
 
 # ---------------------------------------------------------------------------
 print("--- 安全：校验对不上就不装 ---")

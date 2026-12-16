@@ -149,7 +149,7 @@ class 项目查找对话框(QDialog):
         顶.addWidget(self.输入框, 1)
         查 = QPushButton("查找")
         查.setAutoDefault(False)
-        查.setProperty("primary", True)
+        查.setProperty("primary", "true")
         查.clicked.connect(self.查找)
         顶.addWidget(查)
         布局.addLayout(顶)
