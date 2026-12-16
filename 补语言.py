@@ -505,7 +505,8 @@ def 跑自检():
     try:
         结果 = subprocess.run(
             [sys.executable, 脚本], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", cwd=根目录, timeout=120)
+            encoding="utf-8", errors="replace", cwd=根目录, timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as e:  # noqa: BLE001
         return True, "自检跑不起来（%s），跳过" % e
     输出 = ((结果.stdout or "") + (结果.stderr or "")).strip()
@@ -522,7 +523,8 @@ def 刷新对照表():
     try:
         结果 = subprocess.run(
             [sys.executable, 脚本], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", cwd=根目录, timeout=180)
+            encoding="utf-8", errors="replace", cwd=根目录, timeout=180,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as e:  # noqa: BLE001
         return False, "生成对照表失败：%s" % e
     if 结果.returncode != 0:

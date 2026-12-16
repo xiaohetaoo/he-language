@@ -284,6 +284,20 @@ with mock.patch.object(补语言, "待补清单", return_value=_待补条目), \
    "刷表失败但确有代码冲突时仍然回滚（rc=%r，还原=%r）"
    % (_rc2, _还原桩2.called))
 
+# 补语言在 GUI 里跑子进程也不能闪黑窗：自检和刷新对照表两次调用都带标志
+_补语言捕获 = []
+def _假子进程(命令, **选项):
+    _补语言捕获.append(选项)
+    return subprocess.CompletedProcess(命令, 0, "", "")
+with mock.patch.object(subprocess, "run", side_effect=_假子进程):
+    _自检好, _ = 补语言.跑自检()
+    _刷好, _ = 补语言.刷新对照表()
+检(_自检好 and _刷好 and len(_补语言捕获) == 2
+   and all(项.get("creationflags", 0)
+           == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+           for 项 in _补语言捕获),
+   "补语言自检/刷表子进程带无窗口标志，GUI 下不闪黑窗（%r）" % (_补语言捕获,))
+
 
 # ===========================================================================
 print("--- 三、静态检查器 ---")
