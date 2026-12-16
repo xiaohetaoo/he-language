@@ -164,7 +164,9 @@ def 比较版本(甲, 乙):
         for 段 in 版.split("."):
             数字 = ""
             for 字 in 段:
-                if 字.isdigit():
+                # 只认 ASCII 数字：'²'、'①' 的 isdigit() 也是 True，
+                # 但 int() 不认，会直接把版本比较崩掉。
+                if "0" <= 字 <= "9":
                     数字 += 字
                 else:
                     break
