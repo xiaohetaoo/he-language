@@ -276,14 +276,19 @@ def _截自己(窗口, 输出):
         time.sleep(0.25)
 
         屏幕 = u.GetWindowDC(句柄)
-        内存 = g.CreateCompatibleDC(屏幕)
-        if not 屏幕 or not 内存:
-            raise OSError("拿不到窗口/内存 DC")
-        位图 = g.CreateCompatibleBitmap(屏幕, 宽, 高)
-        if not 位图:
-            raise OSError("创建兼容位图失败")
+        内存 = None
+        位图 = None
+        旧位图 = None
         try:
-            g.SelectObject(内存, 位图)
+            if not 屏幕:
+                raise OSError("拿不到窗口 DC")
+            内存 = g.CreateCompatibleDC(屏幕)
+            if not 内存:
+                raise OSError("拿不到内存 DC")
+            位图 = g.CreateCompatibleBitmap(屏幕, 宽, 高)
+            if not 位图:
+                raise OSError("创建兼容位图失败")
+            旧位图 = g.SelectObject(内存, 位图)
             u.PrintWindow(句柄, 内存, 2)  # PW_RENDERFULLCONTENT
 
             class 头(ctypes.Structure):
@@ -313,10 +318,18 @@ def _截自己(窗口, 输出):
                 "RGBA", (宽, 高), 缓冲, "raw", "BGRA", 0, 1
             ).convert("RGB").save(输出)
         finally:
-            g.DeleteObject(位图)
-            g.DeleteDC(内存)
-            u.ReleaseDC(句柄, 屏幕)
-        根.attributes("-topmost", False)
+            # 位图还选在内存 DC 里时直接 DeleteObject 会失败（对象仍被占用），
+            # 必须先选回旧对象再删；所有句柄都在同一处释放，前面任一步抛错
+            # 也不会漏掉已拿到的 DC/位图，窗口也不会一直卡在置顶状态。
+            if 内存 and 旧位图:
+                g.SelectObject(内存, 旧位图)
+            if 位图:
+                g.DeleteObject(位图)
+            if 内存:
+                g.DeleteDC(内存)
+            if 屏幕:
+                u.ReleaseDC(句柄, 屏幕)
+            根.attributes("-topmost", False)
         return {"路径": 输出, "宽": 宽, "高": 高}
     except Exception as e:  # noqa: BLE001
         return {"错误": "%s: %s" % (type(e).__name__, e)}
@@ -375,6 +388,8 @@ def _自检拖放():
     k.GlobalAlloc.restype = ctypes.c_void_p
     k.GlobalLock.argtypes = [ctypes.c_void_p]
     k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    k.GlobalUnlock.restype = wintypes.BOOL
 
     尺寸 = ctypes.sizeof(DROPFILES)
     头 = ctypes.create_string_buffer(尺寸)
@@ -419,6 +434,7 @@ def _自检拖放():
     句柄 = k.GlobalAlloc(0x0042, len(块))
     指针 = k.GlobalLock(句柄)
     ctypes.memmove(指针, 块, len(块))
+    k.GlobalUnlock(句柄)  # 解锁后再发消息；DragFinish（接收方）负责释放句柄
     u.SendMessageW(u.GetParent(根.winfo_id()), 0x0233, wintypes.WPARAM(句柄), 0)
     for _ in range(200):
         根.update()
