@@ -741,6 +741,31 @@ class 编辑器(QPlainTextEdit):
     # 这样列表弹着的时候上下键/回车/Tab/Esc 都作用在补全上，其余键照常敲字。
     # 输入法组字期间一律收起：中文输入法自己会弹候选窗，两个框并排打架。
 
+    @staticmethod
+    def _码点列(文本, 列):
+        """把 QTextCursor.positionInBlock() 的 UTF-16 列换成 Python 字符串下标。
+
+        Qt 的块内列号按 UTF-16 代码单元计，emoji 和 CJK 扩展区汉字（如
+        😀、𠀀）算 2；Python 字符串下标按码点算，算 1。直接拿
+        positionInBlock() 去切 block().text()，光标前只要有一个这类字符，
+        前缀、配对、缩进、注释/字符串判定都会整体错位。
+        """
+        try:
+            目标 = max(0, int(列 or 0))
+        except (TypeError, ValueError):
+            return 0
+        单元 = 0
+        for 序, 字 in enumerate(文本):
+            if 单元 >= 目标:
+                return 序
+            单元 += 2 if ord(字) > 0xFFFF else 1
+        return len(文本)
+
+    @staticmethod
+    def _UTF16宽(文本):
+        """字符串在 Qt 光标坐标系里占多少个 UTF-16 代码单元。"""
+        return sum(2 if ord(字) > 0xFFFF else 1 for 字 in (文本 or ""))
+
     def _建补全层(self):
         if getattr(self, "_补全列表", None) is not None:
             return self._补全列表
@@ -817,7 +842,7 @@ class 编辑器(QPlainTextEdit):
             self.隐藏补全()
             return
         行文 = 游.block().text()
-        列 = 游.positionInBlock()
+        列 = self._码点列(行文, 游.positionInBlock())
         前缀, _ = 补全.取前缀(行文, 列)
         if not 前缀 and not 强制:
             self.隐藏补全()
@@ -838,7 +863,7 @@ class 编辑器(QPlainTextEdit):
             列表.item(序).setSizeHint(QSize(0, 行高))
         列表.setCurrentRow(0)
         self._补全前缀 = 前缀
-        self._补全起点 = 游.position() - len(前缀)
+        self._补全起点 = 游.position() - self._UTF16宽(前缀)
         # 宽度按最长候选估算（中文按一个汉字 ≈ 2 个拉丁字符宽），夹在 140–360
         宽 = 0
         for 词 in 候选[:20]:
@@ -886,10 +911,11 @@ class 编辑器(QPlainTextEdit):
             return False
         前缀 = getattr(self, "_补全前缀", "")
         起点 = getattr(self, "_补全起点", None)
-        if 起点 is None or 游.position() - len(前缀) != 起点:
+        if 起点 is None or 游.position() - self._UTF16宽(前缀) != 起点:
             # 列表弹出后光标又动过（极少见）：按当前位置重算，宁可不补也不错位
-            前缀, 起 = 补全.取前缀(游.block().text(), 游.positionInBlock())
-            起点 = 游.position() - len(前缀)
+            行文 = 游.block().text()
+            前缀, _ = 补全.取前缀(行文, self._码点列(行文, 游.positionInBlock()))
+            起点 = 游.position() - self._UTF16宽(前缀)
         终点 = 游.position()
         游.beginEditBlock()
         游.setPosition(起点)
@@ -2341,8 +2367,9 @@ class 编辑器(QPlainTextEdit):
         """
         游 = 游 or self.textCursor()
         块 = 游.block()
-        串区, 注释起, _ = 核.扫描行(块.text(), self._起始串(块))
-        列 = 游.positionInBlock()
+        块文 = 块.text()
+        串区, 注释起, _ = 核.扫描行(块文, self._起始串(块))
+        列 = self._码点列(块文, 游.positionInBlock())
         if 注释起 is not None and 注释起 >= 0 and 列 >= 注释起:
             return True
         for 起, 止 in 串区:
@@ -2382,7 +2409,8 @@ class 编辑器(QPlainTextEdit):
         # 以前直接用 positionInBlock()（字符数），`甲 = 1` 后面按 Tab
         # 补出来的空格数对不齐，中文越多歪得越明显。
         列 = 0
-        for 字 in 游.block().text()[:游.positionInBlock()]:
+        行文 = 游.block().text()
+        for 字 in 行文[:self._码点列(行文, 游.positionInBlock())]:
             if 字 == "\t":
                 列 += 宽 - (列 % 宽)
             else:
@@ -2448,7 +2476,7 @@ class 编辑器(QPlainTextEdit):
             游 = self.textCursor()
             if not 游.hasSelection():
                 行文 = 游.block().text()
-                位 = 游.positionInBlock()
+                位 = self._码点列(行文, 游.positionInBlock())
                 if 行文[位:位 + 1] == self.配对表[文本]:
                     # 右边就是配对的那一半 —— 光标移过去即可
                     self.隐藏补全()
@@ -2458,11 +2486,14 @@ class 编辑器(QPlainTextEdit):
         # 输入右括号时，若紧邻的正是它，直接跳过（不重复插入）
         if 文本 and 文本 in self.配对表.values() and not 组字中 and self._无配对外修饰(事件):
             游 = self.textCursor()
-            if not 游.hasSelection() and 游.block().text()[游.positionInBlock():游.positionInBlock() + 1] == 文本:
-                self.隐藏补全()
-                游.movePosition(QTextCursor.Right)
-                self.setTextCursor(游)
-                return
+            if not 游.hasSelection():
+                行文 = 游.block().text()
+                位 = self._码点列(行文, 游.positionInBlock())
+                if 行文[位:位 + 1] == 文本:
+                    self.隐藏补全()
+                    游.movePosition(QTextCursor.Right)
+                    self.setTextCursor(游)
+                    return
         if 文本 in self.配对表 and self._无配对外修饰(事件) and not 组字中 and not 在串里:
             self.隐藏补全()
             self._自动配对(文本, self.配对表[文本])
@@ -2478,7 +2509,7 @@ class 编辑器(QPlainTextEdit):
             游 = self.textCursor()
             if not 游.hasSelection():
                 行 = 游.block().text()
-                列 = 游.positionInBlock()
+                列 = self._码点列(行, 游.positionInBlock())
                 if 列 > 0 and 列 < len(行):
                     左 = 行[列 - 1]
                     右 = 行[列]
@@ -2571,7 +2602,8 @@ class 编辑器(QPlainTextEdit):
         看起来像缩进被吃掉了一截。现在直接复用上一行的原始前缀。
         """
         光标 = self.textCursor()
-        行文 = 光标.block().text()[: 光标.positionInBlock()]
+        整行 = 光标.block().text()
+        行文 = 整行[: self._码点列(整行, 光标.positionInBlock())]
         # 前缀 = 这一行开头连续的空白字符（半角空格 / 制表符 / 全角空格），
         # 原样保留：半角还是半角、全角还是全角、制表符还是制表符。
         前缀 = 行文[: len(行文) - len(行文.lstrip(" \t\u3000"))]
@@ -2887,7 +2919,10 @@ class 编辑器(QPlainTextEdit):
         # 替换完把光标放回原处（找不到就放文首，避免停在半个词中间）。
         回收 = self.textCursor()
         try:
-            回收.setPosition(min(原位置, len(self.toPlainText())))
+            # 文档位置按 UTF-16 代码单元计，不能用 len(toPlainText())（Python
+            # 码点数）：有 emoji/扩展区汉字时两者差 1，会把光标夹到前面去。
+            最大位置 = max(0, self.document().characterCount() - 1)
+            回收.setPosition(min(原位置, 最大位置))
         except (ValueError, TypeError):
             回收.movePosition(QTextCursor.Start)
         self.setTextCursor(回收)
@@ -2925,7 +2960,8 @@ class 编辑器(QPlainTextEdit):
     def 当前行列(self):
         """返回 (行, 列)，都从 1 起。"""
         游 = self.textCursor()
-        return 游.blockNumber() + 1, 游.positionInBlock() + 1
+        块文 = 游.block().text()
+        return 游.blockNumber() + 1, self._码点列(块文, 游.positionInBlock()) + 1
 
     # —— 文件 ——
 

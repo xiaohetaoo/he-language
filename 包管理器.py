@@ -93,6 +93,19 @@ import 库路径
 #: `核语言_允许无校验包=1` 显式放宽。
 允许无校验远程包 = os.environ.get("核语言_允许无校验包", "").strip() == "1"
 
+#: Windows 保留设备名：这些名字（无论带不带扩展名、大小写如何）都不能
+#: 作为普通文件/目录名创建。包名和 zip 条目都要拦。
+_Windows设备名 = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
+
+def _是Windows设备名(名):
+    基 = 名.rstrip(" .").split(".")[0].strip().upper()
+    return 基 in _Windows设备名
+
 
 def _允许明文HTTP():
     """运行时重新读环境变量；模块级变量保留给测试/调用方显式覆盖。"""
@@ -318,11 +331,7 @@ def 安全包名(包名):
     if 名.lower() in (记录文件名.lower(), 索引文件名.lower(), "__pycache__"):
         return False
     # Windows 设备名：叫 CON 的目录建不出来，报错还很难懂
-    if 名.upper().split(".")[0] in {
-            "CON", "PRN", "AUX", "NUL",
-            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    }:
+    if _是Windows设备名(名):
         return False
     return True
 
@@ -516,7 +525,30 @@ def _安全名(名):
         # `foo.`/`foo ` 这类名字在 Windows 上本身也建不出来，整包拒绝。
         if 段 != 段.rstrip(" ."):
             return False
+        # `CON`、`NUL.xht`、`子/COM1` 在 Windows 上会撞保留设备名，
+        # 要么写入失败，要么重定向到设备；不能只靠落盘报错。
+        if _是Windows设备名(段):
+            return False
     return True
+
+
+def _建目录记(目录, 记录):
+    """确保目录存在，并把本次新建的各级目录按「深→浅」记进记录。
+
+    记录用于写盘失败时回滚：只删本次新建的空目录，不碰调用方原有的目录。
+    """
+    if os.path.isdir(目录):
+        return
+    待建 = []
+    当前 = os.path.abspath(目录)
+    while 当前 and not os.path.exists(当前):
+        待建.append(当前)
+        父 = os.path.dirname(当前)
+        if 父 == 当前:
+            break
+        当前 = 父
+    记录.extend(待建)
+    _确保目录(目录)
 
 
 def 解包(zip路径, 目标目录):
@@ -528,13 +560,30 @@ def 解包(zip路径, 目标目录):
     3. 解出来总量不超过 100 MB（zip 炸弹）
 
     先整份校验、再统一写盘：以前边校验边写，坏条目排在后面时会把
-    前面已经写出的文件留在目标目录里（解到一半的脏目录）。
+    前面已经写出的文件留在目标目录里（解到一半的脏目录）。写盘阶段
+    失败（磁盘满、权限、条目冲突等）同样回滚已写文件和本次新建的目录。
     """
+    已建目录 = []
     _确保目录(目标目录)
     目标绝对 = os.path.abspath(目标目录)
     总字节 = 0
     写入 = []
     计划 = []
+
+    def _回滚():
+        for 路 in reversed(写入):
+            try:
+                os.remove(路)
+            except OSError:
+                pass
+        for 目录 in sorted(set(已建目录),
+                           key=lambda p: os.path.normpath(p).count(os.sep),
+                           reverse=True):
+            try:
+                os.rmdir(目录)
+            except OSError:
+                pass
+
     try:
         with zipfile.ZipFile(zip路径) as z:
             for 信息 in z.infolist():
@@ -563,14 +612,18 @@ def 解包(zip路径, 目标目录):
                 计划.append((信息, 名, 落点, 是目录项))
             for 信息, 名, 落点, 是目录项 in 计划:
                 if 是目录项:
-                    _确保目录(落点)
+                    _建目录记(落点, 已建目录)
                     continue
-                _确保目录(os.path.dirname(落点))
+                _建目录记(os.path.dirname(落点), 已建目录)
                 with z.open(信息) as 源, open(落点, "wb") as 目标:
                     shutil.copyfileobj(源, 目标)
                 写入.append(落点)
     except zipfile.BadZipFile:
+        _回滚()
         raise ValueError("这不是一个有效的 zip 文件")
+    except Exception:
+        _回滚()
+        raise
     return 写入
 
 
@@ -748,27 +801,39 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         # 自己正在开发的包目录（改源码立即生效）。静默把链接摘掉换成
         # 一份固定版本，会让他的后续修改白做。宁可直接说清楚，让他自己
         # 决定是先卸载联接还是换个包名。
-        if _是链接或联接(落点):
-            return False, (
-                "库目录里的「%s」是一个链接/目录联接，指向别处：\n"
-                "        %s\n"
-                "        为免覆盖你正在用的目标目录，这里拒绝安装。\n"
-                "        如果确实要换成正式版本，请先手动删除这个链接本身"
-                "（不要删它指向的目标）。" % (包名, 落点))
+        # 库里可能同时有同名目录（0.2 之后）和 0.2 单文件包 `库/名字.xht`。
+        # 旧单文件必须一起升级掉：内核的导入查找器先找 `目录/名字.xht`
+        # 再找 `目录/名字/名字.xht`，旧的 `库/名字.xht` 留着会永远抢先命中，
+        # 用户以为升级了，实际跑的还是 0.2 的老代码。
+        候选项们 = [x for x in (落点, 落点 + ".xht")
+                    if os.path.lexists(x)]
+        for 候选 in 候选项们:
+            if _是链接或联接(候选):
+                return False, (
+                    "库目录里的「%s」是一个链接/目录联接，指向别处：\n"
+                    "        %s\n"
+                    "        为免覆盖你正在用的目标目录，这里拒绝安装。\n"
+                    "        如果确实要换成正式版本，请先手动删除这个链接本身"
+                    "（不要删它指向的目标）。" % (包名, 候选))
 
-        旧的 = None
-        if os.path.exists(落点):
-            旧的 = 落点 + ".旧"
-            基 = 旧的
-            序号 = 1
-            while os.path.exists(旧的):
-                旧的 = "%s.%d" % (基, 序号)
-                序号 += 1
-                if 序号 > 1000:
-                    return False, "库目录里 .旧 备份太多了，先清理一下再装。"
-            os.replace(落点, 旧的)
-        _确保目录(os.path.dirname(落点))
+        旧项们 = []       # [(原路径, 备份路径)]
         try:
+            for 候选 in 候选项们:
+                # 备份名不能固定 `原路径 + ".旧"` 并直接删掉同名旧文件：
+                # 用户可能恰好有一个叫 `包名.旧` 的包/文件，那会被当成
+                # 上次的残留删掉。只有原路径真的存在时才备份；备份名被
+                # 占用就换一个唯一后缀。
+                备份 = 候选 + ".旧"
+                基 = 备份
+                序号 = 1
+                while os.path.lexists(备份):
+                    备份 = "%s.%d" % (基, 序号)
+                    序号 += 1
+                    if 序号 > 1000:
+                        raise OSError("库目录里 .旧 备份太多了，先清理一下再装。")
+                os.replace(候选, 备份)
+                旧项们.append((候选, 备份))
+            _确保目录(os.path.dirname(落点))
             _移目录(源目录, 落点)
         except Exception:
             # 新包没搬进去 —— 把旧版本挪回来，别让用户两头落空。
@@ -780,23 +845,25 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
             try:
                 if os.path.isdir(落点):
                     _删目录树(落点)
-                elif os.path.exists(落点):
+                elif os.path.lexists(落点):
                     os.remove(落点)
             except OSError:
                 pass
-            if 旧的 and os.path.exists(旧的) and not os.path.exists(落点):
+            for 原, 备 in reversed(旧项们):
+                if os.path.lexists(备) and not os.path.lexists(原):
+                    try:
+                        os.replace(备, 原)
+                    except OSError:
+                        pass
+            raise
+        for 原, 备 in 旧项们:
+            if os.path.isdir(备) and not _是链接或联接(备):
+                _删目录树(备)
+            elif os.path.lexists(备):
                 try:
-                    os.replace(旧的, 落点)
+                    os.remove(备)
                 except OSError:
                     pass
-            raise
-        if 旧的 and os.path.isdir(旧的):
-            _删目录树(旧的)
-        elif 旧的 and os.path.exists(旧的):
-            try:
-                os.remove(旧的)
-            except OSError:
-                pass
     finally:
         shutil.rmtree(暂存, ignore_errors=True)
         # 下载/复制出来的 zip 是**中间文件**：不删的话 %TEMP% 里
@@ -885,40 +952,40 @@ def 卸(包名):
     记录 = 读记录()
     # 0.2 时期的单文件包放在 `库/工具.xht`，不是 `库/工具/`。
     # 只检查 落点 会让这种包装不上卸不掉：记录被抹了，文件还在。
-    候选 = [落点, 落点 + ".xht"]
-    # 用 lexists 而不是 isdir/isfile：断掉的符号链接/目录联接两者都返回
-    # False，会被当成「没装过」——记录抹了、链接却还在库里，下次安装
-    # 又撞上它。lexists 能看见链接本身，后面 _删目录树 会安全摘掉它。
-    实际 = next((x for x in 候选 if os.path.lexists(x)), None)
-    if 包名 not in 记录 and 实际 is None:
+    # 两个候选都可能同时残留（旧版装目录包时没清理 `.xht`），必须都清掉，
+    # 否则删了目录、记录抹了，旧 `.xht` 还以孤儿身份留在库里继续被导入。
+    候选 = [x for x in (落点, 落点 + ".xht") if os.path.lexists(x)]
+    if 包名 not in 记录 and not 候选:
         return False, "没装过「%s」" % 包名
-    是链接 = False
-    if 实际 is not None and (_是链接或联接(实际) or os.path.isdir(实际)):
-        # 链接/联接（包括断掉的）都走这里：_删目录树 只摘链接本身，
-        # 不会跟进去删目标。
-        是链接 = _是链接或联接(实际)
-        _删目录树(实际)
-        # 删完要复查（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
-        # 于是「文件正被占用 / 没权限」时目录还在，记录却被抹了 ——
-        # 用户看到「已卸掉」，`核 列表` 里也没了，可包文件还在库里：
-        # `核导入` 仍然成功，下次安装还报「已经装过」。两处口径对不上。
-        #
-        # 复查用 lexists 而不是 isdir：断掉的符号链接/目录联接 isdir()
-        # 返回 False，删失败也会被当成成功，留下一个仍然能被导入的链接。
-        if os.path.lexists(实际):
-            return False, (
-                "「%s」的目录或链接删不掉（可能正被别的程序占用，或者没有权限）：\n"
-                "        %s\n"
-                "        关掉占用它的程序后再试一次。" % (包名, 实际))
-    elif 实际 is not None:
-        # 0.2 时期的单文件包（库/工具.xht）：不是目录，rmtree 不适用，
-        # 以前会跳过删除却把记录抹掉，留下一个仍然能被导入的包。
-        try:
-            os.remove(实际)
-        except OSError as e:
-            return False, "「%s」的文件删不掉：%s" % (包名, e)
-        if os.path.exists(实际):
-            return False, "「%s」的文件删不掉（可能正被占用）" % 包名
+    有链接 = False
+    for 实际 in 候选:
+        if _是链接或联接(实际) or os.path.isdir(实际):
+            # 链接/联接（包括断掉的）都走这里：_删目录树 只摘链接本身，
+            # 不会跟进去删目标。
+            if _是链接或联接(实际):
+                有链接 = True
+            _删目录树(实际)
+            # 删完要复查（本轮补）：rmtree(ignore_errors=True) 会把失败吞掉，
+            # 于是「文件正被占用 / 没权限」时目录还在，记录却被抹了 ——
+            # 用户看到「已卸掉」，`核 列表` 里也没了，可包文件还在库里：
+            # `核导入` 仍然成功，下次安装还报「已经装过」。两处口径对不上。
+            #
+            # 复查用 lexists 而不是 isdir：断掉的符号链接/目录联接 isdir()
+            # 返回 False，删失败也会被当成成功，留下一个仍然能被导入的链接。
+            if os.path.lexists(实际):
+                return False, (
+                    "「%s」的目录或链接删不掉（可能正被别的程序占用，或者没有权限）：\n"
+                    "        %s\n"
+                    "        关掉占用它的程序后再试一次。" % (包名, 实际))
+        else:
+            # 0.2 时期的单文件包（库/工具.xht）：不是目录，rmtree 不适用，
+            # 以前会跳过删除却把记录抹掉，留下一个仍然能被导入的包。
+            try:
+                os.remove(实际)
+            except OSError as e:
+                return False, "「%s」的文件删不掉：%s" % (包名, e)
+            if os.path.exists(实际):
+                return False, "「%s」的文件删不掉（可能正被占用）" % 包名
     记录.pop(包名, None)
     try:
         写记录(记录)
@@ -928,7 +995,7 @@ def 卸(包名):
             "        列表里可能还会显示它，重启或修好权限后再确认为好。" % (包名, e))
     return True, (
         "已卸掉「%s」（它是指向别处的链接/目录联接，只删了链接本身，"
-        "目标目录没动）" % 包名 if 实际 is not None and 是链接
+        "目标目录没动）" % 包名 if 有链接
         else "已卸掉「%s」" % 包名)
 
 

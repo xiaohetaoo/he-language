@@ -228,6 +228,16 @@ with _tempfile.TemporaryDirectory(prefix="核查错退出码_") as _目录:
        "只有提示（无错误、无缺失）仍是成功（实际 %d）" % _p2.returncode,
        _p2.stdout + _p2.stderr)
 
+print("== 十二、f-string 格式说明不是表达式 ==")
+# 回归：`{平均:.1f}` 以前把冒号后的 `.1f` 也切进表达式，冒出一个未定义的 `f`。
+问 = 查("甲 = 1.5\n核说(核\"值是{甲:.2f}\")\n", "f-string 格式说明")
+检(not 问, "`{甲:.2f}` 不把格式说明里的 f 当未定义变量",
+   "；".join(str(p) for p in 问))
+问 = 查("宽 = 6\n乙 = 1.5\n核说(核\"值是{乙:{宽}.2f}\")\n",
+        "f-string 嵌套格式宽度")
+检(not 问, "`{乙:{宽}.2f}` 只把嵌套字段里的 宽 当表达式",
+   "；".join(str(p) for p in 问))
+
 print()
 print("=" * 62)
 if 失败:

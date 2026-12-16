@@ -84,6 +84,17 @@ print("== 五、全部替换后光标回到原处 ==")
 检(编.textCursor().position() == 4,
    "光标仍在第 4 个字符处（实际 %d）" % 编.textCursor().position())
 
+# 文档位置是 UTF-16 代码单元：光标前有 emoji 时，不能用 Python 码点数
+# len(toPlainText()) 夹位置，否则光标会落进代理对中间。
+编.置文本("😀aaaa")
+游 = 编.textCursor()
+游.movePosition(QTextCursor.End)
+编.setTextCursor(游)
+检(编.全部替换("aaaa", "") == 1 and 编.取文本() == "😀",
+   "emoji 后面的内容全部替换成空串")
+检(编.textCursor().position() == 2,
+   "全部替换后光标停在 UTF-16 末尾（实际 %d）" % 编.textCursor().position())
+
 print("== 六、查找绕回与失败时的光标 ==")
 摆(编, "甲 乙 甲\n")
 检(编.查找下一个("甲") and 编.textCursor().selectedText() == "甲",

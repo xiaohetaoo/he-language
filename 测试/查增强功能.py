@@ -266,6 +266,40 @@ QApplication.sendEvent(编._补全列表,
    "补全弹层按列表自身字体固定项高（高分屏下不会只露 4–5 项）")
 编.隐藏补全()
 
+# 光标前有 emoji（UTF-16 占两个代码单元）：Qt 的 positionInBlock 不能直接当
+# Python 字符串下标，否则前缀、补全替换、关闭括号跳过、当前行列都会错位。
+检(编._码点列("😀核正x", 4) == 3 and 编._UTF16宽("😀核正") == 4,
+   "UTF-16 列换算成 Python 下标（emoji 占 2 单元、1 个码点）")
+编.置文本("核定义 招呼声()：\n    核通过\n核说(\"😀\" + 招")
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+编.显示补全()
+检(编._补全可见() and 编._补全列表.count() == 1
+   and 编._补全列表.item(0).text() == "招呼声",
+   "emoji 后面的前缀仍能正确取到（不把前一个字符算进前缀）")
+按键(编, Qt.Key_Return)
+末行 = 编.toPlainText().splitlines()[-1]
+检(末行 == '核说("😀" + 招呼声' and not 编._补全可见(),
+   "emoji 后面接受补全：只替换前缀、emoji 不被删掉", repr(末行))
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+编.setTextCursor(游)
+检(编.当前行列() == (3, len(末行) + 1),
+   "当前行列按码点计列（emoji 不算两列）", repr(编.当前行列()))
+w.更新状态栏()
+检(("行 3, 列 %d" % (len(末行) + 1)) in w.状态右.text(),
+   "状态栏行列也按码点计列", repr(w.状态右.text()))
+编.置文本('核说("😀")')
+游 = 编.textCursor()
+游.movePosition(游.MoveOperation.End)
+游.movePosition(游.MoveOperation.Left)
+编.setTextCursor(游)
+编.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, ")"))
+检(编.toPlainText() == '核说("😀")',
+   "emoji 后面输入右括号：跳过已有的右括号，不重复插入",
+   repr(编.toPlainText()))
+
 # 弹层开着时继续输入：新字符已进编辑区、候选还没重算，旧弹层必须先收起，
 # 否则这时回车会把旧候选顶到新前缀上（实测「招」弹「招呼乙」，敲「声」后
 # 直接回车仍上屏「招呼乙」）。

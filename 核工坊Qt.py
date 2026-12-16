@@ -3029,8 +3029,8 @@ class 主窗(QMainWindow):
         # 已经到最老的，停在原地
         文 = self._控制台历史[self._历史位置]
         self.输入框.setText(文)
-        # 光标放末尾，方便接着改
-        self.输入框.setCursorPosition(len(文))
+        # 光标放末尾，方便接着改（QLineEdit 位置按 UTF-16 单元计）
+        self.输入框.setCursorPosition(编辑器._UTF16宽(文))
         return 文
 
     def 历史下一条(self):
@@ -3045,7 +3045,7 @@ class 主窗(QMainWindow):
         else:
             文 = self._控制台历史[self._历史位置]
         self.输入框.setText(文)
-        self.输入框.setCursorPosition(len(文))
+        self.输入框.setCursorPosition(编辑器._UTF16宽(文))
         return 文
 
     def 补全候选(self, 前缀=None):
@@ -3102,7 +3102,7 @@ class 主窗(QMainWindow):
         补全该针对 `核` 而不是整行。
         """
         文 = self.输入框.text()
-        位 = self.输入框.cursorPosition()
+        位 = 编辑器._码点列(文, self.输入框.cursorPosition())
         前 = 文[:位]
         # 往前找到不属于标识符的字符为止
         i = len(前)
@@ -3128,10 +3128,13 @@ class 主窗(QMainWindow):
             return [], False
         if len(候选) == 1:
             文 = self.输入框.text()
-            位 = self.输入框.cursorPosition()
-            新 = 文[:位 - len(前缀)] + 候选[0] + 文[位:]
+            位 = 编辑器._码点列(文, self.输入框.cursorPosition())
+            前缀起点 = 位 - len(前缀)
+            新 = 文[:前缀起点] + 候选[0] + 文[位:]
             self.输入框.setText(新)
-            self.输入框.setCursorPosition(位 - len(前缀) + len(候选[0]))
+            # QLineEdit.setCursorPosition 也按 UTF-16 代码单元计
+            新光标 = 前缀起点 + len(候选[0])
+            self.输入框.setCursorPosition(编辑器._UTF16宽(新[:新光标]))
             return 候选, True
         # 多候选：列出来，输入框不动（用户接着看/接着敲）
         return 候选, False
@@ -3925,7 +3928,7 @@ class 主窗(QMainWindow):
             return
         游 = 编.textCursor()
         行 = 游.blockNumber() + 1
-        列 = 游.positionInBlock() + 1
+        列 = 编辑器._码点列(游.block().text(), 游.positionInBlock()) + 1
         尾 = ""
         if 游.hasSelection():
             # 用位置相减，不要 len(selectedText())：

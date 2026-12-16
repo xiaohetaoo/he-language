@@ -273,7 +273,8 @@ except ValueError:
 # Linux 上打的包偶尔真的带这些字符，整包拒掉比解一半炸掉清楚。
 for _坏名 in ("b:hide", "带*星.xht", "带?问.xht", "带|竖.xht", "带<尖>.xht",
               ".. /逃.xht", ".../逃.xht", "甲/.. /乙.xht", "foo./甲.xht",
-              "foo /甲.xht", "甲\\..\\乙.xht", "带\t制表.xht"):
+              "foo /甲.xht", "甲\\..\\乙.xht", "带\t制表.xht",
+              "CON", "con.xht", "子/NUL", "包/COM1.txt", "LPT9/"):
     检(not 包管理器._安全名(_坏名), "不合法文件名被拒：%r" % _坏名)
 检(包管理器._安全名("包/子/正常.xht"), "正常嵌套文件名仍然安全")
 检(包管理器._安全名("包/"), "目录条目（末尾斜杠）仍然安全")
@@ -290,6 +291,21 @@ except ValueError as e:
 检(not os.listdir(_目标3),
    "坏条目排在后面时，前面合法的文件也不能先写出去（实际 %r）"
    % os.listdir(_目标3))
+
+# 写盘阶段失败（不是路径校验失败）：先写出的文件和新建目录必须回滚。
+冲突4 = os.path.join(工作区, "冲突4.zip")
+with zipfile.ZipFile(冲突4, "w") as z:
+    z.writestr("挡路", "甲")
+    z.writestr("挡路/乙.xht", "乙")
+_目标4 = os.path.join(工作区, "解包目标4")
+try:
+    包管理器.解包(冲突4, _目标4)
+    检(False, "文件与同名目录冲突的 zip 应该写盘失败")
+except OSError:
+    检(True, "文件与同名目录冲突时写盘失败")
+检((not os.path.exists(_目标4)) or not os.listdir(_目标4),
+   "写盘失败后回滚已写文件并清理本次新建目录（实际 %r）"
+   % (os.listdir(_目标4) if os.path.isdir(_目标4) else []))
 
 
 # ---------------------------------------------------------------------------
@@ -792,6 +808,34 @@ with open(_同名旧, "w", encoding="utf-8") as f:
 with open(_同名旧, encoding="utf-8") as f:
     检(f.read().startswith("用户自己的"), "用户名为 .旧 的文件没有被删掉")
 包管理器.卸("占用名")
+
+print()
+print("== 0.2 单文件包升级成目录包：旧 .xht 不能留下来抢先被导入 ==")
+_升级包 = "升级单文件"
+_升级旧 = os.path.join(库目录, _升级包 + ".xht")
+with open(_升级旧, "w", encoding="utf-8") as f:
+    f.write("核定义 老版本(): 核返回 1\n")
+好, 说明 = 包管理器.装(_升级包, 本地=套层)
+_升级点 = os.path.join(库目录, _升级包)
+检(好 and os.path.isfile(os.path.join(_升级点, "__init__.xht")),
+   "单文件包能升级成目录包：%s" % 说明.split("\n")[0])
+检(not os.path.lexists(_升级旧),
+   "升级后旧的 库/%s.xht 已移除（否则导入查找器会先命中老代码）" % _升级包)
+包管理器.卸(_升级包)
+
+# 卸包时目录和旧 .xht 同时残留：两个都得清，不能留下孤儿 .xht
+_双留包 = "双留包"
+_双留目录 = os.path.join(库目录, _双留包)
+os.makedirs(_双留目录, exist_ok=True)
+with open(os.path.join(_双留目录, "__init__.xht"), "w", encoding="utf-8") as f:
+    f.write("核通过\n")
+with open(os.path.join(库目录, _双留包 + ".xht"), "w", encoding="utf-8") as f:
+    f.write("核通过\n")
+包管理器.写记录(dict(包管理器.读记录(), **{_双留包: {"版本": "1.0"}}))
+好, 说明 = 包管理器.卸(_双留包)
+检(好 and not os.path.lexists(_双留目录)
+   and not os.path.lexists(os.path.join(库目录, _双留包 + ".xht")),
+   "目录与旧单文件同时存在时一起卸干净：%s" % 说明)
 
 print()
 print("== 换包搬到一半失败：旧包必须回来，不能只留半个新包 ==")
