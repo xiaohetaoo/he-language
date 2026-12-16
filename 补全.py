@@ -114,6 +114,7 @@ def 文档定义名(文本):
 
     起始引号 = None
     待续导入 = None
+    续导入 = False
     for 行 in (文本 or "").splitlines():
         _, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
         在串里 = 起始引号 is not None
@@ -121,6 +122,17 @@ def 文档定义名(文本):
         if 在串里:
             continue
         码 = 行[:注释起] if 注释起 is not None and 注释起 >= 0 else 行
+        if 续导入:
+            # `核从 工具 核导入 甲, \` 这种显式反斜杠续行：上一行
+            # 结尾的 `\` 已把语句续到本行，本行整行都是导入成员。
+            去 = 码.rstrip()
+            有续 = 去.endswith("\\")
+            if 有续:
+                去 = 去[:-1]
+            for 名 in _导入成员名(re.split(r"[;；]", 去, 1)[0]):
+                加(名)
+            续导入 = 有续
+            continue
         if 待续导入 is not None:
             待续导入 += "\n" + 码
             if ")" in 码 or "）" in 码 or not _括号未闭合(待续导入):
@@ -135,8 +147,13 @@ def 文档定义名(文本):
         m = _导入行.match(码)
         if m:
             体 = m.group("名们")
+            去 = 体.rstrip()
             if _括号未闭合(体):
                 待续导入 = 体
+            elif 去.endswith("\\"):
+                for 名 in _导入成员名(re.split(r"[;；]", 去[:-1], 1)[0]):
+                    加(名)
+                续导入 = True
             else:
                 # 分号（含全角）后的赋值等语句不是导入成员，不能整段拿去拆
                 for 名 in _导入成员名(re.split(r"[;；]", 体, 1)[0]):
