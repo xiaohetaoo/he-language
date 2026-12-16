@@ -156,6 +156,10 @@ class 项目查找对话框(QDialog):
 
     def 查找(self):
         """按当前输入启动后台扫描（按钮 / 回车都走这里）。"""
+        # 只要按了查找（哪怕这次输入不合法），在途的旧后台结果就作废，
+        # 否则旧结果回来会把「先输入／正则写错了」状态和结果树冲掉。
+        self._代 += 1
+        代 = self._代
         词 = self.输入框.text()
         if not 词:
             self.状态.setText("先输入要查找的文字")
@@ -173,14 +177,12 @@ class 项目查找对话框(QDialog):
             except re.error as e:
                 self.状态.setText("正则写错了：%s" % e)
                 return
-        self._代 += 1
-        代 = self._代
         self.结果树.clear()
         self.状态.setText("正在查找「%s」…" % 词)
         self._池.跑(
             lambda: 扫描项目(目录, 词, 区分, 正则),
             完成=lambda 结果, 代=代, 词=词: self._完成(代, 词, 结果),
-            失败=self._失败,
+            失败=lambda 说明, 代=代: self._失败(代, 说明),
         )
 
     def 同步查找(self, 词=None):
@@ -188,6 +190,7 @@ class 项目查找对话框(QDialog):
 
         词 给了就写进输入框。正则错误、目录不存在时返回 None。
         """
+        self._代 += 1  # 一开始就作废在途旧结果，包括后面提前返回的失败分支
         if 词 is not None:
             self.输入框.setText(词)
         词 = self.输入框.text()
@@ -205,7 +208,6 @@ class 项目查找对话框(QDialog):
             self.结果树.clear()
             self.状态.setText("正则写错了：%s" % e)
             return None
-        self._代 += 1  # 让在途的旧后台结果作废
         self._显示结果(词, 结果)
         return 结果
 
@@ -214,7 +216,9 @@ class 项目查找对话框(QDialog):
             return
         self._显示结果(词, 结果)
 
-    def _失败(self, 说明):
+    def _失败(self, 代, 说明):
+        if 代 != self._代:
+            return
         if not self.isVisible():
             return
         self.状态.setText("查找出错：%s" % 说明)

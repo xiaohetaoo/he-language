@@ -650,7 +650,11 @@ class 主窗(QMainWindow):
             self.大纲提示.setText("")
             return
         try:
-            条目 = 大纲.取大纲(self.当前.取文本())
+            宽 = max(1, int(getattr(self.当前, "制表宽", getattr(self, "制表宽", 4)) or 4))
+        except (TypeError, ValueError):
+            宽 = 4
+        条目 = 大纲.取大纲(self.当前.取文本(), 宽)
+        try:
             self.大纲.设大纲(条目)
             self.大纲提示.setText(("%d 项" % len(条目)) if 条目 else "")
         except RuntimeError:
@@ -2750,12 +2754,14 @@ class 主窗(QMainWindow):
             self._刷新运行状态样式("就绪")
             self.竖条.设状态点("空闲")
             self.状态("运行结束（返回 %s）" % 码)
-            # 本轮跑完了：从输出里找报错行号并跳过去标红（语法错 / 运行错都认）。
-            # 放在「运行结束」之后：定位成功时状态栏改写成「定位到第 N 行」，更具体。
-            try:
-                self._定位报错("".join(getattr(self, "_本轮输出", [])))
-            except Exception:  # noqa: BLE001
-                pass
+            # 本轮跑完了：只有非零返回码才可能是真报错，避免成功程序把
+            # 自己打印的测试输出误认成错误；从输出里找报错行号并跳过去标红。
+            # 放在「运行结束」之后；不覆盖状态栏提示（调用方已经写了运行结果）。
+            if 码 != 0:
+                try:
+                    self._定位报错("".join(getattr(self, "_本轮输出", [])))
+                except Exception:  # noqa: BLE001
+                    pass
             if self._轮询:
                 self._轮询.stop()
 
@@ -3111,11 +3117,22 @@ class 主窗(QMainWindow):
         """
         if not 文本:
             return
-        # 本轮输出缓冲（报错定位用）：最多留 50 万字，别让死循环打印把内存吃光
+        # 本轮输出缓冲（报错定位用）：最多留 50 万字，别让死循环打印把内存吃光。
+        # 超长时丢**最旧**的块、保尾部：报错回溯总在输出的最后，留前 50 万字
+        # 会让话痨程序运行到最后才出错时永远解析不到报错位置。
         缓 = getattr(self, "_本轮输出", None)
-        if 缓 is not None and getattr(self, "_本轮输出字", 0) < 500000:
+        if 缓 is not None:
             缓.append(文本)
             self._本轮输出字 = getattr(self, "_本轮输出字", 0) + len(文本)
+            限 = 500000
+            while self._本轮输出字 > 限 and 缓:
+                多 = self._本轮输出字 - 限
+                头 = 缓[0]
+                if len(头) <= 多:
+                    self._本轮输出字 -= len(缓.pop(0))
+                else:
+                    缓[0] = 头[多:]
+                    self._本轮输出字 -= 多
         # 先记下「用户原来是不是停在底部附近」，再插入。
         #
         # 以前无条件 setValue(条.maximum())：用户把日志往上翻着看，
@@ -3246,10 +3263,13 @@ class 主窗(QMainWindow):
                         目标 = d
                         break
         else:
-            try:
-                规范 = self._规范路径(getattr(self, "_本轮运行路径", None) or "")
-            except Exception:  # noqa: BLE001
-                规范 = None
+            运行路径 = getattr(self, "_本轮运行路径", None)
+            规范 = None
+            if 运行路径:
+                try:
+                    规范 = self._规范路径(运行路径)
+                except Exception:  # noqa: BLE001
+                    规范 = None
             if 规范 is not None:
                 for d in self.文档集:
                     if d.文件路径 and self._规范路径(d.文件路径) == 规范:
@@ -3273,6 +3293,11 @@ class 主窗(QMainWindow):
                         return False
                 except Exception:  # noqa: BLE001
                     return False
+            elif getattr(self, "_本轮运行路径", None):
+                # 知道本轮跑的是哪个文件，但它已经不在打开的标签里（用户中途
+                # 关了标签/另存改名了）—— 不能把行号标到当前恰好打开的别的文件上。
+                # 只有 _本轮运行路径 未知（None/空，直接调用或未命名兜底）才退回当前文档。
+                return False
             目标 = self.当前
         if 目标 is None:
             return False

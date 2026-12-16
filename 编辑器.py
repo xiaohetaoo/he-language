@@ -551,6 +551,10 @@ class 编辑器(QPlainTextEdit):
         self._补全起点 = None
         # 出错行高亮（运行报错 / 语法检查定位用）：None 表示没有。
         self._错误行 = None
+        # 当前行选区与出错行选区必须**共存**：两者都走 setExtraSelections，
+        # 各自直接覆盖会把对方冲掉（光标一动错误行高亮就消失）。
+        self._错误选区 = []
+        self._当前行选区 = None
 
         self.设置字体()
 
@@ -730,9 +734,12 @@ class 编辑器(QPlainTextEdit):
     def _建补全层(self):
         if getattr(self, "_补全列表", None) is not None:
             return self._补全列表
-        表 = QListWidget(self)
+        # 挂在 viewport 里的普通子控件，不用 Qt.Popup 顶层窗口：
+        # Qt.Popup 会抢走整个键盘抓取（真实 Windows 平台实测），弹层打开后
+        # 后续字符、退格、输入法组字全被列表吞掉，字打不进去；挂在子控件里
+        # 焦点和输入法始终留在编辑器，点编辑器也会正常落光标并收起列表。
+        表 = QListWidget(self.viewport())
         表.setObjectName("补全列表")
-        表.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
         表.setFocusPolicy(Qt.NoFocus)
         表.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         表.setUniformItemSizes(True)
@@ -763,7 +770,9 @@ class 编辑器(QPlainTextEdit):
         if 列表 is None:
             return False
         try:
-            return bool(列表.isVisible())
+            # 子控件的 isVisible() 还要求父窗口已显示；测试/构造期主窗未 show
+            # 时列表逻辑上已经弹出，用 isHidden() 表示「没有主动收起」。
+            return not 列表.isHidden()
         except RuntimeError:
             return False
 
@@ -771,9 +780,10 @@ class 编辑器(QPlainTextEdit):
         """按光标前的前缀刷新候选列表；没有候选就收起。
 
         `强制=True`（Ctrl+Space）时前缀为空也列出词表前几十个，
-        并且不受「在字符串/注释里不弹」的限制。
+        并且不受「在字符串/注释里不弹」的限制。自动弹出开关关闭时，
+        手动强制呼出仍然可用（设置项文案就是「输入时弹出…Ctrl+Space 手动呼出」）。
         """
-        if not getattr(self, "_补全开", True) or self.isReadOnly():
+        if self.isReadOnly() or (not 强制 and not getattr(self, "_补全开", True)):
             self.隐藏补全()
             return
         if self._输入法组字中():
@@ -808,11 +818,25 @@ class 编辑器(QPlainTextEdit):
             宽 = max(宽, 度量.horizontalAdvance(词) + sum(
                 1 for 字 in 词 if ord(字) > 127
             ) * 度量.horizontalAdvance(" "))
-        列表.setFixedWidth(max(140, min(360, 宽 + 32)))
+        视 = self.viewport().rect()
+        宽 = max(140, min(360, 宽 + 32))
         行高 = max(22, 度量.height() + 8)
-        列表.setFixedHeight(min(8, len(候选)) * 行高 + 10)
-        位置 = self.viewport().mapToGlobal(self.cursorRect().bottomLeft())
-        列表.move(位置)
+        高 = min(8, len(候选)) * 行高 + 10
+        if 视.width() > 0:
+            宽 = min(宽, max(60, 视.width() - 2))
+        if 视.height() > 0:
+            高 = min(高, max(22, 视.height() - 2))
+        列表.setFixedWidth(宽)
+        列表.setFixedHeight(高)
+        # 子控件坐标就是 viewport 坐标；下方放不下时翻到光标上方，
+        # 再夹进视口范围，免得弹层被裁掉或盖出编辑区。
+        基 = self.cursorRect()
+        x = max(0, min(基.left(), max(0, 视.width() - 宽)))
+        y = 基.bottom() + 2
+        if y + 高 > 视.height():
+            y = 基.top() - 高 - 2
+        y = max(0, min(y, max(0, 视.height() - 高)))
+        列表.move(x, y)
         列表.show()
         列表.raise_()
 
@@ -852,8 +876,8 @@ class 编辑器(QPlainTextEdit):
         """候选列表开着时的按键：上下选、回车/Tab 上屏、Esc 关。
 
         `QKeyEvent` 和列表上的事件过滤器共用这一份判断 ——
-        Qt.Popup 的列表会先把按键送进自己的事件队列，不走编辑器的
-        keyPressEvent；两条路都接上，焦点在谁那儿都能用。
+        列表已是编辑器视口里的子控件，正常按键直接进编辑器；事件过滤器
+        作为兜底：列表若被程序化聚焦/直接收到按键，也先走这份判断，其余键转发回编辑器。
         """
         if not self._补全可见():
             return False
@@ -880,10 +904,18 @@ class 编辑器(QPlainTextEdit):
         return False
 
     def eventFilter(self, 对象, 事件):
-        if (对象 is getattr(self, "_补全列表", None)
-                and 事件.type() == QEvent.KeyPress):
-            if self._补全_处理按键(事件):
-                事件.accept()
+        if 对象 is getattr(self, "_补全列表", None):
+            if 事件.type() == QEvent.KeyPress:
+                if self._补全_处理按键(事件):
+                    事件.accept()
+                    return True
+                # 其余按键（字符、退格、快捷键）转交给编辑器，绝不留在列表里吞掉
+                事件.ignore()
+                self.keyPressEvent(事件)
+                return True
+            if 事件.type() == QEvent.KeyRelease:
+                事件.ignore()
+                self.keyReleaseEvent(事件)
                 return True
         return super().eventFilter(对象, 事件)
 
@@ -909,6 +941,12 @@ class 编辑器(QPlainTextEdit):
         self.隐藏补全()
         super().focusOutEvent(事件)
 
+    def hideEvent(self, 事件):
+        # 切标签/隐藏编辑器时子控件不会自动收起，必须显式隐藏，
+        # 否则切回来时旧的候选弹层会突然冒出来。
+        self.隐藏补全()
+        super().hideEvent(事件)
+
     # —— 出错行高亮 ——
 
     def 标出错行(self, 行号):
@@ -927,17 +965,28 @@ class 编辑器(QPlainTextEdit):
         self._应用错误选区()
         return True
 
+    def _刷新额外选区(self):
+        """当前行高亮与出错行高亮合并后一次提交，互不覆盖。"""
+        选们 = []
+        当前 = getattr(self, "_当前行选区", None)
+        if 当前 is not None:
+            选们.append(当前)
+        错 = getattr(self, "_错误选区", None)
+        if 错:
+            选们.extend(错)
+        self.setExtraSelections(选们)
+
     def 清除错误行(self):
         if getattr(self, "_错误行", None) is not None or getattr(self, "_错误选区", None):
             self._错误行 = None
             self._错误选区 = []
-            self.setExtraSelections([])
+            self._刷新额外选区()
 
     def _应用错误选区(self):
         行号 = getattr(self, "_错误行", None)
         if not 行号:
             self._错误选区 = []
-            self.setExtraSelections([])
+            self._刷新额外选区()
             return
         总 = self.document().blockCount()
         if 行号 > 总:
@@ -953,7 +1002,7 @@ class 编辑器(QPlainTextEdit):
         选.format.setBackground(色)
         选.format.setProperty(QTextFormat.FullWidthSelection, True)
         self._错误选区 = [选]
-        self.setExtraSelections(self._错误选区)
+        self._刷新额外选区()
 
     # —— 代码折叠 ——
     #
@@ -1734,6 +1783,7 @@ class 编辑器(QPlainTextEdit):
 
     def resizeEvent(self, 事件):
         super().resizeEvent(事件)
+        self.隐藏补全()      # 视口大小变了，候选弹层的位置/边界不再准
         self._摆占位层()      # 视口大小变了，占位层要重新摆
         区 = self.contentsRect()
         self.行号.setGeometry(QRect(区.left(), 区.top(), self.行号.宽度, 区.height()))
@@ -1762,7 +1812,8 @@ class 编辑器(QPlainTextEdit):
         选区.format.setProperty(QTextFormat.FullWidthSelection, True)
         选区.cursor = self.textCursor()
         选区.cursor.clearSelection()
-        self.setExtraSelections([选区])
+        self._当前行选区 = 选区
+        self._刷新额外选区()
         # 安全网：光标万一落到被折起来的行上（Ctrl+End、查找定位、
         # 撤销都可能），就把那一块展开 —— 绝不能让人在看不见的行上打字。
         self._展开光标处的折叠()
@@ -2399,6 +2450,8 @@ class 编辑器(QPlainTextEdit):
 
     def wheelEvent(self, 事件):
         """Ctrl+滚轮 缩放字号（编辑器通用操作）。"""
+        # 滚动或缩放后光标矩形位置会变，候选弹层的屏幕位置就不准了，先收起
+        self.隐藏补全()
         # 只认**纵向**滚动：横向滚轮 / 触控板的纯横向手势 angleDelta().y()
         # 为 0，若按「非正即负」处理会被当成放大缩小，一横划字号就变了。
         纵 = 事件.angleDelta().y() or 事件.pixelDelta().y()
@@ -2842,6 +2895,7 @@ class 编辑器(QPlainTextEdit):
         程序内部改写内容时应传 True，否则会误以为文件没变，
         后续保存/运行就会用磁盘上的旧内容。
         """
+        self.隐藏补全()
         self._载入中 = True
         try:
             self.setPlainText(文本)

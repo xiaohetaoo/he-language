@@ -18,6 +18,9 @@
 import re
 
 _语法 = re.compile(r"^语法错误：(?P<文件>.*?)\s+第\s*(?P<行>\d+)\s*行\s*$")
+# 真实语法报错紧跟一行缩进的详情（原文/转译/原因/提示）；要求存在这一行，
+# 免得程序自己打印「语法错误：xxx 第 N 行」的普通输出被误认成编译报错。
+_语法续行 = re.compile(r"^\s{2,}(?:原文|转译|原因|提示)：")
 _帧 = re.compile(r"^\s{2,}第\s*(?P<行>\d+)\s*行，在\s*")
 
 
@@ -32,16 +35,23 @@ def 解析出错位置(输出文本):
         return None
     行们 = 输出文本.splitlines()
     语法 = None
-    for 行 in 行们:
+    for i, 行 in enumerate(行们):
         m = _语法.match(行.strip())
-        if m:
-            文件 = m.group("文件").strip()
-            语法 = (int(m.group("行")), 文件 or None)
+        if not m:
+            continue
+        if i + 1 >= len(行们) or not _语法续行.match(行们[i + 1]):
+            continue
+        文件 = m.group("文件").strip()
+        语法 = (int(m.group("行")), 文件 or None)
     if 语法 is not None:
         return 语法
     起 = -1
     for i, 行 in enumerate(行们):
         if 行.lstrip().startswith("运行出错："):
+            起 = i
+        elif "运行出错：" in 行 and not _帧.match(行):
+            # 程序最后一行没换行就直接抛异常时，错误头会接在普通输出后面
+            # （stdout/stderr 合流）；帧行里回显的源码含这四个字不算错误头。
             起 = i
     if 起 < 0:
         return None
