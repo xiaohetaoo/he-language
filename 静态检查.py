@@ -207,58 +207,65 @@ def 收集定义(源码):
         #     核导入 工具                → 本地 .xht 包名未定义
         # 前者是这张表的本职（让核语言用 pip 生态），后者是包管理器的主路径，
         # 两种都会让用户第一次试就撞上假警报。
-        _导入段 = 干净
-        if "核从" in _导入段:
-            # `核从 工具 核导入 甲` —— `工具` 是模块名，也是「已知」的，
-            # 不然会误报「工具没有定义过」。
-            _从 = re.search(r"核从\s+([^\s,，]+)\s+核导入", _导入段)
-            if _从:
-                记(_从.group(1), 号, 性质_导入)
-            _位 = _导入段.find("核导入")
-            if _位 >= 0:
-                _导入段 = "核导入" + _导入段[_位 + len("核导入"):]
-        for m in re.finditer(r"核导入\s+([^\n]+)$", _导入段):
-            for 段 in re.split(r"[,，]", m.group(1)):
-                段 = 段.strip()
-                # `X 核作为 Y` / `X as Y` —— 绑定的是别名
-                _别 = re.split(r"核作为|\bas\b", 段)
-                if len(_别) > 1:
-                    段 = _别[-1].strip()
-                else:
-                    段 = 段.split()[0] if 段.split() else ""
-                if 段 and 段.isidentifier():
-                    记(段, 号, 性质_导入)
-
-        # 英文 from ... import / import（与中文导入同一口径）：
-        # 模块名和原名也要记，否则 `收集使用` 会把 import 行里的名字报未定义。
-        _英从 = re.search(
-            r"(?:^|[;\s])from\s+([^\s,，]+)\s+import\s+(.+)$", 干净)
-        if _英从:
-            _模 = _英从.group(1).split(".")[0]
-            if _模 and _模.isidentifier():
-                记(_模, 号, 性质_导入)
-            for 段 in re.split(r"[,，]", _英从.group(2).strip().strip("()（）")):
-                段 = 段.strip()
-                if not 段 or 段 == "*":
-                    continue
-                名们 = []
-                for 部 in re.split(r"\bas\b|核作为", 段):
-                    for 词 in 部.split():
-                        if 词.isidentifier():
-                            名们.append(词)
-                for 名 in 名们:
-                    记(名, 号, 性质_导入)
-        else:
-            for m in re.finditer(r"(?:^|[;\s])import\s+([^\n]+)$", 干净):
+        # 中文/英文 import 可能由分号隔开写在同一行，先按分号拆成语句，
+        # 免得 `import os; import sys` 把 `os` 吞掉、把 `import` 当绑定名。
+        for 语句 in re.split(r"[;；]", 干净):
+            _导入段 = 语句
+            if "核从" in _导入段:
+                # `核从 工具 核导入 甲` —— `工具` 是模块名，也是「已知」的，
+                # 不然会误报「工具没有定义过」。
+                _从 = re.search(r"核从\s+([^\s,，]+)\s+核导入", _导入段)
+                if _从:
+                    记(_从.group(1), 号, 性质_导入)
+                _位 = _导入段.find("核导入")
+                if _位 >= 0:
+                    _导入段 = "核导入" + _导入段[_位 + len("核导入"):]
+            for m in re.finditer(r"核导入\s+([^\n]+)$", _导入段):
                 for 段 in re.split(r"[,，]", m.group(1)):
-                    段 = 段.strip().strip("()（）")
-                    if not 段:
+                    段 = 段.strip()
+                    # `X 核作为 Y` / `X as Y` —— 绑定别名；原名也记成导入，
+                    # 否则 `收集使用` 会把导入行里的原名报成「未定义」。
+                    _别 = re.split(r"核作为|\bas\b", 段)
+                    if len(_别) > 1:
+                        for 部 in _别:
+                            词们 = 部.strip().split()
+                            if 词们 and 词们[0].isidentifier():
+                                记(词们[0], 号, 性质_导入)
+                    else:
+                        段 = 段.split()[0] if 段.split() else ""
+                        if 段 and 段.isidentifier():
+                            记(段, 号, 性质_导入)
+
+            # 英文 from ... import / import（与中文导入同一口径）：
+            # 模块名和原名也要记，否则 `收集使用` 会把 import 行里的名字报未定义。
+            _英从 = re.search(
+                r"(?:^|[;\s])from\s+([^\s,，]+)\s+import\s+(.+)$", _导入段)
+            if _英从:
+                _模 = _英从.group(1).split(".")[0]
+                if _模 and _模.isidentifier():
+                    记(_模, 号, 性质_导入)
+                for 段 in re.split(r"[,，]", _英从.group(2).strip().strip("()（）")):
+                    段 = 段.strip()
+                    if not 段 or 段 == "*":
                         continue
-                    for 部序, 部 in enumerate(re.split(r"\bas\b|核作为", 段)):
+                    名们 = []
+                    for 部 in re.split(r"\bas\b|核作为", 段):
                         for 词 in 部.split():
-                            名 = 词.split(".")[0] if 部序 == 0 else 词
-                            if 名.isidentifier():
-                                记(名, 号, 性质_导入)
+                            if 词.isidentifier():
+                                名们.append(词)
+                    for 名 in 名们:
+                        记(名, 号, 性质_导入)
+            else:
+                for m in re.finditer(r"(?:^|[;\s])import\s+([^\n]+)$", _导入段):
+                    for 段 in re.split(r"[,，]", m.group(1)):
+                        段 = 段.strip().strip("()（）")
+                        if not 段:
+                            continue
+                        for 部序, 部 in enumerate(re.split(r"\bas\b|核作为", 段)):
+                            for 词 in 部.split():
+                                名 = 词.split(".")[0] if 部序 == 0 else 词
+                                if 名.isidentifier():
+                                    记(名, 号, 性质_导入)
 
         # 函数签名里的 `参数=默认值` 不是「赋值」：
         # `核定义 f(甲: int = 1, 乙: str = "x")` 里，原来的「名 =」正则
@@ -313,17 +320,25 @@ def 收集定义(源码):
         for m in re.finditer(
                 r"(?:^|[^\w.])([^=\n]+?)\s*=(?![=])", 扫):
             左边 = m.group(1).strip()
-            if not 左边 or "核" in 左边:
+            if not 左边:
+                continue
+            # `=` 在圆括号里时是调用关键字实参或函数默认值，不是元组解包；
+            # 以前用 `"核" in 左边` 一刀切，会把 `核甲, 核乙 = 1, 2`
+            # 以及 `甲, 核乙 = …` 的目标漏掉（合法的中文名恰好含「核」）。
+            if _括号深度(扫[:m.end()]) > 0:
                 continue
             if "," in 左边 or "，" in 左边:
                 for 段 in re.split(r"[,，]", 左边):
                     段 = 段.strip().strip("()（）").strip()
                     # 解包里的星号（`甲, *乙 = …`）不是名字的一部分
                     段 = 段.lstrip("*").strip()
-                    if 段 and re.fullmatch(r"[^\s=!<>+\-*/%:\[\]{},()]+", 段):
+                    if (段 and 段.isidentifier()
+                            and 段 not in 核.关键词表):
                         记(段, 号, 性质_解包)
 
-        # for 目标：`核用 X 遍历 列表`（X 可以是 `甲, 乙` 这种并列/解包目标）
+        # for 目标：`核用 X 遍历 列表` / `for X in …`，以及中英文混写
+        # `for X 核在 …`、`核用 X in …`、`for X 遍历 …`（X 可以是
+        # `甲, 乙` 这种并列/解包目标）。
         #
         # 以前只抓第一个名字（`([^\s，,]+)`），于是
         #     核用 甲, 乙 遍历 一对对:
@@ -332,7 +347,9 @@ def 收集定义(源码):
         # `核在` 也是 in（本轮补）：`核用 i 核在 [1, 2]` 是完全合法的写法
         # （关键词表里 核在 → in），但以前只认 遍历，于是 i 被报未定义 ——
         # 一条假警报出现在一个能正常跑的程序上，最伤信任。
-        for m in re.finditer(r"核用\s+(.+?)\s+(?:遍历|核在)", 干净):
+        for m in re.finditer(
+                r"(?:^|[^\w.])(?:核用|for)\s+(.+?)\s+(?:遍历|核在|in\b)",
+                干净):
             for 段 in re.split(r"[,，]", m.group(1)):
                 段 = 段.strip().strip("()（）[]［］").strip()
                 # **星号目标是解包**（本轮补）：`核用 *甲, 乙 核在 对:` 是
@@ -340,12 +357,6 @@ def 收集定义(源码):
                 # 不剥掉的话 `*甲` 不是标识符，甲 一直进不了定义表 ——
                 # 实测这一个循环体就刷出两行「甲没有定义过」的假警报。
                 段 = 段.lstrip("*").strip()
-                if 段 and 段.isidentifier():
-                    记(段, 号, 性质_循环)
-        # 英文 for 目标（含推导式）：`for 甲, 乙 in ...`
-        for m in re.finditer(r"(?:^|[^\w.])for\s+(.+?)\s+in\b", 干净):
-            for 段 in re.split(r"[,，]", m.group(1)):
-                段 = 段.strip().strip("()（）[]［］").strip().lstrip("*").strip()
                 if 段 and 段.isidentifier():
                     记(段, 号, 性质_循环)
 
@@ -357,8 +368,8 @@ def 收集定义(源码):
             if 段 and 段.isidentifier():
                 记(段, 号, 性质_赋值)
 
-        # match/case 的捕获模式：`核情况 甲:` / `[甲, 乙]` / `点(甲)` /
-        # `{"名": 甲}` 里的 甲 都是**新绑定**（Python 的 case 捕获）。
+        # match/case 的捕获模式：`核情况 甲:` / `case 甲:` / `[甲, 乙]` /
+        # `点(甲)` / `{"名": 甲}` 里的 甲 都是**新绑定**（Python 的 case 捕获）。
         # 不认它们的话，一段完全合法的 match 会被 查错 报成
         # 「甲 没有定义过」两次（模式行一次、使用行一次）。
         #
@@ -366,7 +377,8 @@ def 收集定义(源码):
         # 关键字模式名、以及带点的值模式都不算绑定。
         # 注意用**贪婪到行尾最后一个冒号**：字典模式 `{"名": 甲}` 里
         # 也有冒号，按「第一个冒号」切会把模式截成 `{`，甲 就丢了。
-        for m in re.finditer(r"核情况\s+(.+)[:：]\s*$", 干净):
+        for m in re.finditer(
+                r"(?:核情况|(?<![0-9A-Za-z_])case)\s+(.+)[:：]\s*$", 干净):
             模式 = re.split(r"\s*(?:核若|如果|if)\s+", m.group(1))[0]
             for 名m in re.finditer(r"[^\W\d]\w*", 模式, re.UNICODE):
                 名 = 名m.group(0)
@@ -403,23 +415,23 @@ def 收集定义(源码):
                 if 段 and 段.isidentifier():
                     记(段, 号, 性质_其他)
 
-        # except as：`核异常 ... 核作为 甲` / `except X as 甲`
+        # 别名绑定：`except X as 甲` / `with X 核作为 甲` / `from x import y as 甲`
+        # —— 中英文引导词与中英文 `as` 可以任意混写，统一按 `核作为|as`
+        # 收集，不再分别依赖 `核异常` / `核带` 这类前置引导词。
+        # 先处理 `with ... as (甲, 乙)` 这种带括号的元组目标。
         for m in re.finditer(
-                r"核(?:异常|捕获)[^\n：:]*?(?:核作为|as)\s+([^\s，,：:]+)", 干净):
-            记(m.group(1), 号, 性质_其他)
-        for m in re.finditer(r"\bas\s+([^\s，,：:]+)", 干净):
-            记(m.group(1), 号, 性质_其他)
+                r"(?:核作为|\bas\b)\s*[（(]([^）)\n]*)[）)]", 干净):
+            for 段 in re.split(r"[,，]", m.group(1)):
+                名 = 段.strip().strip("()（）").lstrip("*").strip()
+                if 名 and 名.isidentifier():
+                    记(名, 号, 性质_其他)
+        for m in re.finditer(
+                r"(?:核作为|\bas\b)\s+([^\s，,：:]+)", 干净):
+            名 = m.group(1).strip("()（）").lstrip("*")
+            if 名 and 名.isidentifier():
+                记(名, 号, 性质_其他)
 
-        # with as：`核带 ... 核作为 甲`（`核用` 是 for，`核带` 才是 with ——
-        # 以前只写了 `核用`，于是 `核带 打开(…) 核作为 文件:` 里的
-        # 文件 每一处都被报「未定义」）
-        for m in re.finditer(r"核(?:用|带)\s+[^\n]*?(?:核作为|as)\s+([^\s，,：:]+)",
-                            干净):
-            记(m.group(1), 号, 性质_其他)
-
-        # 推导式 / 列表推导里的循环变量：`核用 X 遍历 ...`（`核在` 同理）
-        for m in re.finditer(r"核用\s+([^\s，,]+)\s+(?:遍历|核在)", 干净):
-            记(m.group(1), 号, 性质_循环)
+        # 推导式 / 列表推导里的循环变量已由上面的 for 目标统一规则覆盖。
 
     # **签名跨行的参数**（0.3.2 补）：逐行扫的规则一条都碰不到它们。
     #     核定义 f(
@@ -432,6 +444,13 @@ def 收集定义(源码):
     # 否则字符串里恰好写着「核定义 假(…」也会被当成真的参数表。
     for 名, 行号 in _跨行签名参数("\n".join(干净行们)).items():
         记(名, 行号, 性质_参数)
+
+    # 跨行括号导入：`from 工具 import (\n 甲,\n 乙,\n)` /
+    # `核从 工具 核导入 (\n 甲,\n 乙,\n)`。逐行正则只能看到第一行的
+    # 左括号，续行里的甲/乙既没被记成导入、又会被 `收集使用` 当成
+    # 未定义变量，整段合法导入刷出一排假警报。
+    for 名, 行号 in _跨行括号导入("\n".join(干净行们)):
+        记(名, 行号, 性质_导入)
 
     # f-string 字段里的海象赋值 `核"{（甲 := 1）}"` 也是定义：
     # 主循环把整个字符串抹成空格了，不单独扫一遍的话后面用到 甲 会报未定义。
@@ -452,6 +471,55 @@ def 收集定义(源码):
         起始引号 = 下一起始引号
         起始是f = 下一是f
     return 定义
+
+
+def _跨行括号导入(源码):
+    """收集跨行括号导入 (`from 工具 import (` / `核从 工具 核导入 (`)。
+
+    返回 [(名字, 行号), …]；只处理括号跨行的情形，单行导入由逐行规则负责。
+    原名与别名都记进来，避免 `收集使用` 把导入行里的原名报成未定义。
+    """
+    出 = []
+    for m in re.finditer(
+            r"(?m)^[ \t\u3000]*(?:(?:核从[ \t\u3000]+([^\s,，()（）]+)"
+            r"[ \t\u3000]+核导入)|(?:from[ \t\u3000]+([^\s,，()（）]+)"
+            r"[ \t\u3000]+import))[ \t\u3000]*[（(]",
+            源码):
+        模块 = m.group(1) or m.group(2) or ""
+        起始行 = 源码.count("\n", 0, m.start()) + 1
+        if 模块:
+            顶 = 模块.split(".")[0]
+            if 顶.isidentifier():
+                出.append((顶, 起始行))
+        开 = m.end() - 1
+        深 = 0
+        j = 开
+        while j < len(源码):
+            c = 源码[j]
+            if c in "([{（［｛":
+                深 += 1
+            elif c in ")]}）］｝":
+                深 -= 1
+                if 深 == 0:
+                    j += 1
+                    break
+            j += 1
+        if "\n" not in 源码[开:j]:
+            continue
+        段 = 源码[开 + 1:j - 1] if 深 == 0 else 源码[开 + 1:j]
+        for 条 in re.finditer(r"[^,，\n]+", 段):
+            文 = 条.group(0).strip().strip("()（）").strip()
+            if not 文 or 文 == "*":
+                continue
+            for 部 in re.split(r"\bas\b|核作为", 文):
+                词们 = 部.strip().strip("()（）").split()
+                if not 词们:
+                    continue
+                名 = 词们[0].strip("()（）")
+                if 名 and 名.isidentifier():
+                    行 = 起始行 + 源码.count("\n", 0, 开 + 1 + 条.start())
+                    出.append((名, 行))
+    return 出
 
 
 def _跨行签名参数(源码):

@@ -81,11 +81,39 @@ def 内置词表(内核=None):
     return 缓
 
 
+def _导入成员名(文本):
+    """从 `甲, 乙 核作为 丙` / `(甲,\n乙)` 里拆出绑定名。"""
+    名们 = []
+    for 段 in re.split(r"[,，]", 文本 or ""):
+        片段 = 段.strip().strip("()（）").strip().split()
+        if not 片段:
+            continue
+        if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
+            名 = 片段[2]
+        else:
+            名 = 片段[0].lstrip("*")
+        if 名 and 名 != "*" and _是标识符(名):
+            名们.append(名)
+    return 名们
+
+
+def _括号未闭合(文本):
+    return (文本.count("(") + 文本.count("（")
+            > 文本.count(")") + 文本.count("）"))
+
+
 def 文档定义名(文本):
     """当前文档里定义的函数/类名，以及从别处导入的名字。"""
     名们 = []
     见 = set()
+
+    def 加(名):
+        if _是标识符(名) and 名 not in 见:
+            见.add(名)
+            名们.append(名)
+
     起始引号 = None
+    待续导入 = None
     for 行 in (文本 or "").splitlines():
         _, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
         在串里 = 起始引号 is not None
@@ -93,44 +121,46 @@ def 文档定义名(文本):
         if 在串里:
             continue
         码 = 行[:注释起] if 注释起 is not None and 注释起 >= 0 else 行
+        if 待续导入 is not None:
+            待续导入 += "\n" + 码
+            if ")" in 码 or "）" in 码 or not _括号未闭合(待续导入):
+                for 名 in _导入成员名(待续导入):
+                    加(名)
+                待续导入 = None
+            continue
         m = _定义行.match(码)
         if m:
-            名 = m.group("名")
-            if _是标识符(名) and 名 not in 见:
-                见.add(名)
-                名们.append(名)
+            加(m.group("名"))
             continue
         m = _导入行.match(码)
         if m:
-            for 段 in re.split(r"[,，]", m.group("名们")):
-                片段 = 段.strip().strip("()（）").strip().split()
-                if not 片段:
-                    continue
-                # `核正弦 核作为 正弦` / `核正弦 as 正弦` → 补全用别名；否则用原名
-                if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
-                    名 = 片段[2]
-                else:
-                    名 = 片段[0]
-                if _是标识符(名) and 名 not in 见:
-                    见.add(名)
-                    名们.append(名)
+            体 = m.group("名们")
+            if _括号未闭合(体):
+                待续导入 = 体
+            else:
+                for 名 in _导入成员名(体.split(";", 1)[0]):
+                    加(名)
             continue
         m = _导入模块行.match(码)
         if m:
-            体 = m.group("体").split(";", 1)[0]
-            for 段 in re.split(r"[,，]", 体):
-                片段 = 段.strip().strip("()（）").strip().split()
-                if not 片段:
-                    continue
-                # `核导入 工具` 绑定模块名；`核导入 核数学库 核作为 数`
-                # 绑定别名；`import os.path` 绑定顶层包 `os`。
-                if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
-                    名 = 片段[2]
-                else:
-                    名 = 片段[0].split(".")[0]
-                if _是标识符(名) and 名 not in 见:
-                    见.add(名)
-                    名们.append(名)
+            # `import os; import sys` / `核导入 核数学库; 核导入 核时间库`
+            # 也要把分号后的模块收进来。
+            for 语句 in re.split(r"[;；]", m.group("体")):
+                语句 = re.sub(r"^\s*(?:核导入|import)\s+", "", 语句).strip()
+                for 段 in re.split(r"[,，]", 语句):
+                    片段 = 段.strip().strip("()（）").strip().split()
+                    if not 片段:
+                        continue
+                    # `核导入 工具` 绑定模块名；`核导入 核数学库 核作为 数`
+                    # 绑定别名；`import os.path` 绑定顶层包 `os`。
+                    if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
+                        名 = 片段[2]
+                    else:
+                        名 = 片段[0].split(".")[0]
+                    加(名)
+    if 待续导入 is not None:
+        for 名 in _导入成员名(待续导入):
+            加(名)
     return 名们
 
 
