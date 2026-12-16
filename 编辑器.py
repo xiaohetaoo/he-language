@@ -232,22 +232,29 @@ class 高亮器(QSyntaxHighlighter):
             self.setCurrentBlockState(0)
             return
         核 = self.主窗.内核
-        # 块状态：0 = 正常，1 = 在 ''' 里，2 = 在 \"\"\" 里。
-        # 用 QSyntaxHighlighter 自己的 setCurrentBlockState —— 这是 Qt 为此
-        # 准备的接口；自定义块数据（折叠标记）走 QTextBlockUserData，
-        # 两者互不干扰。注意首块 previousBlockState() 是 -1，按 0 处理。
+        # 块状态：0 = 正常，1 = 在 ''' 里，2 = 在 """ 里，
+        # 3 = 在中文单引号三引号（‘‘‘）里，4 = 在中文双引号三引号（“““）里。
+        # 中文三引号不能和 ASCII 合并成同一状态：续行要让扫描器知道
+        # 开引号是中文（反斜杠按字面处理、收尾三连按连续引号尾部对齐）。
         上态 = self.previousBlockState()
         起始引号 = None
         if 上态 == 1:
             起始引号 = "'''"
         elif 上态 == 2:
             起始引号 = '"""'
+        elif 上态 == 3:
+            起始引号 = "‘‘‘"
+        elif 上态 == 4:
+            起始引号 = "“““"
 
         串区, 注释起, 未闭合 = 核.扫描行(文本, 起始引号)
-        if 未闭合 == "'''":
-            self.setCurrentBlockState(1)
-        elif 未闭合 == '"""':
-            self.setCurrentBlockState(2)
+        if 未闭合 and len(未闭合) == 3:
+            基 = 核.规范化单字(未闭合[0])
+            中文 = 未闭合[0] in 核.引号别名
+            if 基 == "'":
+                self.setCurrentBlockState(3 if 中文 else 1)
+            else:
+                self.setCurrentBlockState(4 if 中文 else 2)
         else:
             self.setCurrentBlockState(0)
         if 注释起 is not None and 注释起 < 0:
@@ -1157,9 +1164,6 @@ class 编辑器(QPlainTextEdit):
                     return -1, -1
         return 净, 首开
 
-    #: 三引号串的三种引号。
-    _三引号 = ('"""', "'''")
-
     def _起始串(self, 块):
         """该块**开头**是否已经处在某个三引号串内部（由上一块传下来）。
 
@@ -1167,7 +1171,7 @@ class 编辑器(QPlainTextEdit):
         而折叠正是把块藏起来的那个动作：一旦依赖它，折起来之后再展开，
         状态就可能是陈旧的。所以这里自己顺着块往上扫。
 
-        返回三个选项之一：三个双引号、三个单引号、None。
+        返回引号串（ASCII 三引号或中文三引号如 “““）或 None。
         """
         表 = self._串态表()
         号 = 块.blockNumber()
@@ -1446,7 +1450,7 @@ class 编辑器(QPlainTextEdit):
             return None
         串区, 注释起, 未闭合 = 核.扫描行(文本)
         # 本行末尾仍未闭合的三引号，就是这一块的开头
-        if not 未闭合 or 未闭合 not in self._三引号:
+        if not 未闭合 or len(未闭合) != 3:
             return None
         # 同一行里后面又被注释截了？`扫描行` 遇注释就不再报未闭合，无需处理
         _ = 串区, 注释起

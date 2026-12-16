@@ -612,28 +612,45 @@ def _拆字段表达式与格式(字段):
     return 表达式, "", 0
 
 
-def _f字段里的海象名字(字段, 层=0):
-    """f-string 字段表达式里 `：=`/`:=` 绑定的名字（递归格式说明里的嵌套字段）。"""
-    if 层 > 5:
-        return []
-    出 = []
-    表达式, 规格, _ = _拆字段表达式与格式(字段)
+def _字段表达式净化(表达式):
+    """抹掉字段表达式里的字符串字面量与注释，只留下需要查名字的代码。
+
+    返回 (净化文本, 嵌套 f-string 内容区间列表)。普通字符串里的词不是变量
+    （`核"{'甲'}"` 里的 甲 不该被报未定义），但嵌套 f-string 的 `{字段}`
+    仍是表达式，要把内容区间交回给调用方递归处理。
+    """
+    掩 = list(表达式)
     try:
         串区, 注释起, _ = 核.扫描行(表达式)
     except Exception:  # noqa: BLE001
-        串区, 注释起 = [], None
-    掩 = list(表达式)
+        return 表达式, []
     for 起, 止 in 串区:
         for k in range(max(0, 起), min(len(掩), 止)):
             掩[k] = " "
     if 注释起 is not None and 注释起 >= 0:
         for k in range(max(0, 注释起), len(掩)):
             掩[k] = " "
-    净 = "".join(掩)
+    try:
+        f区段 = _f串区段(表达式)
+    except Exception:  # noqa: BLE001
+        f区段 = []
+    return "".join(掩), f区段
+
+
+def _f字段里的海象名字(字段, 层=0):
+    """f-string 字段表达式里 `：=`/`:=` 绑定的名字（递归格式说明里的嵌套字段）。"""
+    if 层 > 5:
+        return []
+    出 = []
+    表达式, 规格, _ = _拆字段表达式与格式(字段)
+    净, f区段 = _字段表达式净化(表达式)
     for m in re.finditer(r"(?<![\w.])([^\W\d]\w*)\s*:=", 净, re.UNICODE):
         名 = m.group(1)
         if 名.isidentifier():
             出.append(名)
+    for 起, 止 in f区段:
+        for 子, _偏 in _f字段段(表达式[起:止]):
+            出.extend(_f字段里的海象名字(子, 层 + 1))
     if 规格:
         for 子, _偏 in _f字段段(规格):
             出.extend(_f字段里的海象名字(子, 层 + 1))
@@ -644,8 +661,12 @@ def _收字段名(字段, 绝对起, 出, 层=0):
     if 层 > 5:
         return
     表达式, 规格, 规格起 = _拆字段表达式与格式(字段)
-    for mm in re.finditer(r"[^\W\d]\w*", 表达式, re.UNICODE):
+    净, f区段 = _字段表达式净化(表达式)
+    for mm in re.finditer(r"[^\W\d]\w*", 净, re.UNICODE):
         出.append((mm.group(0), 绝对起 + mm.start()))
+    for 起, 止 in f区段:
+        for 子, 偏 in _f字段段(表达式[起:止]):
+            _收字段名(子, 绝对起 + 起 + 偏, 出, 层 + 1)
     if 规格:
         for 子, 偏 in _f字段段(规格):
             _收字段名(子, 绝对起 + 规格起 + 偏, 出, 层 + 1)
@@ -981,8 +1002,18 @@ def _是赋值左边(行集, 行, 列):
     k = j
     while k < len(文) and 文[k] in " \t　":
         k += 1
-    return k < len(文) and 文[k] == "=" and (
-        k + 1 >= len(文) or 文[k + 1] != "=")
+    if not (k < len(文) and 文[k] == "=" and (
+            k + 1 >= len(文) or 文[k + 1] != "=")):
+        return False
+    # f-string 的调试等号 `{甲=}` / `{甲=!r}` / `{甲=:.2f}`：这是读 甲
+    # 并打印 `甲=值`，不是把 甲 当赋值目标。等号后最近的非空白字符是
+    # `}` / `!` / `:` 时按调试等号处理（普通赋值 `甲 = 1` 后面是值）。
+    后 = k + 1
+    while 后 < len(文) and 文[后] in " \t　":
+        后 += 1
+    if 后 < len(文) and 文[后] in "}!:":
+        return False
+    return True
 
 
 def _在定义位置(行集, 行, 列):

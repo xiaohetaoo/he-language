@@ -312,6 +312,15 @@ def 三引号区(源, 行号):
 编q, 区q = 三引号区("x = %s\n甲\n乙\n%s\n" % ("'" * 3, "'" * 3), 0)
 检("单引号三引号串也可折", 区q == 2, "区=%r" % (区q,))
 
+编q2 = 新编('x = “““\n甲\n乙\n”””\n核说(x)\n')
+检("中文三引号串可折", 编q2.可折叠(编q2.document().findBlockByNumber(0)))
+检("中文三引号折到第 2 行", 编q2.折叠区(编q2.document().findBlockByNumber(0)) == 2,
+   "区=%r" % (编q2.折叠区(编q2.document().findBlockByNumber(0)),))
+编q3 = 新编('x = """\n甲\n乙\n”””\n核说(x)\n')
+检("ASCII 开 + 中文收尾的三引号也能折",
+   编q3.折叠区(编q3.document().findBlockByNumber(0)) == 2,
+   "区=%r" % (编q3.折叠区(编q3.document().findBlockByNumber(0)),))
+
 print("== 十五、串里的括号/冒号不算结构（0.2.6 修）==")
 # 这两条是本次改动真正的守门断言：改之前 编r 折叠区是 3（假块），
 # 编号会 Multi-line 跨行括号折叠，把后面的代码整段藏起来。

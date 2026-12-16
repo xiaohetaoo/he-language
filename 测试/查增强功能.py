@@ -317,6 +317,12 @@ w.更新状态栏()
 游.setPosition(块闭.position() + 3)
 编.setTextCursor(游)
 检(not 编._在串或注释里(), "三引号闭合引号之后不算在字符串里")
+编.置文本('核说（“““第一行\n第二行\n”””）\n')
+块二 = 编.document().findBlockByNumber(1)
+游 = 编.textCursor()
+游.setPosition(块二.position() + len(块二.text()))
+编.setTextCursor(游)
+检(编._在串或注释里(), "中文三引号续行的行尾也在字符串里")
 
 # 弹层开着时继续输入：新字符已进编辑区、候选还没重算，旧弹层必须先收起，
 # 否则这时回车会把旧候选顶到新前缀上（实测「招」弹「招呼乙」，敲「声」后
