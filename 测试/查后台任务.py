@@ -16,6 +16,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import 后台任务  # noqa: E402
@@ -123,6 +124,28 @@ print("== 五、池的等()能等到队列收尾 ==")
 池.跑(lambda: 完成.append("ok") or 1, lambda 值: None)
 检("等()返回 True", 池.等(3000) is True)
 检("排队任务确实执行了", 完成 == ["ok"], repr(完成))
+
+print("== 六、版本查询器停()后不再补跑排队查询 ==")
+import 版本查询  # noqa: E402
+
+查 = 版本查询.版本查询器()
+补跑 = []
+查._池.start = lambda task: 补跑.append(task)
+查._飞行中 = True
+查._待查 = "乙"
+
+def 停掉查询(*_参数):
+    查.停()
+
+查.好了.connect(停掉查询, Qt.DirectConnection)
+查._完成("甲", {})
+for _ in range(5):
+    应用.processEvents()
+检("停后不再把排队的查询丢进线程池", not 补跑, "补跑 %d 个" % len(补跑))
+检("停后飞行标志复位", not 查._飞行中, repr(查._飞行中))
+检("停后待查清空", 查._待查 is None, repr(查._待查))
+查.deleteLater()
+应用.processEvents()
 
 池.deleteLater()
 应用.processEvents()

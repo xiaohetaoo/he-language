@@ -257,10 +257,20 @@ def 状态(目录):
 
     码, 出 = _跑(目录, ["status", "--porcelain"])
     if 码 == 0:
+        行们 = [行 for 行 in 出.splitlines() if 行.strip()]
+        前缀 = ""
+        if 行们:
+            # `git -C 子目录 status` 输出的路径是**仓库根相对**的
+            # （例如项目在仓库的 `sub/` 下时是 `sub/甲.xht`），直接拼
+            # 项目目录会变成 `sub/sub/甲.xht`，面板双击找不到、diff 也读错。
+            # 取一次 --show-prefix（项目目录在仓库里的相对前缀）剥掉。
+            码前, 出前 = _跑(目录, ["rev-parse", "--show-prefix"])
+            if 码前 == 0:
+                前缀 = 出前.strip()
+                if 前缀 and not 前缀.endswith("/"):
+                    前缀 += "/"
         改动 = []
-        for 行 in 出.splitlines():
-            if not 行.strip():
-                continue
+        for 行 in 行们:
             # porcelain v1：前两列是状态码，第三列起是路径
             码位 = 行[:2]
             路径 = 行[3:] if len(行) > 3 else ""
@@ -271,6 +281,12 @@ def 状态(目录):
                 路径 = _改名后路径(路径)
             else:
                 路径 = _去引号(路径)
+            if 前缀 and 路径.startswith(前缀):
+                路径 = 路径[len(前缀):]
+                if not 路径:
+                    # 整个项目目录本身在上级仓库里是未跟踪目录时，
+                    # status 给的是 `sub/`；剥完前缀为空，显示成 `.`
+                    路径 = "."
             改动.append((码位, 路径))
         结果["改动"] = 改动
     else:

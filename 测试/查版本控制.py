@@ -313,6 +313,28 @@ _超长结果 = 版本控制._未跟踪内容(_空库, _超长名)
 检("单行太长" in (_超长结果 or ""),
    "单行截断时给出说明")
 
+print("== 七之六、项目在仓库子目录时路径要相对项目目录 ==")
+_父库 = tempfile.mkdtemp(prefix="核父库_")
+_子项 = os.path.join(_父库, "子项目")
+os.makedirs(_子项)
+_git = 版本控制.找git() or "git"
+subprocess.run([_git, "-C", _父库, "init", "-q"], capture_output=True)
+with open(os.path.join(_子项, "甲.xht"), "w", encoding="utf-8") as _f:
+    _f.write("核说(1)\n")
+subprocess.run([_git, "-C", _父库, "add", "子项目/甲.xht"], capture_output=True)
+subprocess.run(
+    [_git, "-C", _父库, "-c", "user.name=测试", "-c", "user.email=t@e.x",
+     "commit", "-q", "-m", "初始"], capture_output=True,
+)
+with open(os.path.join(_子项, "甲.xht"), "a", encoding="utf-8") as _f:
+    _f.write("核说(2)\n")
+_子状态 = 版本控制.状态(_子项)
+检("仓库子目录也能读到改动", (" M", "甲.xht") in _子状态["改动"],
+   "改动=%r" % (_子状态["改动"],))
+_子正文, _子说明 = 版本控制.取差异(_子项, "甲.xht")
+检("子目录里的 diff 能正常读出来", "+核说(2)" in _子正文,
+   "说明=%r 正文=%r" % (_子说明, _子正文[:200]))
+
 print("== 八、绝不能有写操作（只读保证）==")
 with open(os.path.join(根, "版本控制.py"), encoding="utf-8") as f:
     源码 = f.read()

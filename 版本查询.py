@@ -79,6 +79,7 @@ class 版本查询器(QObject):
             # 跑一遍已经过期的目录。该补跑的请求在锁内直接占位。
             self._飞行中 = 还有 is not None
             if self._停:
+                self._飞行中 = False
                 return
         try:
             self.好了.emit(状态, 目录)
@@ -87,7 +88,13 @@ class 版本查询器(QObject):
             # 底层 C++ 对象没了，信号发不出去 —— 直接放弃这次结果。
             return
         if 还有 is not None:
-            self._池.start(_版本任务(self, 还有))
+            with self._锁:
+                # emit 期间主窗可能已经调用 停()（退出收尾）；停完不能再
+                # 往线程池里补一个新查询，否则关窗后还在跑 git。
+                if self._停:
+                    self._飞行中 = False
+                    return
+                self._池.start(_版本任务(self, 还有))
 
     def 停(self):
         """退出前调用：不再回填结果，并等正在跑的任务收尾。"""
