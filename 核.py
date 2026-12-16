@@ -2562,6 +2562,21 @@ class 转译器:
         名前 = 段[段起:].strip().lstrip("*").strip()
         return not 名前
 
+    def _点左名字(self, s, i):
+        """取 `i` 处属性段点号左边那个标识符的名字；不是 `名.` 形状返回空串。"""
+        k = i - 1
+        while k >= 0 and s[k] in " \t\u3000":
+            k -= 1
+        if k < 0 or s[k] != ".":
+            return ""
+        k -= 1
+        while k >= 0 and s[k] in " \t\u3000":
+            k -= 1
+        止 = k + 1
+        while k >= 0 and 是标识符字符(s[k]):
+            k -= 1
+        return s[k + 1:止]
+
     def _点左是绑定(self, s, i):
         """点号**左边**那个名字，是不是本作用域里绑定的？
 
@@ -2571,19 +2586,7 @@ class 转译器:
 
         只在属性段（`上一个是点`）才有意义。
         """
-        # 往回找点号左边的那个名字
-        k = i - 1
-        while k >= 0 and s[k] in " \t\u3000":
-            k -= 1
-        if k < 0 or s[k] != ".":
-            return False
-        k -= 1
-        while k >= 0 and s[k] in " \t\u3000":
-            k -= 1
-        止 = k + 1
-        while k >= 0 and 是标识符字符(s[k]):
-            k -= 1
-        名 = s[k + 1:止]
+        名 = self._点左名字(s, i)
         if not 名:
             return False
         # 左边的名字本身是绑定 → 右边是它的成员
@@ -2623,6 +2626,14 @@ class 转译器:
         作用域 = self.作用域
         if 作用域 is None:
             return False
+        try:
+            # 类体外直接取属性：`甲.核余弦` 时当前链在模块级，查不到
+            # `甲` 类体里的绑定；点左确实是本文件定义的类名时，按类体成员保留原名。
+            左名 = self._点左名字(s, i)
+            if 左名 and 作用域.是类成员(左名, 名字):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
         try:
             快照 = 作用域.作用域快照(self._当前行号(s, i) + self.行偏移)
         except Exception:  # noqa: BLE001
