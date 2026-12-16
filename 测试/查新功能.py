@@ -483,6 +483,25 @@ _原源码 = open(源, encoding="utf-8").read()
    "输出后缀是 .xht 时拒绝编译")
 检(open(源, encoding="utf-8").read() == _原源码, "拒绝后源码一个字节没动")
 
+# 调 PyInstaller 不能弹黑窗：捕获 subprocess.run 的参数，模拟打包产出
+from unittest import mock  # noqa: E402
+_捕获 = {}
+def _假PyInstaller(命令, **选项):
+    _捕获["选项"] = 选项
+    _dist = 命令[命令.index("--distpath") + 1]
+    _名 = 命令[命令.index("--name") + 1]
+    os.makedirs(_dist, exist_ok=True)
+    with open(os.path.join(_dist, _名 + ".exe"), "wb") as _f:
+        _f.write(b"fake-exe")
+    return subprocess.CompletedProcess(命令, 0, "", "")
+with mock.patch.object(编译exe.subprocess, "run", side_effect=_假PyInstaller):
+    _成功, _说明 = 编译exe.编译(源, os.path.join(工作区, "模拟产物.exe"))
+检(_成功 and os.path.isfile(os.path.join(工作区, "模拟产物.exe")),
+   "模拟 PyInstaller 成功时能原子落盘产物（%s）" % _说明[:50])
+检(_捕获.get("选项", {}).get("creationflags", 0)
+   == getattr(subprocess, "CREATE_NO_WINDOW", 0),
+   "调 PyInstaller 带无窗口标志，GUI 编译不闪黑窗")
+
 # 目标目录不可建（父路径是文件）时要给中文说明，不能甩 OSError
 _拦路 = os.path.join(工作区, "不是目录")
 with open(_拦路, "w", encoding="utf-8") as f:

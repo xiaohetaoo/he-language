@@ -254,7 +254,9 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
         try:
             结果 = subprocess.run(
                 命令, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=超时)
+                encoding="utf-8", errors="replace", timeout=超时,
+                # GUI 里点「编译成 exe」时别闪出黑色控制台窗口
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             return False, "打包超时（>%d 秒）" % 超时
         except OSError as e:
