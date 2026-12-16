@@ -296,6 +296,15 @@ finally:
    "清单暂时读不了时刷新失败但保留内存条目（实际 %r）" % (list(报告.条目),))
 
 print("== 九、项目目录不存在时，项目树要说明「读不了」而不是空白 ==")
+# windowed 打包 exe 的 sys.stdout 可能是 None；启动提示不能因此崩
+_原stdout = sys.stdout
+try:
+    sys.stdout = None
+    核工坊Qt._打印启动提示("测试提示")
+    _无标准输出不崩 = True
+finally:
+    sys.stdout = _原stdout
+检(_无标准输出不崩, "sys.stdout 为 None 时启动提示不抛异常")
 查窗 = 核工坊Qt.主窗()
 查窗.装载项目树(os.path.join(目录, "根本没有这个项目"), 记住=False)
 根 = 查窗.树.topLevelItem(0)

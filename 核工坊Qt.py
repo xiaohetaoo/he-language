@@ -5112,6 +5112,16 @@ def _装外部site包():
     return 加进来的
 
 
+def _打印启动提示(文本):
+    """windowed 打包的 exe 里 sys.stdout 可能是 None，print 会直接抛异常。"""
+    if sys.stdout is None:
+        return
+    try:
+        print(文本)
+    except Exception:  # noqa: BLE001 - 提示输出失败不能拖垮启动
+        pass
+
+
 def 启动(参数=None):
     # **打包版**：把本机 site-packages 加进 sys.path（A-4）。
     # 单文件 exe 不含 numpy / requests 那些库，用户在界面里 import 会
@@ -5120,7 +5130,7 @@ def 启动(参数=None):
     外部包 = _装外部site包()
     if 外部包:
         # 控制台里说一句（--console 打包时能看到；windowed 版看不到，无妨）
-        print("已挂载本机 Python 库：%s" % "；".join(外部包))
+        _打印启动提示("已挂载本机 Python 库：%s" % "；".join(外部包))
 
     应用 = QApplication.instance() or QApplication(sys.argv)
     应用.setApplicationName("核工坊")
