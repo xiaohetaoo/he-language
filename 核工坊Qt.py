@@ -361,7 +361,7 @@ class 主窗(QMainWindow):
             # 同一秒里恢复多份同名文档时不能互相覆盖
             序 = 2
             基名, 后缀 = os.path.splitext(路径)
-            while os.path.exists(路径):
+            while os.path.lexists(路径):
                 路径 = "%s_%d%s" % (基名, 序, 后缀)
                 序 += 1
             # 恢复文件本身也要原子写：写到一半断电/崩溃留下半截文件，
