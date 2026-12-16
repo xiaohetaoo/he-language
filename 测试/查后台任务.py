@@ -94,6 +94,26 @@ for _ in range(20):
 检("运行中取消抛出的异常不走失败回调", not 中途结果, repr(中途结果))
 检("运行中取消后回调表同样清空", not 池._完成回调 and not 池._失败回调)
 
+print("== 三之三、运行中被取消且正常返回的任务不报完成 ==")
+返回取消 = threading.Event()
+返回结果 = []
+def 正常返回但已取消():
+    返回取消.set()
+    return "不该送回"
+池.跑(正常返回但已取消,
+      lambda 值: 返回结果.append(("完成", 值)),
+      lambda 说明: 返回结果.append(("失败", 说明)),
+      返回取消.is_set)
+截止 = time.time() + 3.0
+while (not 返回取消.is_set() or 池._完成回调) and time.time() < 截止:
+    应用.processEvents()
+    time.sleep(0.01)
+for _ in range(20):
+    应用.processEvents()
+    time.sleep(0.01)
+检("运行中取消后的正常结果不走完成回调", not 返回结果, repr(返回结果))
+检("正常返回被取消后回调表也清空", not 池._完成回调 and not 池._失败回调)
+
 print("== 四、一个池只有一个信号，不随任务增长 ==")
 信号们 = 池.findChildren(后台任务.任务信号)
 检("池里只有一个任务信号", len(信号们) == 1, "实际 %d 个" % len(信号们))

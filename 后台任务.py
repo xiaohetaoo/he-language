@@ -75,7 +75,12 @@ class 函数任务(QRunnable):
             else:
                 self._发("失败", self._任务号, str(e))
         else:
-            self._发("完成", self._任务号, 结果)
+            # 函数返回前也可能刚被取消（扫描循环发现取消后正常返回）：
+            # 这时不能再把结果交给已经作废的调用方，按取消收尾并清掉回调。
+            if _已取消(self._取消):
+                self._发("取消", self._任务号)
+            else:
+                self._发("完成", self._任务号, 结果)
 
 
 class 后台池(QObject):
