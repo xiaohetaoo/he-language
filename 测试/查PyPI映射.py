@@ -122,11 +122,17 @@ print("--- 安装名：导入名 → pip 的发行包名 ---")
 for 导入名, 应装 in (
     ("yaml", "PyYAML"), ("scipy.stats", "scipy"), ("pillow", "Pillow"),
     ("PIL", "Pillow"), ("PIL.Image", "Pillow"), ("yaml.safe", "PyYAML"),
-    ("pillow.foo", "Pillow"), ("numpy", "numpy"), ("urllib.request", "urllib"),
+    ("pillow.foo", "Pillow"), ("docx", "python-docx"),
+    ("docx.table", "python-docx"), ("pptx", "python-pptx"),
+    ("numpy", "numpy"), ("urllib.request", "urllib"),
     ("", ""),
 ):
     检(pypi映射.安装名(导入名) == 应装,
        "安装名(%r) = %r" % (导入名, 应装))
+# 映射值是 Python 导入路径：带连字符的发行名（python-docx）不能直接 import
+_坏路径 = [英 for 英 in set(pypi映射.pypi映射.values())
+           if not all(部件.isidentifier() for 部件 in 英.split("."))]
+检(not _坏路径, "所有映射值都是合法 Python 导入路径：%s" % (_坏路径 or "无"))
 # 映射表里每个「要装」的条目都必须给出一个非空且不含 / 的发行名
 for 中, 英 in sorted(pypi映射.pypi映射.items()):
     装 = pypi映射.安装名(英)
@@ -157,6 +163,8 @@ try:
     for _中文, _应导入, _不应导入 in (
         ("核配置库", "yaml", "PyYAML"),
         ("核图像库", "PIL", "Pillow"),
+        ("核字文档库", "docx", "python-docx"),
+        ("核演示库", "pptx", "python-pptx"),
     ):
         _缓冲 = io.StringIO()
         with contextlib.redirect_stdout(_缓冲):

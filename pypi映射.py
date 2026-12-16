@@ -86,8 +86,8 @@ pypi映射 = {
     "核网速库": "httpx",
     # —— 文件 / 格式 ——
     "核表格文件库": "openpyxl",    # .xlsx
-    "核字文档库": "python-docx",   # .docx
-    "核演示库": "python-pptx",     # .pptx
+    "核字文档库": "docx",         # .docx；pip 发行名 python-docx
+    "核演示库": "pptx",           # .pptx；pip 发行名 python-pptx
     "核文档库": "pypdf",
     "核图像库": "PIL",
     "核图像处理库": "PIL",
@@ -115,8 +115,8 @@ pypi说明 = {
     "urllib.request": "标准库的 HTTP 客户端（不需要额外安装）",
     "httpx": "HTTP 客户端：同步异步都支持，接口比 requests 更现代",
     "openpyxl": "读写 .xlsx 表格文件",
-    "python-docx": "读写 .docx Word 文档",
-    "python-pptx": "读写 .pptx 演示文稿",
+    "docx": "读写 .docx Word 文档（pip 发行名 python-docx）",
+    "pptx": "读写 .pptx 演示文稿（pip 发行名 python-pptx）",
     "pypdf": "读写 PDF：合并、拆分、提取文字",
     "PIL": "图像处理：缩放、裁剪、格式转换",
     "yaml": "读写 YAML 配置（比 JSON 更适合人写）",
@@ -157,6 +157,8 @@ pip包名 = {
     "yaml": "PyYAML",
     "pillow": "Pillow",
     "PIL": "Pillow",
+    "docx": "python-docx",
+    "pptx": "python-pptx",
 }
 
 
