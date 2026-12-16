@@ -2368,7 +2368,7 @@ class 编辑器(QPlainTextEdit):
         游 = 游 or self.textCursor()
         块 = 游.block()
         块文 = 块.text()
-        串区, 注释起, _ = 核.扫描行(块文, self._起始串(块))
+        串区, 注释起, 未闭合 = 核.扫描行(块文, self._起始串(块))
         列 = self._码点列(块文, 游.positionInBlock())
         if 注释起 is not None and 注释起 >= 0 and 列 >= 注释起:
             return True
@@ -2378,6 +2378,12 @@ class 编辑器(QPlainTextEdit):
                 if 列 == 起 + 1 and 止 == 列 + 1:
                     return False
                 return True
+        # 三引号串的续行：整行区间是 [0, len)，但「行尾」列号 == len 时
+        # 上面的左闭右开区间不含它；空行 [0,0) 也一样。这一列仍在换行符
+        # 之前，属于字符串内容，不能自动配对（否则把串悄悄改成别的）。
+        if (列 == len(块文) and 未闭合 is not None and 串区
+                and 串区[-1][1] == len(块文) and 串区[-1][0] <= 列):
+            return True
         return False
 
     def _右字符是自动配对的(self, 游):

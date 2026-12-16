@@ -300,6 +300,24 @@ w.更新状态栏()
    "emoji 后面输入右括号：跳过已有的右括号，不重复插入",
    repr(编.toPlainText()))
 
+# 三引号续行：行尾列（== 行长）与空行也算在字符串里，不能自动配对
+编.置文本('核说("""第一行\n第二行\n\n""")\n')
+块二 = 编.document().findBlockByNumber(1)
+游 = 编.textCursor()
+游.setPosition(块二.position() + len(块二.text()))
+编.setTextCursor(游)
+检(编._在串或注释里(), "三引号续行的行尾仍在字符串里")
+块空 = 编.document().findBlockByNumber(2)
+游 = 编.textCursor()
+游.setPosition(块空.position())
+编.setTextCursor(游)
+检(编._在串或注释里(), "三引号续行的空行仍在字符串里")
+块闭 = 编.document().findBlockByNumber(3)
+游 = 编.textCursor()
+游.setPosition(块闭.position() + 3)
+编.setTextCursor(游)
+检(not 编._在串或注释里(), "三引号闭合引号之后不算在字符串里")
+
 # 弹层开着时继续输入：新字符已进编辑区、候选还没重算，旧弹层必须先收起，
 # 否则这时回车会把旧候选顶到新前缀上（实测「招」弹「招呼乙」，敲「声」后
 # 直接回车仍上屏「招呼乙」）。
