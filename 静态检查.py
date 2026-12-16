@@ -547,18 +547,21 @@ def _f字段段(内容):
             continue
         j = i + 1
         深 = 1
-        引号 = None
         while j < n and 深:
             c = 内容[j]
-            if 引号 is not None:
-                if c == "\\":
-                    j += 2
-                    continue
-                if c == 引号:
-                    引号 = None
-            elif c in "\"'":
-                引号 = c
-            elif c == "{":
+            # 字符串按内核扫描器整段跳过：普通串、三引号串（含中文三引号）
+            # 与嵌套 f-string 里的花括号、引号都不参与字段配对。
+            头 = (核._查串头(内容, j)
+                  if c in "'\"“”‘’「」『』" or c in "rRbBuUfF核" else None)
+            if 头 is not None:
+                前缀, 引号, 内容起 = 头
+                if "f" in 前缀.lower():
+                    结束 = 核._找f串结束(内容, 内容起, 引号)
+                else:
+                    结束 = 核._找引号结束(内容, 内容起, 引号)
+                j = 结束 + len(引号) if 结束 < n else n
+                continue
+            if c == "{":
                 深 += 1
             elif c == "}":
                 深 -= 1
@@ -581,22 +584,27 @@ def _拆字段表达式与格式(字段):
     这个口径，不归一的话 `{甲：.2f}` 会把 `.2f` 当成表达式里的未定义名。
     """
     字段 = "".join(核.规范化单字(c) for c in 字段)
-    引号 = None
     深 = 0
     止 = len(字段)
     冒 = -1
     i = 0
     while i < len(字段):
         c = 字段[i]
-        if 引号 is not None:
-            if c == "\\":
-                i += 2
-                continue
-            if c == 引号:
-                引号 = None
-        elif c in "\"'":
-            引号 = c
-        elif c in "([{":
+        # 字符串按内核同一个扫描器整段跳过：三引号串内容里的引号、冒号
+        # （尤其带 ASCII 英文引号的中文三引号折叠后）不能被当成格式分隔符。
+        头 = (核._查串头(字段, i)
+              if c in "'\"“”‘’「」『』" or c in "rRbBuUfF核" else None)
+        if 头 is not None:
+            前缀, 引号, 内容起 = 头
+            if "f" in 前缀.lower():
+                结束 = 核._找f串结束(字段, 内容起, 引号)
+            else:
+                结束 = 核._找引号结束(字段, 内容起, 引号)
+            if 结束 >= len(字段):
+                break
+            i = 结束 + len(引号)
+            continue
+        if c in "([{":
             深 += 1
         elif c in ")]}":
             深 = max(0, 深 - 1)
