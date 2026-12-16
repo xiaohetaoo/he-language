@@ -552,6 +552,8 @@ if _装了:
        "编辑器右键「&Undo」译成了中文（实际 %r）" % _撤销)
     _全选 = 应用.translate("QWidgetTextControl", "Select All")
     检("全选" in _全选, "「Select All」译成了全选（实际 %r）" % _全选)
+    检(len(getattr(核工坊Qt.装中文翻译, "_保持", [])) == 1,
+       "只安装一份中文翻译，不叠装两份同文目录")
 else:
     # 某些裁剪版 PySide6 不带 translations/ —— 这时**允许**退化成英文，
     # 但不能实现成「加载失败就崩」。

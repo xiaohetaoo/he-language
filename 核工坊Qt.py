@@ -4944,6 +4944,7 @@ def 装中文翻译(应用):
     except Exception:  # noqa: BLE001
         pass
     保持 = getattr(装中文翻译, "_保持", [])
+    已装 = False
     for 目录 in 目录们:
         if not 目录 or not os.path.isdir(目录):
             continue
@@ -4952,9 +4953,14 @@ def 装中文翻译(应用):
             if 译.load(名, 目录):
                 应用.installTranslator(译)
                 保持.append(译)      # 防被 GC：installTranslator 不持有所有权
-                保持.append(名)
                 装中文翻译._保持 = 保持
                 装中文翻译._已装 = True
+                已装 = True
+                break
+        if 已装:
+            # 只装第一份能加载的中文翻译：qtbase_zh_CN 与 qt_zh_CN
+            # 同时装会叠加两层同文目录，后者还可能盖掉更完整的那份。
+            break
     if 保持:
         装中文翻译._保持 = 保持
     return getattr(装中文翻译, "_已装", False)
