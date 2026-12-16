@@ -48,6 +48,10 @@ print("--- 默认文件名 ---")
 检(导出模块.默认导出名("") == "未命名.py", "没源路径 → 未命名.py")
 检(导出模块.默认导出名("无扩展名") == "无扩展名.py", "没后缀也补上")
 检(导出模块.默认导出名("甲.XHT") == "甲.py", "后缀大写也认")
+检(导出模块.默认导出名(r"D:\项目\甲.py") == "甲_导出.py",
+    "源文件本来就是 .py 时默认名改成 甲_导出.py，不指向源文件本身")
+检(导出模块.默认导出名(r"D:\项目\甲.PY") == "甲_导出.py",
+    "大写 .PY 也默认改名")
 检(导出模块.默认导出路径(r"D:\项目\01_你好.xht")
     == os.path.join(os.path.abspath(r"D:\项目"), "01_你好.py"),
     "默认导到源文件旁边")
@@ -234,6 +238,59 @@ with open(已有, encoding="utf-8") as f:
 检(_问参 and _问参[0][0][-1] == QMessageBox.No,
    "覆盖确认的默认按钮是「否」（回车不覆盖）")
 窗.关闭文档(_编2, 强制=True)
+
+
+# ---------------------------------------------------------------------------
+print("--- 防呆：同一文件判定能识破硬链接，且界面会拦住 ---")
+_py源 = os.path.join(工作区, "程序.py")
+with open(_py源, "w", encoding="utf-8", newline="\n") as f:
+    f.write('核说("源")\n')
+_py硬链 = os.path.join(工作区, "别名.py")
+_有硬链 = True
+try:
+    os.link(_py源, _py硬链)
+except OSError:
+    _有硬链 = False
+if _有硬链:
+    检(导出模块.是同一文件(_py源, _py硬链), "硬链接被识别为同一文件")
+    _编链 = 窗.打开(_py源)
+    _导出警告链 = []
+    with mock.patch.object(QFileDialog, "getSaveFileName",
+                           return_value=(_py硬链, "")), \
+            mock.patch.object(
+                QMessageBox, "warning",
+                side_effect=lambda *a, **k: _导出警告链.append(a)):
+        _链结果 = 窗.导出为Python()
+    检(_链结果 is False and bool(_导出警告链)
+       and "源文件" in str(_导出警告链[0][2]),
+       "界面导出到源文件的硬链接被拒绝（%r）" % (_导出警告链[:1],))
+    with open(_py源, encoding="utf-8") as f:
+        检(f.read() == '核说("源")\n', "被硬链接指向的源文件一个字节都没动")
+    if _编链 is not None:
+        窗.关闭文档(_编链, 强制=True)
+else:
+    print("  （当前文件系统不支持硬链接，跳过硬链接用例）")
+
+# 目标文件正被另一个标签打开时不能导出覆盖（否则那个标签一保存又盖回去）
+_占用目标 = os.path.join(工作区, "已打开.py")
+with open(_占用目标, "w", encoding="utf-8", newline="\n") as f:
+    f.write('核说("旧")\n')
+_编占 = 窗.打开(_占用目标)
+_编新 = 窗.新建()
+_编新.insertPlainText('核说("新")\n')
+_占警告 = []
+with mock.patch.object(QFileDialog, "getSaveFileName",
+                       return_value=(_占用目标, "")), \
+        mock.patch.object(QMessageBox, "warning",
+                          side_effect=lambda *a, **k: _占警告.append(a)):
+    _占结果 = 窗.导出为Python()
+with open(_占用目标, encoding="utf-8") as f:
+    _占原文 = f.read()
+检(_占结果 is False and "另一个标签" in str(_占警告[:1]) and _占原文 == '核说("旧")\n',
+   "目标被另一个标签打开时导出被拒，原文件不动")
+窗.关闭文档(_编新, 强制=True)
+if _编占 is not None:
+    窗.关闭文档(_编占, 强制=True)
 
 
 # ---------------------------------------------------------------------------

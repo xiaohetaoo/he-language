@@ -80,7 +80,22 @@ class 大纲树(QTreeWidget):
         self.itemActivated.connect(self._点了)
 
     def 设大纲(self, 条目):
-        """按 取大纲 的返回值重建整棵树。"""
+        """按 取大纲 的返回值重建整棵树。
+
+        每次编辑都会重建，但用户手动折叠起来的分支不能跟着被重置成
+        全部展开；先记下折叠项的路径，重建后按路径恢复。
+        """
+        折叠 = set()
+
+        def 记折叠(项, 路):
+            键 = 路 + (项.text(0),)
+            if not 项.isExpanded():
+                折叠.add(键)
+            for 序 in range(项.childCount()):
+                记折叠(项.child(序), 键 + (序,))
+
+        for 序 in range(self.topLevelItemCount()):
+            记折叠(self.topLevelItem(序), (序,))
         self.clear()
         栈 = []
         for 缩进, 种类, 名, 行号 in 条目:
@@ -95,7 +110,15 @@ class 大纲树(QTreeWidget):
             else:
                 self.addTopLevelItem(项)
             栈.append((缩进, 项))
-        self.expandAll()
+
+        def 恢复(项, 路):
+            键 = 路 + (项.text(0),)
+            项.setExpanded(键 not in 折叠)
+            for 序 in range(项.childCount()):
+                恢复(项.child(序), 键 + (序,))
+
+        for 序 in range(self.topLevelItemCount()):
+            恢复(self.topLevelItem(序), (序,))
 
     def _点了(self, 项, _列=0):
         if 项 is None:

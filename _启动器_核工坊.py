@@ -37,7 +37,13 @@ def _找解释器():
             except (OSError, subprocess.TimeoutExpired):
                 continue
         return None
-    return [os.path.join(os.path.dirname(sys.executable), "pythonw.exe")]
+    # 源码/zip 目录跑时优先同目录 pythonw.exe；有些精简/嵌入式
+    # Python 发行版没有 pythonw.exe，直接 Popen 会抛 FileNotFoundError，
+    # 退到当前解释器（最坏只是多一个控制台窗，总比起不来强）。
+    同目录 = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if os.path.isfile(同目录):
+        return [同目录]
+    return [sys.executable]
 
 
 def _报错对话框(标题, 内容):
@@ -49,7 +55,13 @@ def _报错对话框(标题, 内容):
 
 
 def 主():
-    这里 = os.path.dirname(os.path.abspath(sys.executable))
+    # 打包版：exe 与 核工坊Qt.py 同目录（sys.executable 所在处）。
+    # 源码直接跑：__file__ 所在处才是脚本目录，sys.executable 是 Python
+    # 安装目录，拿它拼路径永远找不到目标。
+    if getattr(sys, "frozen", False):
+        这里 = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        这里 = os.path.dirname(os.path.abspath(__file__))
     目标 = os.path.join(这里, "核工坊Qt.py")
     if not os.path.exists(目标):
         _报错对话框("核工坊",

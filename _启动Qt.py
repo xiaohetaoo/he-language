@@ -69,8 +69,11 @@ def _自检(输出目录):
         """
         try:
             import 主题 as _主题
-            样式 = _主题.生成样式(窗.主题, 窗.字号,
-                                 getattr(窗, "等宽字体名", None))
+            _等宽 = None
+            _字体方法 = getattr(窗, "等宽字体名", None)
+            if callable(_字体方法):
+                _等宽 = _字体方法()
+            样式 = _主题.生成样式(窗.主题, 窗.字号, _等宽)
             return 样式.count(".svg")
         except Exception:  # noqa: BLE001 - 自检不能因为它整个挂
             return 0

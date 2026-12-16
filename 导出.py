@@ -50,7 +50,30 @@ def 默认导出名(源路径, 扩展名=".xht"):
         基 = 根
     if not 基:
         基 = "未命名"
+    # 打开的本来就是 .py 文件时，默认导出名不能还是它自己 ——
+    # 那会让保存对话框一打开就指着源文件，导出守卫只能报错拦下。
+    if (后缀 or "").lower() == ".py":
+        基 += "_导出"
     return 基 + ".py"
+
+
+def 是同一文件(路径甲, 路径乙):
+    """两个路径是否指向同一个文件（含符号链接/硬链接/大小写差异）。"""
+    if not 路径甲 or not 路径乙:
+        return False
+    try:
+        甲 = os.path.abspath(路径甲)
+        乙 = os.path.abspath(路径乙)
+        if os.path.normcase(甲) == os.path.normcase(乙):
+            return True
+        if os.path.normcase(os.path.realpath(甲)) == os.path.normcase(
+                os.path.realpath(乙)):
+            return True
+        if os.path.exists(甲) and os.path.exists(乙):
+            return os.path.samefile(甲, 乙)
+    except (OSError, ValueError):
+        return False
+    return False
 
 
 def 默认导出路径(源路径, 扩展名=".xht"):

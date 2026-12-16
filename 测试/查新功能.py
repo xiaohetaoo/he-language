@@ -185,6 +185,17 @@ p = 跑(os.path.join(根目录, "核.py"),
 检("待补 2 条" in (p.stdout or ""),
    "补语言 --清单 读到的是清单，不是路径名（实际 %r）" % (p.stdout or "")[:120])
 
+# 记事本 ANSI 保存的未定义清单是 GBK：补语言 以前写死 utf-8-sig 读，直接崩。
+with open(清单路径, "wb") as f:
+    f.write("breakpoint\t函数\t3\t2026-12-01 10:00:00\t2026-12-01 10:00:00\n"
+            .encode("gbk"))
+try:
+    _待补gbk = 补语言.待补清单(清单路径)
+    检(any(x[0] == "breakpoint" for x in _待补gbk),
+       "GBK 保存的未定义清单也能读（实际 %r）" % (_待补gbk,))
+except Exception as e:  # noqa: BLE001
+    检(False, "GBK 保存的未定义清单读不了：%s: %s" % (type(e).__name__, e))
+
 # 写进表（拿副本试，不动真的 核.py）
 核副本 = os.path.join(工作区, "核副本.py")
 with open(os.path.join(根目录, "核.py"), encoding="utf-8", newline="") as f:
@@ -240,6 +251,37 @@ except SyntaxError:
     _能编译 = False
 检(好4 and _能编译 and '"核乙": "beta",' in 新4,
    "末条缺逗号时自动补上（否则写回核.py 就是语法错）")
+
+# 对照表刷新失败时，自检里「对照表.md 没收新名字」是连带假失败，
+# 不能据此把刚补好的映射回滚；真正的冲突仍要回滚。
+_刷新清单 = os.path.join(工作区, "未定义_刷新失败.txt")
+with open(_刷新清单, "w", encoding="utf-8") as f:
+    f.write("breakpoint\t函数\t1\t2026-12-01 10:00:00\t2026-12-01 10:00:00\n")
+_待补条目 = [("breakpoint", "函数", 1, "函数表", "核断点", None)]
+with mock.patch.object(补语言, "待补清单", return_value=_待补条目), \
+        mock.patch.object(补语言, "补一个", return_value=(True, "假装补好了")), \
+        mock.patch.object(补语言, "刷新对照表",
+                          return_value=(False, "生成对照表失败：模拟")), \
+        mock.patch.object(
+            补语言, "跑自检",
+            return_value=(False, "FAIL 对照表.md 收录了 函数表 的全部中文名（漏掉：核断点）\n")), \
+        mock.patch.object(补语言, "还原上次", return_value=(True, "已还原")) as _还原桩:
+    _rc = _核模块._跑补语言(["--清单", _刷新清单, "breakpoint"])
+检(_rc == 0 and not _还原桩.called,
+   "刷表失败连带的对文档自检失败不误回滚（rc=%r，还原=%r）"
+   % (_rc, _还原桩.called))
+with mock.patch.object(补语言, "待补清单", return_value=_待补条目), \
+        mock.patch.object(补语言, "补一个", return_value=(True, "假装补好了")), \
+        mock.patch.object(补语言, "刷新对照表",
+                          return_value=(False, "生成对照表失败：模拟")), \
+        mock.patch.object(
+            补语言, "跑自检",
+            return_value=(False, "FAIL 中文名重复\nFAIL 对照表.md 没收\n")), \
+        mock.patch.object(补语言, "还原上次", return_value=(True, "已还原")) as _还原桩2:
+    _rc2 = _核模块._跑补语言(["--清单", _刷新清单, "breakpoint"])
+检(_rc2 == 1 and _还原桩2.called,
+   "刷表失败但确有代码冲突时仍然回滚（rc=%r，还原=%r）"
+   % (_rc2, _还原桩2.called))
 
 
 # ===========================================================================

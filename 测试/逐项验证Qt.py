@@ -483,6 +483,57 @@ def 主():
         except OSError:
             pass
 
+    print("[重命名：清掉旧的最近项；磁盘已删的另一标签路径也不能撞]")
+    from PySide6.QtWidgets import QInputDialog
+    _旧名路径 = os.path.join(目录, "改名前.xht")
+    with open(_旧名路径, "w", encoding="utf-8") as _f:
+        _f.write("核说(1)\n")
+    _编改 = w.打开(_旧名路径)
+    查(_编改 is not None, "重命名测试文件打开了")
+    _旁路 = os.path.join(目录, "旁观.xht")
+    w.最近 = [os.path.abspath(_旧名路径), _旁路]
+    _原输入框 = QInputDialog.getText
+    QInputDialog.getText = staticmethod(lambda *a, **k: ("改名后.xht", True))
+    try:
+        w.重命名当前()
+    finally:
+        QInputDialog.getText = _原输入框
+    _新名路径 = os.path.join(目录, "改名后.xht")
+    查(os.path.exists(_新名路径) and not os.path.exists(_旧名路径),
+       "磁盘文件确实改名了")
+    查(w.当前 is _编改 and _编改.文件路径 == _新名路径,
+       "标签路径同步到新名字")
+    查(all(os.path.normcase(p) != os.path.normcase(os.path.abspath(_旧名路径))
+           for p in w.最近),
+       "最近打开里旧路径被摘掉（实际 %r）" % (w.最近,))
+    查(any(os.path.normcase(p) == os.path.normcase(os.path.abspath(_新名路径))
+           for p in w.最近),
+       "最近打开里换成了新路径")
+    查(_旁路 in w.最近, "最近打开里其他条目没丢")
+
+    # 另一个标签的路径即使磁盘上已经没了，也不能把当前文件改成那个名字：
+    # 否则两个标签共用一个路径，谁保存谁覆盖对方。
+    _占路径 = os.path.join(目录, "占位目标.xht")
+    with open(_占路径, "w", encoding="utf-8") as _f:
+        _f.write("核说(2)\n")
+    _编占位 = w.打开(_占路径)
+    os.remove(_占路径)
+    w._显示文档(_编改)
+    QInputDialog.getText = staticmethod(lambda *a, **k: ("占位目标.xht", True))
+    try:
+        w.重命名当前()
+    finally:
+        QInputDialog.getText = _原输入框
+    查(os.path.exists(_新名路径) and _编改.文件路径 == _新名路径,
+       "撞上另一标签路径时重命名被拒，文件留在原地")
+    查(not os.path.exists(_占路径), "没有把文件改成被占用的路径")
+    _编改.已改 = False
+    if _编占位 is not None:
+        _编占位.已改 = False
+        查(_编占位.文件路径 == _占路径, "另一个标签仍指向它原来的路径")
+        w.关闭文档(_编占位, 强制=True)
+    w.关闭文档(_编改, 强制=True)
+
     print("[对照表等号必须按显示宽度对齐]")
     # P2-25：中文占两列，用 %-*s 按字符补空格会让等号歪掉
     _线 = [l for l in w.对照.toPlainText().split("\n") if " = " in l][:40]
@@ -741,6 +792,35 @@ def 主():
     查(w._持久项目目录 == _原持久, "持久项目目录没被临时浏览改掉")
     w.装载项目树(_原持久, 记住=True)
     查(w._持久项目目录 == _原持久, "真正切换项目目录时才更新")
+
+    print("[重建项目树保留已展开的目录]")
+    _子项目 = os.path.join(目录, "子目录甲")
+    os.makedirs(_子项目, exist_ok=True)
+    with open(os.path.join(_子项目, "里面.xht"), "w", encoding="utf-8") as _f:
+        _f.write("甲 = 1\n")
+    w.装载项目树(目录, 记住=False)
+    _根项 = w.树.topLevelItem(0)
+    _子项 = None
+    for _i in range(_根项.childCount()):
+        if _根项.child(_i).text(0) == "子目录甲":
+            _子项 = _根项.child(_i)
+            break
+    查(_子项 is not None, "项目树里找到子目录")
+    if _子项 is not None:
+        w._展开树(_子项)
+        _子项.setExpanded(True)
+        w.装载项目树(目录, 记住=False)
+        _根项 = w.树.topLevelItem(0)
+        _子项2 = None
+        for _i in range(_根项.childCount()):
+            if _根项.child(_i).text(0) == "子目录甲":
+                _子项2 = _根项.child(_i)
+                break
+        查(_子项2 is not None and _子项2.isExpanded(),
+           "重建项目树后子目录仍保持展开")
+        _子名 = [_子项2.child(_i).text(0) for _i in range(_子项2.childCount())] if _子项2 else []
+        查("里面.xht" in _子名, "展开的子目录内容无需再次双击就恢复")
+    w.装载项目树(_原持久, 记住=True)
 
     print("[设置预览期间不许写盘]")
     # P1-6：拖字号/换主题会立刻反写到 工坊配置.json，用户按 Esc 取消后

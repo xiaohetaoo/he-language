@@ -191,7 +191,7 @@ class 查找对话框(QDialog):
         if not 词:
             return
         次数 = 编.全部替换(词, self.替换框.text(), self.勾区分.isChecked())
-        self.计数.setText("已替换 %d 处" % 次数)
+        self.计数.setText("没找到" if 次数 == 0 else "已替换 %d 处" % 次数)
 
 
 class 跳转对话框(QDialog):

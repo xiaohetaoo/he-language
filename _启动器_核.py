@@ -39,7 +39,12 @@ def _找解释器():
 
 
 def 主():
-    这里 = os.path.dirname(os.path.abspath(sys.executable))
+    # 打包版看 exe 目录；源码直接跑看脚本目录（sys.executable 是 Python
+    # 安装目录，不能拿来拼 核.py 的路径）。
+    if getattr(sys, "frozen", False):
+        这里 = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        这里 = os.path.dirname(os.path.abspath(__file__))
     目标 = os.path.join(这里, "核.py")
     if not os.path.exists(目标):
         print("找不到 %s" % 目标)

@@ -1224,14 +1224,24 @@ class 主窗(QMainWindow):
 
         # **绝不能覆盖 .xht 源码**。用户手滑把源文件选成输出目标，
         # 结果就是源码被 Python 代码覆盖掉 —— 不可逆。
-        if 源路径 and os.path.normcase(目标) == os.path.normcase(
-            os.path.abspath(源路径)
-        ):
+        # 用真实路径 + samefile 判断，符号链接/硬链接绕不过去。
+        if 源路径 and 导出模块.是同一文件(目标, 源路径):
             self.状态("导出失败：不能把 Python 导出到源文件上（源码会没了）")
             QMessageBox.warning(
                 self, "导出失败",
                 "不能导出到源文件本身 —— 那会把 %s 的源码覆盖成 Python 代码。\n\n"
                 "请换一个文件名。" % os.path.basename(源路径),
+            )
+            return False
+        # 目标若是另一个还开着的标签（比如一个 .py 文件），覆盖后那个标签
+        # 仍留着旧内容，之后一保存又把导出结果盖回去 —— 与「另存为覆盖
+        # 另一个已打开文档」同一类数据脱节，直接拒绝。
+        if self._另一个标签占了这路径(目标, 排除=编) is not None:
+            self.状态("导出失败：目标文件正被另一个标签打开")
+            QMessageBox.warning(
+                self, "导出失败",
+                "「%s」正在另一个标签里打开着。\n"
+                "请先关闭那个标签，或换一个文件名。" % os.path.basename(目标),
             )
             return False
 
@@ -1323,6 +1333,12 @@ class 主窗(QMainWindow):
             self.状态("重命名失败：%s 已经存在" % 新名)
             return
         编 = self.当前
+        # 另一个标签的路径即使磁盘上暂时没了（被外部删掉/移走），也不能
+        # 把当前文件改名成那个路径：否则两个标签会指向同一个文件，谁保存
+        # 谁覆盖对方。
+        if not 仅改大小写 and self._另一个标签占了这路径(新路径, 排除=编) is not None:
+            self.状态("重命名失败：%s 已经在另一个标签里打开" % 新名)
+            return
         try:
             if 仅改大小写:
                 # 直接 rename 到同名不同大小写在 Windows 上是 no-op，
@@ -1362,6 +1378,14 @@ class 主窗(QMainWindow):
             self.装载项目树(self.项目目录, 记住=False)
         except Exception:  # noqa: BLE001
             pass
+        # 最近打开里旧路径要先摘掉：点开会提示「文件不存在」，而且
+        # 不清理的话重命名前那一条会一直占着位置。
+        旧规范 = os.path.normcase(os.path.abspath(旧路径))
+        self.最近 = [
+            x for x in self.最近
+            if not (isinstance(x, str)
+                    and os.path.normcase(os.path.abspath(x)) == 旧规范)
+        ]
         self.加最近(新路径)
         self.状态("已重命名为 %s" % 新名)
 
@@ -2192,6 +2216,9 @@ class 主窗(QMainWindow):
         开关式菜单、设置里的「选择目录」、启动时都该用默认的 True，
         因为那几处用户是明确要「换到这个项目」。
         """
+        # 重建前记下当前展开到哪几层目录：另存为、重命名、刷新都会
+        # 走整树重建，不记的话用户展开的项目层级每次都被折回根节点。
+        展开目录 = self._记展开的项目目录()
         self.项目目录 = 目录
         self._项目树待装 = False
         if 记住:
@@ -2206,6 +2233,7 @@ class 主窗(QMainWindow):
         # 误判成文件、把蓝色文件夹图标换成灰色文档图标。
         根.setData(0, Qt.UserRole + 2, "目录")
         self._填目录(根, 目录)
+        self._恢复展开的项目目录(根, 展开目录)
         名 = os.path.basename(目录) or 目录
         设全 = getattr(self.项目路径标签, "设全文", None)
         if 设全 is not None:
@@ -2221,10 +2249,46 @@ class 主窗(QMainWindow):
             self.状态项目.setToolTip(目录)
         else:
             self.状态项目.setText(os.path.basename(目录) or 目录)
-        self.存配置()
+        # 拖放临时浏览（记住=False）不改持久配置，也没必要为它写盘：
+        # 真正打开文件/退出/应用设置时会把当前状态统一落盘。
+        if 记住:
+            self.存配置()
         # 换了项目目录，仓库也可能换了一个。同样延后 —— 这个方法在
         # 启动时也会被调用，同步读 git 会拖慢窗口显示。
         QTimer.singleShot(0, self.刷新版本状态)
+
+    def _记展开的项目目录(self):
+        """收集当前树里处于展开状态且已加载的目录（规范化绝对路径）。"""
+        结果 = set()
+        树 = getattr(self, "树", None)
+        if 树 is None:
+            return 结果
+        栈 = [树.topLevelItem(i) for i in range(树.topLevelItemCount())]
+        while 栈:
+            项 = 栈.pop()
+            if 项 is None:
+                continue
+            路径 = 项.data(0, Qt.UserRole)
+            if 路径 and 项.data(0, Qt.UserRole + 2) == "目录" and 项.isExpanded():
+                结果.add(os.path.normcase(os.path.abspath(路径)))
+            for i in range(项.childCount()):
+                栈.append(项.child(i))
+        return 结果
+
+    def _恢复展开的项目目录(self, 项, 展开目录):
+        """按重建前记下的路径展开目录；没记到的分支保持默认折叠。"""
+        if 项 is None:
+            return
+        路径 = 项.data(0, Qt.UserRole)
+        if not 路径 or 项.data(0, Qt.UserRole + 2) != "目录":
+            return
+        键 = os.path.normcase(os.path.abspath(路径))
+        if 键 not in 展开目录:
+            return
+        self._展开树(项)
+        项.setExpanded(True)
+        for i in range(项.childCount()):
+            self._恢复展开的项目目录(项.child(i), 展开目录)
 
     def _取文件图标(self):
         """项目树里的文件图标：缓存一份，换主题时按新颜色重建。"""

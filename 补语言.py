@@ -279,24 +279,31 @@ def 建议名(英文名, 表名):
 # ---------------------------------------------------------------------------
 
 def 读清单(路径):
-    """读 未定义.txt，返回 [(英文名, 类别, 次数), …]。"""
+    """读 未定义.txt，返回 [(英文名, 类别, 次数), …]。
+
+    和 未定义清单.读取 同一口径：清单可能被记事本存成 GBK/ANSI，
+    固定按 UTF-8 读会直接抛 UnicodeDecodeError，走内核 读源码 的
+    多编码探测。
+    """
     条目们 = []
     if not 路径 or not os.path.isfile(路径):
         return 条目们
-    with open(路径, encoding="utf-8-sig") as f:
-        for 行 in f:
-            行 = 行.rstrip("\r\n")
-            if not 行 or 行.startswith("#"):
-                continue
-            部分 = 行.split("\t")
-            if len(部分) < 3:
-                continue
-            写法, 类别 = 部分[0], 部分[1]
-            try:
-                次数 = int(部分[2])
-            except ValueError:
-                次数 = 1
-            条目们.append((写法, 类别, 次数))
+    import 核
+
+    文本 = 核.读源码(路径)
+    for 行 in 文本.splitlines():
+        行 = 行.rstrip("\r\n")
+        if not 行 or 行.startswith("#"):
+            continue
+        部分 = 行.split("\t")
+        if len(部分) < 3:
+            continue
+        写法, 类别 = 部分[0], 部分[1]
+        try:
+            次数 = int(部分[2])
+        except ValueError:
+            次数 = 1
+        条目们.append((写法, 类别, 次数))
     return 条目们
 
 

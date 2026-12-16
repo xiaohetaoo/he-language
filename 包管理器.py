@@ -481,9 +481,15 @@ def _安全名(名):
     zip slip：条目名形如 `../../evil.py` 时，解压会写到目标目录外面去。
     绝对路径（盘符开头或根斜杠开头）同理。
 
+    还要挡住 Windows 路径归一化带来的绕过：段名结尾的空格/点会被系统
+    悄悄剥掉，于是 `.. /evil.xht`、`.../evil.xht` 在字符串上看着不是
+    `..`，真正落盘时却可能变成上级目录；NTFS 备用数据流、控制字符同理。
+
     返回 True 表示安全。
     """
     if not 名 or 名.startswith(("/", "\\")):
+        return False
+    if any(ord(字) < 32 for 字 in 名):
         return False
     if ":" in 名.split("/")[0] and len(名.split("/")[0]) == 2:
         return False        # 盘符开头（C:）
@@ -494,8 +500,23 @@ def _安全名(名):
     # Linux 上打的包偶尔会带这些字符，与其解一半报错，不如整包拒掉。
     if any(字 in 名 for 字 in '<>:"|?*'):
         return False
-    段们 = 名.replace("\\", "/").split("/")
-    return ".." not in 段们
+    规范 = 名.replace("\\", "/")
+    段们 = 规范.split("/")
+    for 序, 段 in enumerate(段们):
+        if 段 == "":
+            # 只有结尾那个目录斜杠带来的空段可以接受
+            if 序 == len(段们) - 1 and 规范.endswith("/") and 序 > 0:
+                continue
+            return False
+        if 段 == ".":
+            continue
+        if 段 == "..":
+            return False
+        # Windows 会剥掉段尾的空格和点：`.. `→`..`、`...`→空。
+        # `foo.`/`foo ` 这类名字在 Windows 上本身也建不出来，整包拒绝。
+        if 段 != 段.rstrip(" ."):
+            return False
+    return True
 
 
 def 解包(zip路径, 目标目录):
@@ -505,11 +526,15 @@ def 解包(zip路径, 目标目录):
     1. 条目名不许带 `..` 或绝对路径（zip slip）
     2. 单文件不超过 20 MB
     3. 解出来总量不超过 100 MB（zip 炸弹）
+
+    先整份校验、再统一写盘：以前边校验边写，坏条目排在后面时会把
+    前面已经写出的文件留在目标目录里（解到一半的脏目录）。
     """
     _确保目录(目标目录)
     目标绝对 = os.path.abspath(目标目录)
     总字节 = 0
     写入 = []
+    计划 = []
     try:
         with zipfile.ZipFile(zip路径) as z:
             for 信息 in z.infolist():
@@ -529,7 +554,15 @@ def 解包(zip路径, 目标目录):
                 # 双保险：即使 名 看起来安全，算出来的绝对路径也必须在目标里
                 if os.path.commonpath([落点, 目标绝对]) != 目标绝对:
                     raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
-                if 名.endswith("/"):
+                # 目录条目（`包/`、`./`）末尾的斜杠代表文件夹，不是文件
+                是目录项 = 名.replace("\\", "/").endswith("/")
+                if 落点 == 目标绝对:
+                    if 是目录项:
+                        continue
+                    raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
+                计划.append((信息, 名, 落点, 是目录项))
+            for 信息, 名, 落点, 是目录项 in 计划:
+                if 是目录项:
                     _确保目录(落点)
                     continue
                 _确保目录(os.path.dirname(落点))
@@ -641,8 +674,10 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
                 "核语言_允许无校验包=1。"
                 % 包名
             )
-        if 校验 and 版本 and 版本 != 可用版本:
+        if 版本 and 版本 != 可用版本:
             # 指定了别的版本，但索引里只有这一个 —— 说清楚，不瞎猜。
+            # 不能只在有「校验」时才检查：本地下载地址或无校验包会跳过
+            # 这段校验，以前会把 `--版本 9` 静默装成可用版本，记录里却写着 9。
             #
             # 这里以前有一段死代码：`if str(校验).startswith("sha256:")` 里
             # 去算一个**根本不存在**的文件的摘要（占位符忘了删），
@@ -920,9 +955,14 @@ def 库目录里的包():
     名字们 = []
     for 名 in os.listdir(目录):
         全 = os.path.join(目录, 名)
-        if os.path.isdir(全) and 名 != "__pycache__":
-            名字们.append(名)
-    return sorted(名字们)
+        if os.path.isdir(全):
+            if 名 != "__pycache__":
+                名字们.append(名)
+        elif 名.lower().endswith(".xht") and os.path.isfile(全):
+            # 0.2 时期的单文件包 `库/工具.xht` 也是装着：卸载和依赖状态
+            # 都认它，这里不认的话「包列表」会把它报成孤儿/缺失。
+            名字们.append(名[:-4])
+    return sorted(set(名字们))
 
 
 # ---------------------------------------------------------------------------

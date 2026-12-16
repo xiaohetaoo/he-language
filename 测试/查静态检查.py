@@ -194,6 +194,40 @@ print("== 九、match 捕获模式是定义（不是「未定义」）==")
 检(any("点" in str(p) for p in 问), "`点(x=0)` 里的 点 仍按未定义报",
    "；".join(str(p) for p in 问))
 
+print("== 十、字符串里的「核定义」不算签名 ==")
+# _跨行签名参数 以前直接扫原始源码，三引号字符串里恰好写着「核定义 假(…」
+# 会把里面的名字当成真的参数定义，掩盖后面的真·未定义。
+问 = 查('"""\n核定义 假(\n    丙,\n):\n"""\n核说(丙)\n', "串内假签名")
+检(any("丙" in str(p) and "未定义" in str(p) for p in 问),
+   "字符串里的假签名不产生定义（丙 仍是未定义）",
+   "；".join(str(p) for p in 问))
+
+print("== 十一、核查错 有提示但另有文件读不到时不能报成功 ==")
+# 以前「总数>0 但没有错误级」时直接 return 0，读不到的文件被忽略了。
+import subprocess as _subprocess
+import tempfile as _tempfile
+import shutil as _shutil
+
+with _tempfile.TemporaryDirectory(prefix="核查错退出码_") as _目录:
+    _提示文件 = os.path.join(_目录, "提示.xht")
+    with open(_提示文件, "w", encoding="utf-8") as _f:
+        _f.write("甲 = 1\n核说(\"x\")\n")
+    _环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
+    _命令 = [sys.executable, os.path.join(根目录, "核.py"), "查错"]
+    _p = _subprocess.run(
+        _命令 + [_提示文件, os.path.join(_目录, "没有.xht")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=_环境, timeout=120)
+    检(_p.returncode == 2,
+       "有提示 + 另一个文件读不到 → 退出码 2（实际 %d）" % _p.returncode,
+       _p.stdout + _p.stderr)
+    _p2 = _subprocess.run(
+        _命令 + [_提示文件], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", env=_环境, timeout=120)
+    检(_p2.returncode == 0,
+       "只有提示（无错误、无缺失）仍是成功（实际 %d）" % _p2.returncode,
+       _p2.stdout + _p2.stderr)
+
 print()
 print("=" * 62)
 if 失败:

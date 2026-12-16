@@ -695,6 +695,27 @@ w.应用设置(保存=False)
    "应用设置后大纲也同步按新制表宽重排")
 w.设制表宽(原制表)
 
+# 编辑会重建大纲树，但用户手动折叠的分支不能被 expandAll 重新撑开
+_旧文 = 编.取文本()
+编.置文本("核类 盒：\n    核定义 父()：\n        核定义 子()：\n            核通过\n")
+w._刷新大纲()
+_盒 = w.大纲.topLevelItem(0)
+_父 = _盒.child(0) if _盒.childCount() else None
+检(_盒.isExpanded() and _父 is not None and _父.isExpanded(),
+   "大纲初次生成时全部展开")
+if _父 is not None:
+    _父.setExpanded(False)
+    w._刷新大纲()
+    _盒 = w.大纲.topLevelItem(0)
+    _父 = _盒.child(0) if _盒.childCount() else None
+    检(_盒.isExpanded() and _父 is not None and not _父.isExpanded(),
+       "重建大纲保留子分支的折叠状态")
+    _盒.setExpanded(False)
+    w._刷新大纲()
+    检(not w.大纲.topLevelItem(0).isExpanded(), "重建大纲保留顶层折叠状态")
+编.置文本(_旧文)
+w._刷新大纲()
+
 print("=== 七、标签拖动重排 ===")
 检(w.标签栏.isMovable(), "标签栏开启可拖动重排")
 排序 = w.标签栏.count()

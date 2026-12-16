@@ -73,10 +73,16 @@ print("== 三、状态栏把行尾说出来 ==")
    "LF 文档状态栏显示 LF（实际 %r）" % 窗.状态右.text())
 
 print("== 四、外部改成 CRLF 后重新加载，行尾跟着更新 ==")
+# 先让当前文档处于已改状态：窗口标题带 ●；重新加载把已改清掉后
+# 标题里的 ● 也必须跟着消失（以前只有 已改=True 才刷标题）。
+编2.置文本('核说("未保存的改动")\n', 标记已改=True)
+检("●" in 窗.windowTitle(), "已改文档窗口标题带 ●（实际 %r）" % 窗.windowTitle())
 with open(q, "wb") as f:
     f.write('核说("戊")\r\n'.encode("utf-8"))
 窗._重新加载(编2, q)
 检(getattr(编2, "行尾", None) == "\r\n", "重新加载后认出新行尾")
+检("●" not in 窗.windowTitle(),
+   "重新加载后窗口标题的 ● 已消失（实际 %r）" % 窗.windowTitle())
 
 print("== 五、GBK + CRLF 一起保住 ==")
 r = os.path.join(目录, "丙.xht")

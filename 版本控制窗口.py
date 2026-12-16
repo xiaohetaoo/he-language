@@ -553,6 +553,9 @@ class 版本控制窗口(QDialog):
         self._差异代 += 1
         self._状态取消.set()
         self._差异取消.set()
+        延时 = getattr(self, "_看延时", None)
+        if 延时 is not None:
+            延时.stop()
         self._差异中 = False
         self._差异飞行代 = None
         super().closeEvent(事件)
