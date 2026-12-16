@@ -327,6 +327,30 @@ with open(_已有文件, encoding="utf-8") as _f:
 检(_原样 == "原有内容" and not os.path.exists(os.path.join(_非空目标, "新文件.xht")),
    "拒绝解包没有改动目标目录里已有的文件")
 
+# 目标目录本身是链接/目录联接时也要拒绝（不能顺着链接写到另一头）
+_链目标 = os.path.join(工作区, "解包链接目标")
+_链真身 = os.path.join(工作区, "解包链接真身")
+os.makedirs(_链目标); os.makedirs(_链真身)
+_原链判断 = 包管理器._是链接或联接
+
+
+def _认这个链接(p):
+    return (os.path.abspath(p) == os.path.abspath(_链目标)
+            or _原链判断(p))
+
+
+try:
+    包管理器._是链接或联接 = _认这个链接
+    try:
+        包管理器.解包(_覆盖包, _链目标)
+        检(False, "目标目录是链接时应该拒绝解包")
+    except ValueError as e:
+        检("链接" in str(e), "目标目录是链接时被拒绝：%s" % str(e)[:60])
+finally:
+    包管理器._是链接或联接 = _原链判断
+检(not os.listdir(_链目标) and not os.listdir(_链真身),
+   "拒绝链接目标解包没有把文件写到链接里或真身里")
+
 # 复制中途失败（磁盘满/中断）时，已经创建了一半的文件也要回滚删掉
 _中断目标 = os.path.join(工作区, "解包中断")
 _中断包 = os.path.join(工作区, "中断.zip")
