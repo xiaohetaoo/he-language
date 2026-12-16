@@ -473,7 +473,11 @@ class 设置对话框(QDialog):
         任务.start(30)
 
     def _落实字号(self):
+        任务 = getattr(self, "_字号任务", None)
+        if 任务 is not None:
+            任务.stop()
         值 = getattr(self, "_待应用字号", None)
+        self._待应用字号 = None
         if 值 is not None:
             self.主窗.设字号(值)
 

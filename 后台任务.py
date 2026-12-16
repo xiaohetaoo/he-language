@@ -52,16 +52,18 @@ class 函数任务(QRunnable):
         self._取消 = 取消
         self.setAutoDelete(True)
 
-    def _发(self, 信号, *值):
+    def _发(self, 信号名, *值):
         try:
-            信号.emit(*值)
-        except RuntimeError:
+            # 取出信号属性这个动作本身也可能遇到 C++ 对象已销毁：
+            # 池/窗口先关掉、后台 runnable 还在收尾时，self._信号 已经是空壳。
+            getattr(self._信号, 信号名).emit(*值)
+        except (RuntimeError, AttributeError):
             # 接收方窗口已经销毁，Qt 的 C++ 对象没了。
             pass
 
     def run(self):
         if _已取消(self._取消):
-            self._发(self._信号.取消, self._任务号)
+            self._发("取消", self._任务号)
             return
         try:
             结果 = self._函数()
@@ -69,11 +71,11 @@ class 函数任务(QRunnable):
             # 扫描跑到一半被新查询/关窗作废时，函数会抛异常退出；这时任务
             # 已经作废，不能再把空异常文本当「失败」回调给界面。
             if _已取消(self._取消):
-                self._发(self._信号.取消, self._任务号)
+                self._发("取消", self._任务号)
             else:
-                self._发(self._信号.失败, self._任务号, str(e))
+                self._发("失败", self._任务号, str(e))
         else:
-            self._发(self._信号.完成, self._任务号, 结果)
+            self._发("完成", self._任务号, 结果)
 
 
 class 后台池(QObject):

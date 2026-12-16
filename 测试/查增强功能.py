@@ -386,12 +386,16 @@ with open(os.path.join(项目录, "二进制.xht"), "wb") as f:
     f.write(b"abc\x00def")
 with open(os.path.join(项目录, "build", "注释.xht"), "w", encoding="utf-8") as f:
     f.write("苹果 在隐藏目录里\n")
+with open(os.path.join(项目录, "_私有.xht"), "w", encoding="utf-8") as f:
+    f.write("苹果 在隐藏文件里\n")
 
 命中, 跳过, 总数, 截了 = 项目查找窗口.扫描项目(项目录, "苹果")
 相对们 = [h[1] for h in 命中]
 检(总数 == 2 and len(命中) == 2 and not 截了, "默认找到 2 处（好.xht、说明.md）")
 检("好.xht" in 相对们 and "说明.md" in 相对们, "结果覆盖 .xht 与 .md")
 检(not any("注释.xht" in r for r in 相对们), "build 目录不进项目内查找")
+检(not any("_私有.xht" in r for r in 相对们),
+   "下划线开头的隐藏文件与快速打开同口径，不进项目内查找")
 检(len(跳过) == 2 and any("坏编码.xht" in s for s in 跳过)
    and any("二进制.xht" in s for s in 跳过),
    "读不了的坏编码与含 NUL 的二进制都列入跳过", str(跳过))

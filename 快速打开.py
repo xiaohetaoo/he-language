@@ -219,11 +219,23 @@ class 快速打开(QDialog):
         QApplication.processEvents()
         return not self._扫描中
 
-    def closeEvent(self, 事件):
+    def _停扫描(self):
         self._扫描代 += 1
         self._扫描中 = False
         self._取消.set()
         self._过滤定时.stop()
+
+    def reject(self):
+        """Esc 关掉时 QDialog 只隐藏、不触发 closeEvent。
+
+        不补这一步的话，大项目里刚打开就按 Esc，后台线程仍会把整个项目
+        扫完，对话框却已经被调用方 deleteLater，白占 CPU/磁盘。
+        """
+        self._停扫描()
+        super().reject()
+
+    def closeEvent(self, 事件):
+        self._停扫描()
         super().closeEvent(事件)
 
     def _安排过滤(self, 词):

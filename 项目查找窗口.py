@@ -84,7 +84,7 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
         for 名 in 文件:
             if _该停(取消):
                 raise 扫描已取消()
-            if 名 in 界面核心.项目隐藏项 or 名.startswith("."):
+            if 界面核心.是隐藏文件(名):
                 continue
             if not 名.lower().endswith(界面核心.可打开后缀):
                 continue

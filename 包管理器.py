@@ -851,18 +851,21 @@ def _装依赖(包名, 索引文件, 已装=None, 深度=0):
     if not isinstance(依赖, list):
         return ""
     记录 = 读记录()
+    在库 = set(库目录里的包())
     行们 = []
     for 依赖名 in 依赖:
         if not isinstance(依赖名, str):
             continue
         if 依赖名 in 已装:
             continue
-        if 依赖名 in 记录:
+        if 依赖名 in 在库:
+            # 库里真的有这个依赖才算到位 —— 只看已装记录的话，
+            # 目录被删了/手动了记录，安装时会跳过它，装完仍缺依赖。
             # 已经装过了 —— 也要在说明里提一句，
             # 否则用户装完看到一句「已装好」，不知道依赖其实也到位了。
             行们.append("  依赖「%s」之前就装好了（%s）"
                         % (依赖名, 记录[依赖名].get("版本", "")
-                           if isinstance(记录[依赖名], dict) else ""))
+                           if isinstance(记录.get(依赖名), dict) else "版本不明"))
             continue
         好, 说明 = _装(依赖名, None, None, 索引文件, False)
         if 好:
@@ -952,8 +955,12 @@ def 库目录里的包():
     目录 = 库目录()
     if not os.path.isdir(目录):
         return []
+    try:
+        名单 = os.listdir(目录)
+    except OSError:
+        return []
     名字们 = []
-    for 名 in os.listdir(目录):
+    for 名 in 名单:
         全 = os.path.join(目录, 名)
         if os.path.isdir(全):
             if 名 != "__pycache__":
@@ -1184,13 +1191,19 @@ def 装依赖文件(目录=None, 索引文件=None):
         return True, "%s 里没有要装的包。" % 依赖声明.依赖文件名
 
     记录 = 读记录()
+    在库 = set(库目录里的包())
     行们 = []
     失败 = []
     for 包名, 版本 in 条目们:
         已装版本 = ""
         if 包名 in 记录 and isinstance(记录[包名], dict):
             已装版本 = str(记录[包名].get("版本", ""))
-        if 版本 and 已装版本 and 依赖声明.比较版本(已装版本, 版本) >= 0:
+        if 包名 not in 在库:
+            # 记录写着版本、目录却不在（被手工删了或库被清过）时不能跳过，
+            # 否则反复提示「已经是 1.0.0，跳过」，一运行却找不到包。
+            if 版本:
+                已装版本 = ""
+        if 包名 in 在库 and 版本 and 已装版本 and 依赖声明.比较版本(已装版本, 版本) >= 0:
             行们.append("  %s 已经是 %s，跳过" % (包名, 已装版本))
             continue
         好, 说明 = 装(包名, 版本=版本 or None, 索引文件=索引文件)
@@ -1228,11 +1241,16 @@ def 依赖状态(目录=None, 索引文件=None):
         已装版本 = ""
         if 包名 in 记录 and isinstance(记录[包名], dict):
             已装版本 = str(记录[包名].get("版本", ""))
+        if 包名 not in 在库:
+            # 只有记录、库里没包：实际没装（记录可能是删目录后留下的）。
+            if 已装版本 and 版本 and 依赖声明.比较版本(已装版本, 版本) < 0:
+                缺.append("%s（要 %s，记录 %s，但库里找不到）" % (包名, 版本, 已装版本))
+            else:
+                缺.append(包名)
+            continue
         if not 已装版本:
-            if 包名 in 在库:
-                # 目录在、版本不明：算装上了，但版本对不对没法判断
-                continue
-            缺.append(包名)
-        elif 版本 and 依赖声明.比较版本(已装版本, 版本) < 0:
+            # 目录/单文件在、版本不明：算装上了，但版本对不对没法判断
+            continue
+        if 版本 and 依赖声明.比较版本(已装版本, 版本) < 0:
             缺.append("%s（要 %s，现在 %s）" % (包名, 版本, 已装版本))
     return 条目们, 缺

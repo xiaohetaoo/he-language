@@ -494,18 +494,21 @@ class 版本控制窗口(QDialog):
         文档 = self.差异.document()
         块 = 文档.firstBlock()
         选择 = []
+        在头 = True
         while 块.isValid():
             文本 = 块.text()
             底 = 字 = None
-            # 文件头/hunk 头必须带空格：`+++`/`---` 后面紧跟内容时，
-            # 那是「内容本身以 ++/-- 开头」的增删行（例如删掉一行 `--flag`，
-            # diff 里显示为 `---flag`），不能误染成文件头颜色。
-            if (
-                文本.startswith("+++ ")
-                or 文本.startswith("--- ")
-                or 文本.startswith("@@")
+            # 文件头只可能出现在第一个 hunk 之前；进入 hunk 以后，
+            # `+++ foo` 可能是「新增的一行内容以 `++ ` 开头」，`--- foo`
+            # 同理。只看前缀带空格仍会误染，改为进 hunk 后一律按增删行处理。
+            if 文本.startswith("@@"):
+                # hunk 头：用强调色，不给底色（它不是增删内容）
+                字 = 头字
+                在头 = False
+            elif 在头 and (
+                文本.startswith("+++ ") or 文本.startswith("--- ")
             ):
-                # 文件头与 hunk 头：用强调色，不给底色（它们不是增删内容）
+                # 文件头（第一个 @@ 之前）：同样只给强调色
                 字 = 头字
             elif 文本.startswith("+"):
                 底, 字 = 增底, 增字
@@ -548,7 +551,7 @@ class 版本控制窗口(QDialog):
         except Exception as e:  # noqa: BLE001
             self.主窗.状态("打不开目录：%s" % e)
 
-    def closeEvent(self, 事件):
+    def _停后台(self):
         self._状态代 += 1
         self._差异代 += 1
         self._状态取消.set()
@@ -558,4 +561,23 @@ class 版本控制窗口(QDialog):
             延时.stop()
         self._差异中 = False
         self._差异飞行代 = None
-        super().closeEvent(事件)
+
+    def closeEvent(self, 事件):
+        self._停后台()
+        self._关闭中 = True
+        try:
+            super().closeEvent(事件)
+        finally:
+            self._关闭中 = False
+
+    def reject(self):
+        """Esc / 关闭按钮都会走这里。
+
+        QDialog 默认 reject() 只把窗口隐藏，不触发 closeEvent；以前按 Esc
+        既不取消在途的 git 查询，也不回收窗口（主窗还按 WA_DeleteOnClose
+        等它自删）。这里补上和 closeEvent 相同的收尾。
+        """
+        self._停后台()
+        super().reject()
+        if not getattr(self, "_关闭中", False):
+            self.deleteLater()

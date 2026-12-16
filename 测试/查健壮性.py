@@ -367,6 +367,18 @@ with open(os.path.join(_项目, "build_v001", "内部.xht"), "w", encoding="utf-
 框.deleteLater()
 应用.processEvents()
 
+# Esc / reject() 不触发 closeEvent，也要取消后台扫描并停掉过滤定时器
+框2 = 快速打开.快速打开(窗)
+框2.show()
+框2.输入框.setText("甲")
+应用.processEvents()
+检(框2._过滤定时.isActive(), "reject 前过滤定时器处于运行态")
+框2.reject()
+检(not 框2._过滤定时.isActive() and 框2._取消.is_set(),
+   "reject() 关闭同样停过滤定时器并取消后台扫描")
+框2.deleteLater()
+应用.processEvents()
+
 print("== 十二、「打开」对话框的过滤器与可打开后缀一致 ==")
 # 项目树双击/拖放/快速打开都按 可打开后缀 放行，对话框却曾写死 *.xht ——
 # 用户在「打开」框里看不到 说明.md、核.py，只能切「所有文件」。

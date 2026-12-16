@@ -886,6 +886,29 @@ finally:
         os.environ["核语言_库目录"] = _旧库
     shutil.rmtree(_临时配, ignore_errors=True)
 
+print()
+print("== 记录还在但包里目录没了：依赖状态/装依赖不能当已装 ==")
+_数学目录 = os.path.join(库目录, "数学工具")
+_旧记录 = dict(包管理器.读记录())
+_旧记录["数学工具"] = {"版本": "1.0.0", "简介": "测试"}
+包管理器.写记录(_旧记录)
+if os.path.isdir(_数学目录):
+    shutil.rmtree(_数学目录)
+_依赖项目 = tempfile.mkdtemp(prefix="核依赖项目_", dir=工作区)
+with open(os.path.join(_依赖项目, 依赖声明.依赖文件名), "w",
+          encoding="utf-8", newline="\n") as _f:
+    _f.write("数学工具 1.0.0\n")
+_条目, _缺 = 包管理器.依赖状态(_依赖项目, 索引文件=索引文件)
+检(any("数学工具" in x for x in _缺),
+   "目录被删后依赖状态报缺（记录里还写着 1.0.0）：%r" % (_缺,))
+_好, _说明 = 包管理器.装依赖文件(_依赖项目, 索引文件=索引文件)
+检(_好 and os.path.isdir(_数学目录),
+   "装依赖文件不能因为旧记录跳过，要真的装回来（%s）" % _说明.split("\n")[0])
+shutil.rmtree(_数学目录, ignore_errors=True)
+_好, _说明 = 包管理器.装("几何工具", 索引文件=索引文件, 装依赖=True)
+检(_好 and os.path.isdir(_数学目录),
+   "顺带装依赖时记录在但目录没了也要补装（%s）" % _说明.split("\n")[0])
+
 shutil.rmtree(库目录, ignore_errors=True)
 shutil.rmtree(工作区, ignore_errors=True)
 shutil.rmtree(别目录, ignore_errors=True)

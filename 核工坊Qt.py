@@ -2179,9 +2179,10 @@ class 主窗(QMainWindow):
             # 得手动右键「刷新」才出现。
             try:
                 项 = self.项目目录 or ""
-                if 项 and os.path.isdir(项) and (
-                    os.path.commonpath([os.path.abspath(路径), os.path.abspath(项)])
-                    == os.path.abspath(项)
+                规范项 = self._规范路径(项) if 项 else None
+                规范路径 = self._规范路径(路径)
+                if 项 and 规范项 and 规范路径 and os.path.isdir(项) and (
+                    os.path.commonpath([规范路径, 规范项]) == 规范项
                 ):
                     self.装载项目树(项, 记住=False)
             except (ValueError, OSError, AttributeError):
