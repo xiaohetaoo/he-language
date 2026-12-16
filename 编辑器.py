@@ -70,16 +70,23 @@ class 高亮器(QSyntaxHighlighter):
         # 注意：这里不把「核核」算进关键字 —— 它是注释引导词，
         # 由 _标注释 单独染色。混进关键字表会被关键字规则先染一遍，
         # 与注释色打架（而且判定口径还不一样）。
-        关键字 = sorted(set(内核.关键词表), key=len, reverse=True)
+        关键字 = sorted(
+            set(内核.关键词表) | set(getattr(内核, "英文关键词", ())),
+            key=len, reverse=True,
+        )
         内置 = sorted(
-            set(内核.函数表) | set(内核.方法表), key=len, reverse=True
+            set(内核.函数表) | set(内核.方法表)
+            | set(getattr(内核, "英文内置", ())),
+            key=len, reverse=True,
         )
         # 标准库词汇：模块表（核数学库 / 核随机库 …）与库成员表（核正弦 …）。
         # 0.1.9 加进来之后再没进过任何词集，于是 `核导入 核数学库`、
         # `核数学库.核正弦(1)` 里那些名字全是**无色**，而同一行的 `核说`
-        # 有内置色 —— 用户看着像是自己写错了。
+        # 有内置色 —— 用户看着像是自己写错了。中英文名都收进来。
         库名 = sorted(
-            set(内核.模块表) | set(内核.库成员表), key=len, reverse=True
+            set(内核.模块表) | set(内核.库成员表)
+            | set(内核.模块表.values()) | set(内核.库成员表.values()),
+            key=len, reverse=True,
         )
         # 异常类型名用独立的「异常名」色，但**不进正则规则** ——
         # 它的口径必须与翻译器（翻译标识符 + _在异常位置）一致：
@@ -134,10 +141,12 @@ class 高亮器(QSyntaxHighlighter):
             (带边界(库名), 格式(主题色["库名"])),
             (r"(?<=核定义\s)[^\s(（:：]+", 格式(主题色["函数名"], 粗体=True)),
             (r"(?<=核类\s)[^\s(（:：]+", 格式(主题色["函数名"], 粗体=True)),
+            (r"(?<=def\s)[^\s(（:：]+", 格式(主题色["函数名"], 粗体=True)),
+            (r"(?<=class\s)[^\s(（:：]+", 格式(主题色["函数名"], 粗体=True)),
         ]
 
-    #: 异常类型的引导词。与 核.py 的 _在异常位置 用同一对词，改一边要改两边。
-    引导词集 = ("核异常", "核抛出")
+    #: 异常类型的引导词。与 核.py 的 _在异常位置 用同一组词，改一边要改两边。
+    引导词集 = ("核异常", "核抛出", "except", "raise")
 
     def _标异常名(self, 文本, 在串里, 在注释里):
         """只给「核异常 / 核抛出」后面那一个（或括号里那几个）名字染异常色。
@@ -214,6 +223,81 @@ class 高亮器(QSyntaxHighlighter):
                 break
         return 区间
 
+    def _异常括号后续状态(self, 文本, 在串里, 在注释里, 续):
+        """返回行末异常元组括号深度：>0 表示下一行仍在 `except (` 里。"""
+        深 = 1 if 续 else 0
+        已寻 = 续
+        i = 0
+        n = len(文本)
+        while i < n:
+            if 在串里(i):
+                i += 1
+                continue
+            if not 已寻:
+                if 在注释里(i):
+                    break
+                命中 = None
+                for 引导 in ("核异常", "except"):
+                    if (文本.startswith(引导, i)
+                            and 核.词左界(文本, i)
+                            and 核.词右界(文本, i + len(引导))):
+                        命中 = i + len(引导)
+                        break
+                if 命中 is not None:
+                    k = 命中
+                    while k < n and 文本[k] in " \t":
+                        k += 1
+                    if k < n and 核.规范化单字(文本[k]) == "(":
+                        已寻 = True
+                        深 = 1
+                        i = k + 1
+                        continue
+                i += 1
+                continue
+            if 在注释里(i):
+                break
+            c = 核.规范化单字(文本[i])
+            if c == "(":
+                深 += 1
+            elif c == ")":
+                深 -= 1
+                if 深 <= 0:
+                    return 0
+            i += 1
+        return 深 if 已寻 else 0
+
+    def _标异常续行(self, 文本, 在串里, 在注释里):
+        """给跨行 `except (` 续行里的异常类型名染色（到右括号为止）。"""
+        深 = 1
+        i = 0
+        n = len(文本)
+        while i < n and 深 > 0:
+            if 在串里(i):
+                i += 1
+                continue
+            if 在注释里(i):
+                break
+            c = 核.规范化单字(文本[i])
+            if c == "(":
+                深 += 1
+                i += 1
+                continue
+            if c == ")":
+                深 -= 1
+                i += 1
+                continue
+            if 文本[i] == "_" or 文本[i].isalnum() or 文本[i].isidentifier():
+                j = i
+                while j < n and (
+                    文本[j] == "_" or 文本[j].isalnum() or 文本[j].isidentifier()
+                ):
+                    j += 1
+                if 深 > 0:
+                    self.setFormat(i, j - i, self.异常名格式)
+                i = j
+                continue
+            i += 1
+
     def _标注释(self, 文本, 格式, 注释起):
         """把注释放到行尾染成注释色。
 
@@ -238,6 +322,7 @@ class 高亮器(QSyntaxHighlighter):
         # 开引号是中文（反斜杠按字面处理、收尾三连按连续引号尾部对齐）。
         上态 = self.previousBlockState()
         起始引号 = None
+        异常续 = (上态 == 5)
         if 上态 == 1:
             起始引号 = "'''"
         elif 上态 == 2:
@@ -248,15 +333,14 @@ class 高亮器(QSyntaxHighlighter):
             起始引号 = "“““"
 
         串区, 注释起, 未闭合 = 核.扫描行(文本, 起始引号)
+        串状态 = 0
         if 未闭合 and len(未闭合) == 3:
             基 = 核.规范化单字(未闭合[0])
             中文 = 未闭合[0] in 核.引号别名
             if 基 == "'":
-                self.setCurrentBlockState(3 if 中文 else 1)
+                串状态 = 3 if 中文 else 1
             else:
-                self.setCurrentBlockState(4 if 中文 else 2)
-        else:
-            self.setCurrentBlockState(0)
+                串状态 = 4 if 中文 else 2
         if 注释起 is not None and 注释起 < 0:
             注释起 = None
 
@@ -278,10 +362,21 @@ class 高亮器(QSyntaxHighlighter):
                 self.setFormat(起, m.end() - 起, 格式)
         # 异常名单独扫一遍（不走正则）—— 口径必须与翻译器对齐，见 _标异常名。
         self._标异常名(文本, 在串里, 在注释里)
+        if 异常续:
+            self._标异常续行(文本, 在串里, 在注释里)
         # 注释与字符串最后染：它们是最高优先级，任何规则都不该盖到头上。
         self._标注释(文本, self.注释格式, 注释起 if 注释起 is not None else -1)
         for 起, 止 in 串区:
             self.setFormat(起, 止 - 起, self.字符串格式)
+
+        # 块状态：字符串状态优先；否则记住是否还在跨行异常元组括号里。
+        异常深 = self._异常括号后续状态(文本, 在串里, 在注释里, 异常续)
+        if 串状态:
+            self.setCurrentBlockState(串状态)
+        elif 异常深 > 0:
+            self.setCurrentBlockState(5)
+        else:
+            self.setCurrentBlockState(0)
 
 
 # ---------------------------------------------------------------------------

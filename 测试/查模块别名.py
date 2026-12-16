@@ -159,6 +159,12 @@ print("--- 三、英文名仍可用 ---")
 出, 错 = 跑源码("import re\n核说(核长度(re.findall('a', 'banana')))")
 检(not 错 and 出.strip() == "3", "直接 import re 也行（用户退路）",
    "实际 %r 错误 %r" % (出.strip(), 错))
+出, 错 = 跑源码("import 核数学库\n核说(核数学库.核正弦(0))")
+检(not 错 and 出.strip() == "0.0", "英文 import 混写中文模块名与成员名",
+   "实际 %r 错误 %r" % (出.strip(), 错))
+出, 错 = 跑源码("from 核数学库 import 核余弦\n核说(核余弦(0))")
+检(not 错 and 出.strip() == "1.0", "英文 from/import 混写中文模块名与成员名",
+   "实际 %r 错误 %r" % (出.strip(), 错))
 
 print("--- 四、别名唯一，不撞关键字 / 内置名 ---")
 中文名们 = list(核.模块表.keys())

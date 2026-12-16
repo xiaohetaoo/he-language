@@ -303,6 +303,48 @@ print("== 十三、普通代码区的全角标点与转译器同口径 ==")
 检(not 问, "全角缩进块里的赋值也能认出 甲 已定义",
    "；".join(str(p) for p in 问))
 
+print("== 十四、中英文关键字混写不产生假警报 ==")
+_混写源 = (
+    "def 加(甲, 乙=1):\n"
+    "    return 甲 + 乙\n"
+    "\n"
+    "class 盒子:\n"
+    "    def 核取(self, 甲):\n"
+    "        return 甲\n"
+    "\n"
+    "for 甲, 乙 in [(1, 2)]:\n"
+    "    print(甲, 乙)\n"
+    "\n"
+    "with open('x') as 核正弦:\n"
+    "    pass\n"
+    "\n"
+    "try:\n"
+    "    1 / 0\n"
+    "except 零除错误 as 错误:\n"
+    "    print(错误, 核正弦)\n"
+    "\n"
+    "f = lambda 甲: 甲 + 1\n"
+    "print(f(1), 加(1), 盒子().核取(2))\n"
+)
+问 = 查(_混写源, "英文 def/class/for/with/except/lambda")
+检(not 问, "英文 def/class/for/with/except/lambda 与中文名字混写不误报",
+   "；".join(str(p) for p in 问))
+
+问 = 查("from 核数学库 import 核正弦 as 正弦别名, 核余弦\n"
+       "import 核随机库 as 随机\n"
+       "核说(正弦别名(0), 核余弦(0), 随机)\n", "英文 from/import 中文模块")
+检(not 问, "英文 from/import 后接中文模块与成员不误报",
+   "；".join(str(p) for p in 问))
+
+问 = 查("def f(\n    甲,\n    乙=1,\n):\n    return 甲\nprint(f(1))\n",
+       "英文多行签名默认参数")
+检(not 问, "英文多行 def 的默认参数不误报未使用",
+   "；".join(str(p) for p in 问))
+问 = 查("核定义 f(\n    甲,\n    乙=1,\n):\n    核返回 甲\n核说(f(1))\n",
+       "中文多行签名默认参数")
+检(not 问, "中文多行定义的默认参数也不误报未使用",
+   "；".join(str(p) for p in 问))
+
 print()
 print("=" * 62)
 if 失败:

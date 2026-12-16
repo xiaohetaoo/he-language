@@ -162,7 +162,8 @@ def 收集定义(源码):
             # **解包优先于赋值**：`甲, 乙 = 1, 2` 会被「普通赋值」和
             # 「元组解包」两条正则**同时命中**，后者才是真实性质。
             # 只用一个解包值太常见，报了就是噪音。
-            if 旧 is None or 旧 == 性质_其他 or 性质 == 性质_解包:
+            if (旧 is None or 旧 == 性质_其他
+                    or 性质 in (性质_解包, 性质_参数)):
                 定义.性质[名] = 性质
 
     # 跨行字符串（三引号）的状态要一行一行带下去：中间行整行都是字符串，
@@ -176,18 +177,21 @@ def 收集定义(源码):
             continue
         干净行们.append(干净)
 
-        # 核定义 名(参数1, 参数2) / 核类 名
+        # 核定义 名(参数1, 参数2) / 核类 名／英文 def / class（中英文混写）
         for m in re.finditer(
-                r"(?:^|[\s（(])核(?:定义|类)\s+([^\s:：（(]+)\s*[（(]?",
+                r"(?:^|[\s（(])(?:核(?:定义|类)|def|class)\s+([^\s:：（(]+)\s*[（(]?",
                 干净):
             记(m.group(1), 号, 性质_函数)
-        # 核定义 名（无括号）
-        for m in re.finditer(r"(?:^|[\s（(])核(?:定义|类)\s+([^\s:：（(]+)\s*$",
-                             干净):
+        # 核定义 名（无括号）／英文 def / class 无括号
+        for m in re.finditer(
+                r"(?:^|[\s（(])(?:核(?:定义|类)|def|class)\s+([^\s:：（(]+)\s*$",
+                干净):
             记(m.group(1), 号, 性质_函数)
 
-        # 函数参数：`核定义 f(甲, 乙=1, *丙, **丁)`
-        for m in re.finditer(r"核定义\s+[^\s（(]*\s*[（(]([^）)]*)[）)]", 干净):
+        # 函数参数：`核定义 f(甲, 乙=1, *丙, **丁)` / `def f(甲, 乙)`
+        for m in re.finditer(
+                r"(?:^|[\s（(])(?:核定义|def)\s+[^\s（(]*\s*[（(]([^）)]*)[）)]",
+                干净):
             for 段 in m.group(1).split(","):
                 段 = 段.strip()
                 段 = 段.split("=")[0].split(":")[0].strip()
@@ -224,6 +228,37 @@ def 收集定义(源码):
                     段 = 段.split()[0] if 段.split() else ""
                 if 段 and 段.isidentifier():
                     记(段, 号, 性质_导入)
+
+        # 英文 from ... import / import（与中文导入同一口径）：
+        # 模块名和原名也要记，否则 `收集使用` 会把 import 行里的名字报未定义。
+        _英从 = re.search(
+            r"(?:^|[;\s])from\s+([^\s,，]+)\s+import\s+(.+)$", 干净)
+        if _英从:
+            _模 = _英从.group(1).split(".")[0]
+            if _模 and _模.isidentifier():
+                记(_模, 号, 性质_导入)
+            for 段 in re.split(r"[,，]", _英从.group(2).strip().strip("()（）")):
+                段 = 段.strip()
+                if not 段 or 段 == "*":
+                    continue
+                名们 = []
+                for 部 in re.split(r"\bas\b|核作为", 段):
+                    for 词 in 部.split():
+                        if 词.isidentifier():
+                            名们.append(词)
+                for 名 in 名们:
+                    记(名, 号, 性质_导入)
+        else:
+            for m in re.finditer(r"(?:^|[;\s])import\s+([^\n]+)$", 干净):
+                for 段 in re.split(r"[,，]", m.group(1)):
+                    段 = 段.strip().strip("()（）")
+                    if not 段:
+                        continue
+                    for 部序, 部 in enumerate(re.split(r"\bas\b|核作为", 段)):
+                        for 词 in 部.split():
+                            名 = 词.split(".")[0] if 部序 == 0 else 词
+                            if 名.isidentifier():
+                                记(名, 号, 性质_导入)
 
         # 函数签名里的 `参数=默认值` 不是「赋值」：
         # `核定义 f(甲: int = 1, 乙: str = "x")` 里，原来的「名 =」正则
@@ -307,6 +342,12 @@ def 收集定义(源码):
                 段 = 段.lstrip("*").strip()
                 if 段 and 段.isidentifier():
                     记(段, 号, 性质_循环)
+        # 英文 for 目标（含推导式）：`for 甲, 乙 in ...`
+        for m in re.finditer(r"(?:^|[^\w.])for\s+(.+?)\s+in\b", 干净):
+            for 段 in re.split(r"[,，]", m.group(1)):
+                段 = 段.strip().strip("()（）[]［］").strip().lstrip("*").strip()
+                if 段 and 段.isidentifier():
+                    记(段, 号, 性质_循环)
 
         # 海象 `(甲 := 3)` —— 左边的名字是**新绑定**。
         # 不认它的话 `核若 (甲 := 输入()) > 0:` 里 甲 用一次报一次。
@@ -346,12 +387,21 @@ def 收集定义(源码):
                     continue
                 记(名, 号, 性质_其他)
 
-        # 匿名函数参数：`核匿名 甲, 乙: 甲 + 乙`
-        for m in re.finditer(r"核匿名\s+([^:：]+)[:：]", 干净):
+        # 匿名函数参数：`核匿名 甲, 乙: 甲 + 乙` / `lambda 甲, 乙: …`
+        for m in re.finditer(r"(?<![\w.])(?:核匿名|lambda)\s+([^:：]+)[:：]", 干净):
             for 段 in re.split(r"[,，]", m.group(1)):
                 段 = 段.strip().split("=")[0].strip()
                 if 段 and 段.isidentifier():
                     记(段, 号, 性质_参数)
+
+        # global / nonlocal 声明中的名字不是「未定义」
+        for m in re.finditer(
+                r"(?:^|;)\s*(?:核全局|global|核非局部|nonlocal)\s+([^;\n]+)",
+                干净):
+            for 段 in re.split(r"[,，]", m.group(1)):
+                段 = 段.strip()
+                if 段 and 段.isidentifier():
+                    记(段, 号, 性质_其他)
 
         # except as：`核异常 ... 核作为 甲` / `except X as 甲`
         for m in re.finditer(
@@ -418,7 +468,8 @@ def _跨行签名参数(源码):
     """
     出 = {}
     for m in re.finditer(
-            r"(?m)^[ \t]*(?:核异步[ \t]+)?核定义[ \t]+[^\s（(\n]+[ \t]*[（(]",
+            r"(?m)^[ \t]*(?:(?:核异步|async)[ \t]+)?"
+            r"(?:核定义|def)[ \t]+[^\s（(\n]+[ \t]*[（(]",
             源码):
         起 = m.end()          # 参数表第一个字符
         深 = 1
@@ -1027,11 +1078,11 @@ def _是赋值左边(行集, 行, 列):
 
 
 def _在定义位置(行集, 行, 列):
-    """这个位置是不是在 `核定义 名` / `核类 名` 后面。"""
+    """这个位置是不是在 `核定义 名` / `核类 名` / `def 名` / `class 名` 后面。"""
     if 行 - 1 >= len(行集):
         return False
     文 = 行集[行 - 1][:列 - 1]
-    for 引导 in ("核定义", "核类"):
+    for 引导 in ("核定义", "核类", "def", "class"):
         位 = 文.rfind(引导)
         if 位 >= 0 and not 文[位 + len(引导):].strip():
             return True

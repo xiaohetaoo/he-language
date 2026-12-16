@@ -204,6 +204,37 @@ _译 = 译("核异步 核定义 跑(\n    核余弦,\n):\n    核返回 核余�
    and "print(cos(0))" in _译,
    "异步多行签名也开作用域、参数保留中文", "实际 %r" % _译)
 
+# 英文 `def` / `class` / `async def` 与中文关键字混写时，作用域和参数口径
+# 必须与 核定义 / 核类 / 核异步 核定义 完全一致。
+_译 = 译("核导入 核数学库\ndef 取值(核正弦):\n    return 核正弦 + 1\n"
+         "print(取值(核正弦=2))\nprint(核正弦(0))\n")
+检("def 取值(核正弦):" in _译 and "return 核正弦 + 1" in _译
+   and "print(取值(核正弦=2))" in _译,
+   "英文 def 参数与调用侧关键字实参保留中文", "实际 %r" % _译)
+检("print(sin(0))" in _译, "英文 def 的参数不污染模块级", "实际 %r" % _译)
+_译 = 译("import 核数学库\nclass 盒子:\n    核正弦 = 1\n    def 核取(self):\n"
+         "        return self.核正弦\nprint(核正弦)\nprint(盒子().核取())\n")
+检("class 盒子:" in _译 and "核正弦 = 1" in _译
+   and "return self.核正弦" in _译,
+   "英文 class 与 def 方法体的属性名保留中文", "实际 %r" % _译)
+检("print(sin)" in _译 and ".核取()" in _译,
+   "英文 class 的类体不漏到模块级、方法属性段不被译", "实际 %r" % _译)
+_译 = 译("核导入 核数学库\nasync def 跑(核余弦):\n    return 核余弦\n"
+         "print(跑(核余弦=2))\nprint(核余弦(0))\n")
+检("async def 跑(核余弦):" in _译 and "return 核余弦" in _译
+   and "print(跑(核余弦=2))" in _译 and "print(cos(0))" in _译,
+   "英文 async def 也是独立作用域、参数保留中文", "实际 %r" % _译)
+
+# global / 核全局 声明：赋值写在 f 里，但名字对整个模块可见。
+_译 = 译("def f():\n    global 核正弦\n    核正弦 = 1\n"
+         "def g():\n    return 核正弦\nprint(f(), g())\n")
+检("global 核正弦" in _译 and "return 核正弦" in _译 and "sin" not in _译,
+   "英文 global 声明在整个模块内保留中文", "实际 %r" % _译)
+_译 = 译("核定义 f():\n    核全局 核正弦\n    核正弦 = 1\n"
+         "核定义 g():\n    核返回 核正弦\n核说(f(), g())\n")
+检("global 核正弦" in _译 and "return 核正弦" in _译 and "sin" not in _译,
+   "中文 核全局 声明在整个模块内保留中文", "实际 %r" % _译)
+
 print("--- 作用域分析没有静默失效 ---")
 # 曾经踩过一次：`作用域分析.__init__` 的签名和一个调用对不上 → TypeError
 # → 被 `except Exception` 吞掉 → 作用域功能整个不生效，外部一点报错都没有。

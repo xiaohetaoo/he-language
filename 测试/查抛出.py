@@ -62,6 +62,8 @@ print("--- 并列抛出：拒绝 ---")
 该拒绝("显式中文括号并列", "核抛出（值错误，类型错误）\n")
 该拒绝("带消息的并列", "核抛出 值错误(\"甲\"), 类型错误(\"乙\")\n")
 该拒绝("缩进里的并列", "核定义 f():\n    核抛出 值错误, 类型错误\n")
+该拒绝("英文 raise 逗号并列", "raise 值错误, 类型错误\n")
+该拒绝("英文 raise 括号并列", "raise (值错误, 类型错误)\n")
 
 print("--- 单个抛出：必须照常通过 ---")
 检("raise ValueError" in 译("核抛出 值错误\n"), "单个异常")
@@ -74,6 +76,8 @@ print("--- 单个抛出：必须照常通过 ---")
 _译 = 译("核抛出 值错误(类型错误(1, 2))\n")
 检("raise ValueError(TypeError(1, 2))" in _译,
    "嵌套调用里的逗号不算并列", "实际 %r" % _译)
+检("raise ValueError(1, 2)" in 译("raise 值错误(1, 2)\n"),
+   "英文 raise 的调用传参不算并列")
 
 print("--- 核异常 A, B：必须照旧补括号 ---")
 _译 = 译("核试:\n    核说(1)\n核异常 值错误, 类型错误:\n    核说(2)\n")
@@ -88,6 +92,30 @@ _译 = 译("核试:\n    核说(1)\n核异常 (值错误, 类型错误):\n    �
 _译 = 译("核试:\n    核说(1)\n核异常 值错误, 类型错误 核作为 错:\n    核说(2)\n")
 检("except (ValueError, TypeError)" in _译 and "as" in _译,
    "核异常 A, B 核作为 错 的括号不把 核作为 包进去", "实际 %r" % _译)
+_译 = 译("核试:\n    核说(1)\n核异常 零除错误 as 值错误:\n    核说(值错误)\n")
+检("except ZeroDivisionError as 值错误:" in _译,
+   "核异常 … as 别名：英文 as 后的别名不译成异常类型", "实际 %r" % _译)
+_译 = 译("核试:\n    核说(1)\n核异常 (零除错误, 值错误) as 值错误:\n    核说(值错误)\n")
+检("except (ZeroDivisionError, ValueError) as 值错误:" in _译,
+   "核异常元组 … as 别名：英文 as 后的别名不译成异常类型", "实际 %r" % _译)
+_译 = 译("核试:\n    核说(1)\n核异常 值错误, 类型错误 as 错:\n    核说(错)\n")
+检("except (ValueError, TypeError) as 错:" in _译,
+   "核异常 A, B as 错：补括号不把英文 as 包进去", "实际 %r" % _译)
+_译 = 译("try:\n    1 / 0\nexcept 零除错误 as 值错误:\n    print(值错误)\n")
+检("except ZeroDivisionError as 值错误:" in _译,
+   "英文 except 后的中文异常名照译、as 别名保留中文", "实际 %r" % _译)
+_译 = 译("try:\n    1 / 0\nexcept 零除错误, 类型错误:\n    pass\n")
+检("except (ZeroDivisionError, TypeError):" in _译,
+   "英文 except 的无括号并列同样自动补括号", "实际 %r" % _译)
+_译 = 译("raise 值错误('坏了')\n")
+检("raise ValueError('坏了')" in _译,
+   "英文 raise 后的中文异常名照译", "实际 %r" % _译)
+_译 = 译("核试:\n    核说(1)\n核异常 (\n    零除错误,\n    值错误,\n) 核作为 错误:\n    核说(错误)\n")
+检("except (\n    ZeroDivisionError,\n    ValueError,\n) as 错误:" in _译,
+   "跨行异常元组里的中文异常名照译", "实际 %r" % _译)
+_译 = 译("try:\n    1 / 0\nexcept (\n    零除错误,\n    值错误,\n) as 错误:\n    print(错误)\n")
+检("except (\n    ZeroDivisionError,\n    ValueError,\n) as 错误:" in _译,
+   "英文 except 跨行异常元组里的中文异常名照译", "实际 %r" % _译)
 
 print("--- 不该误伤的地方 ---")
 检("核抛出" in 译("核说(\"核抛出 甲, 乙\")\n"), "字符串里的不算")
