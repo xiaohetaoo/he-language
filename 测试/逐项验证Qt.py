@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """逐项验证 Qt 版功能：菜单、快捷键、开关、对话框。"""
+from 测试工具 import 临时目录  # noqa: E402
 
 import os
 import shutil
@@ -69,7 +70,7 @@ def 主():
     w = m.主窗()
     w.show()
     应用.processEvents()
-    目录 = tempfile.mkdtemp()
+    目录 = 临时目录()
 
     print("[菜单结构]")
     查(w.顶行.菜单钮.text() == "☰", "主菜单入口存在")
@@ -175,7 +176,7 @@ def 主():
 # 内容区已经是新文件。实测三连确认（打开甲、打开乙都停在「未命名」）。
 # 快速打开 / 双击项目树 / 拖放全走这条路，所以修在 _显示文档 本身。
     import tempfile as _tf
-    _d = _tf.mkdtemp(prefix="核标签同步_")
+    _d = 临时目录(prefix="核标签同步_")
     _甲 = os.path.join(_d, "甲.xht")
     _乙 = os.path.join(_d, "乙.xht")
     for _p, _文 in ((_甲, "核说(1)" + chr(92) + "n"), (_乙, "核说(2)" + chr(92) + "n")):
@@ -876,7 +877,7 @@ def 主():
         # 这个 bug 的守门测试。
         import tempfile as _tf
 
-        _d = _tf.mkdtemp(prefix="核退出输出_")
+        _d = 临时目录(prefix="核退出输出_")
         _f = os.path.join(_d, "尾包.xht")
         with open(_f, "w", encoding="utf-8") as _h:
             _h.write(
@@ -1040,7 +1041,7 @@ def 主():
 
     # porcelain v1 的重命名写成 "旧名 -> 新名"。原样存下来的话，
     # 双击时会拿 目录/「旧名 -> 新名」去找文件，必然打不开。
-    目录仓 = tempfile.mkdtemp(prefix="核版本重命名_")
+    目录仓 = 临时目录(prefix="核版本重命名_")
     路径仓 = os.path.join(目录仓, "旧名.xht")
     with open(路径仓, "w", encoding="utf-8") as f:
         f.write('核说("改名前")\n')
@@ -1074,7 +1075,7 @@ def 主():
 
     print("[外部删除后保存不许静默重建]")
     # P1-4：文件被外部删掉 → Ctrl+S 以前直接在原路径重建，一声不响。
-    _外目录 = tempfile.mkdtemp(prefix="外部删除_", dir=目录)
+    _外目录 = 临时目录(prefix="外部删除_", dir=目录)
     _外路径 = os.path.join(_外目录, "删了.xht")
     with open(_外路径, "w", encoding="utf-8", newline="\n") as _f:
         _f.write("甲 = 1\n")

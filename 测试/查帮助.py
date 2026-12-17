@@ -14,7 +14,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊帮助_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊帮助_"))
 
 根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 根目录)
@@ -27,17 +28,15 @@ import 帮助窗口  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查帮助")
+
 问题 = []
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 print("== 一、版本排序（不能按字典序）==")
@@ -175,7 +174,7 @@ print("== 四之二、版本目录与 git tag 的名字口径一致 ==")
 # 回归：目录里的名字是 v0.3.7，git tag 以前被剥成 0.3.7，同一个版本
 # 会显示两遍，而且 tag 那条永远标不出「← 当前」。
 import shutil as _shutil
-_版本临时 = tempfile.mkdtemp(prefix="核版本口径_")
+_版本临时 = 临时目录(prefix="核版本口径_")
 _版本根临时 = os.path.join(_版本临时, "版本")
 os.makedirs(os.path.join(_版本根临时, "v0.3.7"))
 _原版本根 = 帮助窗口.版本根
@@ -363,9 +362,4 @@ print("== 九、说明文档确实存在 ==")
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 个问题：" % len(问题))
-    for 说明, _ in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("帮助功能全部正常")
+sys.exit(验.结束())

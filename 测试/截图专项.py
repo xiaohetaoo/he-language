@@ -3,6 +3,7 @@
 
 用法：py -3 测试\截图专项.py <输出目录>
 """
+from 测试工具 import 临时目录  # noqa: E402
 import json
 import os
 import sys
@@ -14,7 +15,7 @@ sys.path.insert(0, 根目录)
 输出 = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(
     tempfile.gettempdir(), "专项截图")
 os.makedirs(输出, exist_ok=True)
-临时配置 = tempfile.mkdtemp(prefix="专项配置_")
+临时配置 = 临时目录(prefix="专项配置_")
 os.environ["核工坊_配置目录"] = 临时配置
 
 from PySide6.QtCore import Qt  # noqa: E402

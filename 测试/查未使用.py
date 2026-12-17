@@ -18,15 +18,15 @@ sys.path.insert(0, 根目录)
 
 import 静态检查  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查未使用")
+
 问题 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s%s" % (说明, ("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 def 未用(源):
@@ -141,9 +141,4 @@ p = subprocess.run(
    "实际 %r" % (p.stdout or "")[:60])
 
 print()
-if 问题:
-    print("未使用：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("未使用全部正常")
+sys.exit(验.结束())

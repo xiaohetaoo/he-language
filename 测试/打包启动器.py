@@ -25,6 +25,7 @@
 （zip 版本身不含它们 —— 它们是**可选**的免黑窗附件；用户没有 Python
  时仍然要用 106 MB 的完整打包版 HeLanguage-win64.exe。）
 """
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import shutil
 import subprocess
@@ -79,10 +80,14 @@ def 验一个(exe, 参数, 期望词, 要输出=True):
     import time
     环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
     # 启动器要在**解压目录**的语境下工作：把 exe 复制到一个含 核.py 的目录
-    试验 = tempfile.mkdtemp(prefix="启动器验证_")
-    # 模拟 zip 解压后的样子：只放最少的东西
-    for 名 in ("核.py", "核工坊Qt.py", "启动器.py", "配置.py"):
-        shutil.copy2(os.path.join(根目录, 名), 试验)
+    试验 = 临时目录(prefix="启动器验证_")
+    # 模拟 zip 解压后的样子：按唯一的文件清单拷齐核心代码，
+    # 避免内核拆分后漏拷 核命令行.py / 核对照表.py 等模块。
+    sys.path.insert(0, 这里)
+    import 文件清单
+    for 名 in 文件清单.启动器验证清单():
+        if os.path.isfile(os.path.join(根目录, 名)):
+            shutil.copy2(os.path.join(根目录, 名), 试验)
     for 子 in ("素材",):
         shutil.copytree(os.path.join(根目录, 子), os.path.join(试验, 子),
                         dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
@@ -241,7 +246,7 @@ def 验界面(exe):
     """
     import time
     环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
-    试验 = tempfile.mkdtemp(prefix="启动器验证_")
+    试验 = 临时目录(prefix="启动器验证_")
     # **从 打包Zip.py 的真实清单派生**，不手写。
     #
     # 原来这里手写了 13 个模块名，后来几轮新增了 作用域 / 静态检查 /

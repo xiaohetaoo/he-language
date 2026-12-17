@@ -13,6 +13,7 @@
 
 用法：python 测试/量折叠.py
 """
+from 测试工具 import 临时目录  # noqa: E402
 
 import os
 import sys
@@ -20,7 +21,7 @@ import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="量折叠_"))
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="量折叠_"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtGui import QTextCursor  # noqa: E402

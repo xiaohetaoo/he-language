@@ -18,15 +18,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import 拖放  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查拖放")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 class 假窗:
@@ -81,9 +81,4 @@ except Exception as e:  # noqa: BLE001
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 处拖放引用管理问题：" % len(问题))
-    for 说明 in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("拖放引用管理正常")
+sys.exit(验.结束())

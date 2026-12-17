@@ -6,6 +6,7 @@
 
 用法：python 测试/查语法差分.py
 """
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import re
 import subprocess
@@ -632,7 +633,7 @@ def 异常类型(文):
 
 
 坏 = []
-目录 = tempfile.mkdtemp(prefix="核语法差分_")
+目录 = 临时目录(prefix="核语法差分_")
 环 = dict(os.environ)
 环["PYTHONIOENCODING"] = "utf-8"
 环["PYTHONUTF8"] = "1"

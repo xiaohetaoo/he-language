@@ -23,15 +23,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import 核  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查引号")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 def _译后取值(源, 名):
@@ -103,5 +103,4 @@ _扫2 = 核.扫描行("第二行”””）", _扫[2])
 检(译后能编译("核说（r“““他说\"你好\"”””）"), "raw 中文三引号内容以英文引号结尾可编译")
 
 print()
-print("引号折叠：%d 处问题" % len(问题))
-sys.exit(1 if 问题 else 0)
+sys.exit(验.结束())

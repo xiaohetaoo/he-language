@@ -14,18 +14,18 @@ import zipfile
 根目录 = os.path.dirname(这里)
 sys.path.insert(0, 根目录)
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查新功能")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
-工作区 = tempfile.mkdtemp(prefix="核新功能_")
+工作区 = 临时目录(prefix="核新功能_")
 库目录 = os.path.join(工作区, "库")
 os.makedirs(库目录, exist_ok=True)
 os.environ["核语言_库目录"] = 库目录
@@ -547,9 +547,4 @@ with open(_拦路, "w", encoding="utf-8") as f:
 shutil.rmtree(工作区, ignore_errors=True)
 
 print()
-if 问题:
-    print("新功能：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("新功能全部正常")
+sys.exit(验.结束())

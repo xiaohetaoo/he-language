@@ -31,17 +31,15 @@ sys.path.insert(0, 根目录)
 import 核  # noqa: E402
 import 静态检查  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查静态检查")
+
 失败 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        print("  FAIL %s" % 说明)
-        if 详情:
-            print("       %s" % 详情)
-        失败.append(说明)
+    return 验.检(条件, 说明, 详情)
 
 
 def 查(源, 名="<用例>"):
@@ -372,8 +370,4 @@ for 名, 源 in {
 
 print()
 print("=" * 62)
-if 失败:
-    for 说明 in 失败:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("静态检查没有误报")
+sys.exit(验.结束())

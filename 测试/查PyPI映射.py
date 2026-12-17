@@ -19,15 +19,15 @@ import pypi映射  # noqa: E402
 
 核.准备输出()
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查PyPI映射")
+
 问题 = []
 
 
 def 检(条件, 说明文字):
-    if 条件:
-        print("  ok   %s" % 说明文字)
-    else:
-        问题.append(说明文字)
-        print("  !!   %s" % 说明文字)
+    return 验.检(条件, 说明文字)
 
 
 print("--- 与现有名字表不撞 ---")
@@ -179,7 +179,4 @@ finally:
     包管理器.装PyPI = _原装PyPI
 
 print()
-if 问题:
-    print("PyPI 映射：%d 处问题" % len(问题))
-    sys.exit(1)
-print("PyPI 映射全部正常")
+sys.exit(验.结束())

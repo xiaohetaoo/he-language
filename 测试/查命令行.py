@@ -20,6 +20,10 @@ import tempfile
 根目录 = os.path.dirname(这里)
 内核脚本 = os.path.join(根目录, "核.py")
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查命令行")
+
 问题 = []
 
 
@@ -39,13 +43,7 @@ def 跑(*参数, 目录=None):
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 def 不该有英文堆栈(文本):
@@ -57,7 +55,7 @@ def 不该有英文堆栈(文本):
     )
 
 
-临时 = tempfile.mkdtemp(prefix="核命令行_")
+临时 = 临时目录(prefix="核命令行_")
 缺失 = os.path.join(临时, "不存在.xht")
 
 print("== 一、路径不存在 ==")
@@ -150,7 +148,7 @@ _另一个核 = os.path.join(临时, "另一个核语言文件.xht")
 
 print("== 四、核 工坊 指向 Qt 版 ==")
 # 不能真的打开界面（测试环境没有显示器），只查入口分支指向哪个模块。
-with open(内核脚本, encoding="utf-8") as f:
+with open(os.path.join(根目录, "核命令行.py"), encoding="utf-8") as f:
     源码 = f.read()
 检("工坊 分支 import 核工坊Qt", "import 核工坊Qt" in 源码)
 检("保留了 tkinter 旧版后门 工坊旧", "工坊旧" in 源码)
@@ -186,7 +184,7 @@ def 交互(脚本, 目录):
     )
 
 
-_目录 = tempfile.mkdtemp(prefix="核交互回归_")
+_目录 = 临时目录(prefix="核交互回归_")
 码, 出, 错 = 交互('1 + 1\n甲 = 5\n甲\n核长度("abc")\n核退出\n', _目录)
 检("表达式按值回显",
    码 == 0 and "核> 2" in 出 and "核> 5" in 出 and "核> 3" in 出,
@@ -276,9 +274,4 @@ _缓冲2 = StringIO()
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 处命令行问题：" % len(问题))
-    for 项 in 问题:
-        print("  · %s" % 项)
-    sys.exit(1)
-print("命令行入口全部正常（中文提示、不甩堆栈）")
+sys.exit(验.结束())

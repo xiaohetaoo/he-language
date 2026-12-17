@@ -33,17 +33,16 @@ if 根目录 not in sys.path:
     sys.path.insert(0, 根目录)
 
 import 界面核心  # noqa: E402
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查链接防护")
 
 问题 = []
 项 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        项.append(("ok", 说明))
-    else:
-        问题.append(说明)
-        项.append(("!!", 说明 + ("  " + 详情 if 详情 else "")))
+    return 验.检(条件, 说明, 详情)
 
 
 def 建联接(链接, 目标):
@@ -57,8 +56,8 @@ def 建联接(链接, 目标):
     return 结果.returncode == 0 and os.path.isdir(链接)
 
 
-项目 = tempfile.mkdtemp(prefix="链接防护_项目_")
-外部 = tempfile.mkdtemp(prefix="链接防护_外部_")
+项目 = 临时目录(prefix="链接防护_项目_")
+外部 = 临时目录(prefix="链接防护_外部_")
 
 try:
     # —— 准备 ——
@@ -116,9 +115,4 @@ print()
 for 状态, 说明 in 项:
     print("  %-3s %s" % (状态, 说明))
 print()
-if 问题:
-    print("链接防护：%d 处问题" % len(问题))
-    for x in 问题:
-        print("   -", x)
-    sys.exit(1)
-print("链接防护全部正常")
+sys.exit(验.结束())

@@ -14,13 +14,14 @@
 
 用法：python 测试/查高亮.py
 """
+from 测试工具 import 临时目录  # noqa: E402
 
 import os
 import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊高亮色_"))
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊高亮色_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

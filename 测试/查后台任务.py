@@ -22,17 +22,15 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 import 后台任务  # noqa: E402
 
 应用 = QApplication.instance() or QApplication(sys.argv)
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查后台任务")
+
 问题 = []
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("       %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 print("== 一、完成回调只来一次，回调表清空 ==")
@@ -172,9 +170,4 @@ for _ in range(5):
 
 池.deleteLater()
 应用.processEvents()
-if 问题:
-    print("\n后台任务：%d 处问题" % len(问题))
-    for 项 in 问题:
-        print("  - %s %s" % 项)
-    sys.exit(1)
-print("\n后台任务全部正常")
+sys.exit(验.结束())

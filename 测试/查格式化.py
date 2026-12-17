@@ -26,15 +26,15 @@ sys.path.insert(0, 根目录)
 import 格式化  # noqa: E402
 import 核  # noqa: E402
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查格式化")
+
 问题 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s%s" % (说明, ("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 def 格(源):
@@ -180,7 +180,7 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
 环境 = dict(os.environ, PYTHONIOENCODING="utf-8")
-目录 = tempfile.mkdtemp(prefix="格式化_")
+目录 = 临时目录(prefix="格式化_")
 路径 = os.path.join(目录, "测.xht")
 with open(路径, "w", encoding="utf-8", newline="") as f:
     f.write("甲=1   \n核说(甲)")
@@ -279,7 +279,7 @@ print("--- 十四、二进制文件不能被格式化写坏 ---")
 # 会把 NUL 换成替换符再**写回原文件** —— 一次格式化就毁掉原文件。
 import tempfile as _tf  # noqa: E402
 
-_目录 = _tf.mkdtemp(prefix="格式化二进制_")
+_目录 = 临时目录(prefix="格式化二进制_")
 _二进制 = os.path.join(_目录, "其实是程序.xht")
 _原字节 = b"MZ\x00a=1\n"
 with open(_二进制, "wb") as f:
@@ -310,9 +310,4 @@ import shutil as _sh  # noqa: E402
 _sh.rmtree(_目录, ignore_errors=True)
 
 print()
-if 问题:
-    print("格式化：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("格式化全部正常")
+sys.exit(验.结束())

@@ -15,6 +15,7 @@
     （里面存着用户的字号、主题、最近打开）。现在一律用临时目录，
     结束后删掉。
 """
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import shutil
 import sys
@@ -33,7 +34,7 @@ else:
 os.makedirs(输出, exist_ok=True)
 
 # **强制**隔离配置：不用 setdefault，环境里有值也覆盖掉。
-临时配置 = tempfile.mkdtemp(prefix="核工坊截图配置_")
+临时配置 = 临时目录(prefix="核工坊截图配置_")
 os.environ["核工坊_配置目录"] = 临时配置
 
 from PySide6.QtCore import Qt, QTimer  # noqa: E402

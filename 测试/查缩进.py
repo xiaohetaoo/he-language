@@ -17,7 +17,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊缩进_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊缩进_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -30,15 +31,15 @@ import 核工坊Qt  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查缩进")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 def 按键(编, 键, 文=""):
@@ -146,9 +147,4 @@ print("== 七、整块缩进 / 退缩进各算一次撤销 ==")
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 处缩进行为异常：" % len(问题))
-    for 说明 in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("缩进行为正常")
+sys.exit(验.结束())

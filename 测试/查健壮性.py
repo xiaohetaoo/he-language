@@ -24,7 +24,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-目录 = tempfile.mkdtemp(prefix="核健壮性_")
+from 测试工具 import 临时目录  # noqa: E402
+目录 = 临时目录(prefix="核健壮性_")
 os.environ["核工坊_配置目录"] = 目录
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,18 +41,15 @@ import 核工坊Qt  # noqa: E402
 import 查找对话框  # noqa: E402
 import 版本控制窗口  # noqa: E402
 import 主题  # noqa: E402
-from 测试工具 import 等语法检查  # noqa: E402
+from 测试工具 import 检查器, 等语法检查, 临时目录  # noqa: E402
 
 窗 = 核工坊Qt.主窗()
+验 = 检查器("查健壮性")
 坏 = []
 
 
 def 检(条件, 说明, 详情=""):
-    print(("  ok   " if 条件 else "  !!   ") + 说明)
-    if not 条件:
-        坏.append(说明)
-        if 详情:
-            print("       " + 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 def 彻底销毁(对象):
@@ -400,8 +398,10 @@ with open(os.path.join(_项目, "build_v001", "内部.xht"), "w", encoding="utf-
 # Esc / reject() 不触发 closeEvent，也要取消后台扫描并停掉过滤定时器
 框2 = 快速打开.快速打开(窗)
 框2.show()
+# 先等后台扫描收尾：否则扫描恰好在此刻完成时 _收结果 会按设计停掉过滤定时器，
+# 测试再断言 isActive() 就会偶发失败（不是 bug，是时序竞争）。
+框2.等待扫描()
 框2.输入框.setText("甲")
-应用.processEvents()
 检(框2._过滤定时.isActive(), "reject 前过滤定时器处于运行态")
 框2.reject()
 检(not 框2._过滤定时.isActive() and 框2._取消.is_set(),
@@ -715,7 +715,7 @@ print()
 print("== 另存为新文件后，项目树里当场就能看见 ==")
 from PySide6.QtWidgets import QFileDialog as _文件框  # noqa: E402
 
-_项目 = tempfile.mkdtemp()
+_项目 = 临时目录()
 _窗.装载项目树(_项目)
 _新编 = _窗.新建()
 _新编.置文本("核说(1)\n")
@@ -1051,7 +1051,7 @@ print("--- 项目树不跟随目录联接 ---")
 import subprocess  # noqa: E402
 import shutil  # noqa: E402
 
-_链接根 = tempfile.mkdtemp(prefix="树链接_")
+_链接根 = 临时目录(prefix="树链接_")
 _链接目标 = os.path.join(_链接根, "目标")
 _链接项目 = os.path.join(_链接根, "项目")
 os.makedirs(_链接目标, exist_ok=True)
@@ -1091,6 +1091,4 @@ else:
     print("  -- 当前系统建不了目录联接，跳过")
 shutil.rmtree(_链接根, ignore_errors=True)
 
-print()
-print("健壮性：%d 处问题" % len(坏))
-sys.exit(1 if 坏 else 0)
+sys.exit(验.结束())

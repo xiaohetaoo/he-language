@@ -17,7 +17,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊注释_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊注释_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -29,7 +30,10 @@ import 核工坊Qt  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
-问题 = []
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("注释切换")
+问题 = 验.失败
 
 
 def 切(文本, 次数=1):
@@ -47,14 +51,8 @@ def 切(文本, 次数=1):
 
 def 检(说明, 输入, 次数, 期望):
     实际 = 切(输入, 次数)
-    if 实际 != 期望:
-        问题.append((说明, 输入, 期望, 实际))
-        print("  !! %s" % 说明)
-        print("       输入=%r（切 %d 次）" % (输入, 次数))
-        print("       期望=%r" % 期望)
-        print("       实际=%r" % 实际)
-    else:
-        print("  OK  %s -> %r" % (说明, 实际))
+    return 验.检(实际 == 期望, 说明,
+                "输入=%r（切 %d 次） 期望=%r 实际=%r" % (输入, 次数, 期望, 实际))
 
 
 def 切首行(文本):
@@ -253,9 +251,4 @@ except Exception as _e:  # noqa: BLE001 - 无 Tk / 无显示时不能让整套�
     print("  --  跳过 Tk 旧版检查：%s" % _e)
 
 print("=" * 62)
-if 问题:
-    print("发现 %d 处问题：" % len(问题))
-    for 说明, 输入, 期望, 实际 in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("切换注释行为正常")
+sys.exit(验.结束())

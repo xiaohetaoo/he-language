@@ -16,7 +16,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊替换_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊替换_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -29,15 +30,15 @@ import 查找对话框  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查替换")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 def 取编():
@@ -145,9 +146,4 @@ if 编.当前行列()[0] != 15:
     问题.append("超出末行时不应移动光标")
 跳.deleteLater()
 
-if 问题:
-    print("发现 %d 处查找替换异常：" % len(问题))
-    for 说明 in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("查找替换行为正常")
+sys.exit(验.结束())

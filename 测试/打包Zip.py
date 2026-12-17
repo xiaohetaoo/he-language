@@ -16,6 +16,7 @@ zip 版只是把**仓库里能跑的那部分**原样打包，约 2 MB。
     python 测试/打包Zip.py --输出 目录    指定输出目录
     python 测试/打包Zip.py --验包        打完包解开跑一遍自检
 """
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import shutil
 import subprocess
@@ -168,7 +169,7 @@ def 打包(输出目录):
 
 def 验包(zip路径, 版本):
     """解开到临时目录，跑一遍内核自检，确认这个 zip 真的能跑。"""
-    输出 = tempfile.mkdtemp(prefix="zip验证_")
+    输出 = 临时目录(prefix="zip验证_")
     try:
         with zipfile.ZipFile(zip路径) as z:
             z.extractall(输出)

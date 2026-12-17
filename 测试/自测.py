@@ -3,6 +3,7 @@
 
 用自己的转译器跑一批用例，检查输出、错误提示和未定义清单。
 """
+from 测试工具 import 临时目录  # noqa: E402
 
 import os
 import shutil
@@ -609,7 +610,7 @@ class 转译测试(unittest.TestCase):
 
         共享同一个实例（核.取报告）之后，两边都只是往同一份字典里加条目。
         """
-        目录 = tempfile.mkdtemp(prefix="核语言报告_")
+        目录 = 临时目录(prefix="核语言报告_")
         路径 = os.path.join(目录, "未定义.txt")
         甲 = 内核.取报告(路径)
         甲.记录("breakpoint", "内置函数", "a.xht", 1, 1)
@@ -632,7 +633,7 @@ class 转译测试(unittest.TestCase):
         读一次，之后整份写回，于是用户删掉的行在保存时**复活**（实测）。
         修法：取报告 时若磁盘签名变了就重读；磁盘是唯一真相。
         """
-        目录 = tempfile.mkdtemp(prefix="核语言删除复活_")
+        目录 = 临时目录(prefix="核语言删除复活_")
         路径 = os.path.join(目录, "未定义.txt")
         表头 = "# 清单\n"
         with open(路径, "w", encoding="utf-8") as f:
@@ -683,7 +684,7 @@ class 转译测试(unittest.TestCase):
 
 class 运行测试(unittest.TestCase):
     def setUp(self):
-        self.目录 = tempfile.mkdtemp(prefix="核语言测试_")
+        self.目录 = 临时目录(prefix="核语言测试_")
         self.cwd = os.getcwd()
         os.chdir(self.目录)
 

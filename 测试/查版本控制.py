@@ -16,7 +16,8 @@ import subprocess
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊版本_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊版本_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -30,17 +31,15 @@ import 核工坊Qt  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查版本控制")
+
 问题 = []
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 print("== 一、git 探测 ==")
@@ -217,7 +216,7 @@ except Exception as e:  # noqa: BLE001
 print("== 七之二、刚 git init 的空仓库要能用（未出生分支）==")
 # `git init` 之后还没 commit 时 rev-parse HEAD 是失败的。以前面板判死
 # 「读不到当前分支」整块不可用 —— 用户看不到刚放进项目的未跟踪文件。
-_空库 = tempfile.mkdtemp()
+_空库 = 临时目录()
 subprocess.run([版本控制.找git() or "git", "init", "-q", _空库],
                capture_output=True)
 _新文件 = os.path.join(_空库, "甲 文件.xht")
@@ -314,7 +313,7 @@ _超长结果 = 版本控制._未跟踪内容(_空库, _超长名)
    "单行截断时给出说明")
 
 print("== 七之六、项目在仓库子目录时路径要相对项目目录 ==")
-_父库 = tempfile.mkdtemp(prefix="核父库_")
+_父库 = 临时目录(prefix="核父库_")
 _子项 = os.path.join(_父库, "子项目")
 os.makedirs(_子项)
 _git = 版本控制.找git() or "git"
@@ -349,9 +348,4 @@ for 词 in 危险:
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 个问题：" % len(问题))
-    for 说明, _ in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("版本控制接入全部正常")
+sys.exit(验.结束())

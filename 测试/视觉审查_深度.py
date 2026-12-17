@@ -18,6 +18,7 @@
 
 用法：python 测试/视觉审查_深度.py
 """
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import shutil
 import sys
@@ -199,7 +200,7 @@ def 主():
     截(窗, 窗.标签栏, "D3_30个标签_标签栏", 应用)
 
     # 空项目树
-    空目录 = tempfile.mkdtemp(prefix="视觉_空项目_")
+    空目录 = 临时目录(prefix="视觉_空项目_")
     窗.装载项目树(空目录, 记住=False)
     等(应用, 14)
     截(窗, 窗.树, "D3_空项目树", 应用)

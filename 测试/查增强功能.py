@@ -13,7 +13,8 @@ import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-_测试配置 = tempfile.mkdtemp(prefix="核增强配置_")
+from 测试工具 import 临时目录  # noqa: E402
+_测试配置 = 临时目录(prefix="核增强配置_")
 os.environ["核工坊_配置目录"] = _测试配置
 
 根 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,7 +26,7 @@ from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QKeyEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
-from 测试工具 import 等语法检查  # noqa: E402
+from 测试工具 import 检查器, 等语法检查, 临时目录  # noqa: E402
 
 应用 = QApplication.instance() or QApplication([])
 import 主题  # noqa: E402
@@ -38,17 +39,13 @@ import 设置窗口Qt  # noqa: E402
 import 配置 as 配置模块  # noqa: E402
 import 项目查找窗口  # noqa: E402
 
+验 = 检查器("查增强功能")
 坏 = []
 通过 = [0]
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        通过[0] += 1
-        print("  ok   " + 说明)
-    else:
-        坏.append(说明)
-        print("  !!   " + 说明 + (("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 def 等去抖(编, 超时=1.0):
@@ -490,7 +487,7 @@ QTest.qWait(280)
 # 拖放临时浏览 + 设置里换目录 + 取消：不能把临时目录误写回持久目录
 _设置前目录 = w.项目目录
 _设置前持久 = getattr(w, "_持久项目目录", _设置前目录)
-_临时根 = tempfile.mkdtemp(prefix="核设置临时_")
+_临时根 = 临时目录(prefix="核设置临时_")
 清理目录.append(_临时根)
 _临时甲 = os.path.join(_临时根, "甲")
 _临时乙 = os.path.join(_临时根, "乙")
@@ -508,7 +505,7 @@ w._持久项目目录 = _设置前持久
 编.隐藏补全()
 
 print("=== 三、项目内查找：扫描逻辑 ===")
-项目录 = tempfile.mkdtemp(prefix="核增强项目_")
+项目录 = 临时目录(prefix="核增强项目_")
 清理目录.append(项目录)
 os.makedirs(os.path.join(项目录, "build"), exist_ok=True)
 with open(os.path.join(项目录, "好.xht"), "w", encoding="utf-8") as f:
@@ -769,7 +766,7 @@ finally:
     编.清除错误行()
 
 # 端到端：真的跑一次带运行错误的文件
-运行目录 = tempfile.mkdtemp(prefix="核增强跑_")
+运行目录 = 临时目录(prefix="核增强跑_")
 清理目录.append(运行目录)
 错路径 = os.path.join(运行目录, "错.xht")
 with open(错路径, "w", encoding="utf-8") as f:
@@ -934,9 +931,9 @@ w.标签栏.moveTab(原位, 目标位)
 
 print("=== 八、会话恢复与配置清洗 ===")
 原配置env = os.environ.get("核工坊_配置目录")
-会话配置 = tempfile.mkdtemp(prefix="核增强会话_")
+会话配置 = 临时目录(prefix="核增强会话_")
 清理目录.append(会话配置)
-会话项目 = tempfile.mkdtemp(prefix="核增强会话项_")
+会话项目 = 临时目录(prefix="核增强会话项_")
 清理目录.append(会话项目)
 甲 = os.path.join(会话项目, "甲.xht")
 乙 = os.path.join(会话项目, "乙.xht")
@@ -992,7 +989,7 @@ try:
     w会.close()
 
     # 全新配置：没有「上次标签」，照旧给一页未命名
-    新配置 = tempfile.mkdtemp(prefix="核增强新_")
+    新配置 = 临时目录(prefix="核增强新_")
     清理目录.append(新配置)
     os.environ["核工坊_配置目录"] = 新配置
     w新 = 核工坊Qt.主窗()
@@ -1061,7 +1058,7 @@ import subprocess  # noqa: E402
 import _启动器_核  # noqa: E402
 import _启动器_核工坊 as _启坊  # noqa: E402
 
-_rel基准 = tempfile.mkdtemp(prefix="核启动器_")
+_rel基准 = 临时目录(prefix="核启动器_")
 清理目录.append(_rel基准)
 _rel文件 = os.path.join(_rel基准, "相对.xht")
 with open(_rel文件, "w", encoding="utf-8") as _f:
@@ -1090,18 +1087,10 @@ _转后 = _启坊._转绝对参数(["子/相对.xht", _预绝对, "--选项"], �
    "核工坊启动器探测要求 Python 3.12+ 且能 import PySide6")
 
 print()
-if 坏:
-    print("增强功能：%d 处问题" % len(坏))
-    for 一 in 坏:
-        print("   -", 一)
-else:
-    print("增强功能全部通过（%d 项）" % 通过[0])
-
 try:
     w.close()
 except Exception:  # noqa: BLE001
     pass
 for d in 清理目录:
     shutil.rmtree(d, ignore_errors=True)
-if 坏:
-    sys.exit(1)
+sys.exit(验.结束())

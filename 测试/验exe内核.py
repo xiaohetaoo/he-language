@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """验证打包后的 exe：--内核 能跑真实程序、能报错、能跑交互输入。"""
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ exe = os.path.join(这里, "dist", "核工坊Qt.exe")
 
 
 def 跑(名, 源码, 输入=None, 期望=None):
-    目录 = tempfile.mkdtemp(prefix="核exe_")
+    目录 = 临时目录(prefix="核exe_")
     路径 = os.path.join(目录, "测试.xht")
     with open(路径, "w", encoding="utf-8", newline="\n") as f:
         f.write(源码)

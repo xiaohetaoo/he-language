@@ -20,7 +20,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊版本面板_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊版本面板_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -33,17 +34,15 @@ import 版本控制窗口  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 主 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查版本面板")
+
 问题 = []
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("       %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 def 有git():
@@ -52,7 +51,7 @@ def 有git():
 
 def 造仓库():
     """建一个真的 git 仓库，带三种状态的改动。"""
-    目录 = tempfile.mkdtemp(prefix="核工坊面板仓库_")
+    目录 = 临时目录(prefix="核工坊面板仓库_")
 
     def git(*参数):
         subprocess.run(
@@ -340,7 +339,7 @@ print("== 五·五、带空格的重命名路径不带引号 ==")
 if not 有git():
     print("  --  跳过：这台机器上没有 git")
 else:
-    改目录 = tempfile.mkdtemp(prefix="核工坊改名仓库_")
+    改目录 = 临时目录(prefix="核工坊改名仓库_")
 
     def 改git(*参数):
         subprocess.run(
@@ -413,7 +412,7 @@ else:
     shutil.rmtree(改目录, ignore_errors=True)
 
 print("== 六、没有 git / 不是仓库时降级 ==")
-空目录 = tempfile.mkdtemp(prefix="核工坊空目录_")
+空目录 = 临时目录(prefix="核工坊空目录_")
 窗2 = 版本控制窗口.版本控制窗口(主, 空目录)
 检("非仓库时不崩", 窗2.树.topLevelItemCount() == 0)
 检("非仓库时给了原因", bool(窗2.概要.text()), repr(窗2.概要.text()))
@@ -421,9 +420,4 @@ print("== 六、没有 git / 不是仓库时降级 ==")
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 个问题：" % len(问题))
-    for 说明, _ in 问题:
-        print("  · %s" % 说明)
-    sys.exit(1)
-print("版本控制面板全部正常")
+sys.exit(验.结束())

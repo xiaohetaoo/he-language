@@ -19,16 +19,16 @@ sys.path.insert(0, 这里)
 
 from PIL import Image  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查商店素材")
+
 问题 = []
 项 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        项.append(("ok", 说明))
-    else:
-        问题.append(说明)
-        项.append(("!!", 说明 + ("  " + 详情 if 详情 else "")))
+    return 验.检(条件, 说明, 详情)
 
 
 print("--- 一、目录与文档 ---")
@@ -184,9 +184,4 @@ print()
 for 状态, 说明 in 项:
     print("  %-3s %s" % (状态, 说明))
 print()
-if 问题:
-    print("商店素材核验：%d 处问题" % len(问题))
-    for x in 问题:
-        print("   -", x)
-    sys.exit(1)
-print("商店素材核验全部通过")
+sys.exit(验.结束())

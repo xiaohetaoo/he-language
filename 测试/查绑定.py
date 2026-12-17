@@ -27,15 +27,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import 核  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查绑定")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 def 译(源):
@@ -274,5 +274,4 @@ print("--- 功能不退化 ---")
 检("print" in 译("核说(1)"), "函数名照译")
 
 print()
-print("绑定识别：%d 处问题" % len(问题))
-sys.exit(1 if 问题 else 0)
+sys.exit(验.结束())

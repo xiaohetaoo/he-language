@@ -13,7 +13,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-目录 = tempfile.mkdtemp(prefix="核行尾_")
+from 测试工具 import 临时目录  # noqa: E402
+目录 = 临时目录(prefix="核行尾_")
 os.environ["核工坊_配置目录"] = 目录
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -23,13 +24,15 @@ from PySide6.QtWidgets import QApplication
 import 核工坊Qt
 
 窗 = 核工坊Qt.主窗()
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查行尾")
+
 坏 = []
 
 
 def 检(条件, 说明):
-    print(("  ok   " if 条件 else "  !!   ") + 说明)
-    if not 条件:
-        坏.append(说明)
+    return 验.检(条件, 说明)
 
 
 def 字节(路径):
@@ -158,5 +161,4 @@ _译 = 核.转译(_源)
 compile(_译, "<测>", "exec")
 
 print()
-print("行尾保真：%d 处问题" % len(坏))
-sys.exit(1 if 坏 else 0)
+sys.exit(验.结束())

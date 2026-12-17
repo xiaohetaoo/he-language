@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """内核病态输入：不能死循环、不能崩、不能悄悄改坏内容。"""
+from 测试工具 import 临时目录  # noqa: E402
 import sys
 import os
 import time
@@ -247,7 +248,7 @@ for _行 in ("核若 甲 > 1：", "核若(甲)：", "核甲 = 1", "甲核若 = 1
 # 端到端：真的跑一遍，stderr 里要有「提示：」
 import tempfile  # noqa: E402
 
-_坏目录 = tempfile.mkdtemp(prefix="核语法提示_")
+_坏目录 = 临时目录(prefix="核语法提示_")
 _坏文件 = os.path.join(_坏目录, "缺冒号.xht")
 with open(_坏文件, "w", encoding="utf-8") as _f:
     _f.write("核若 核对\n    核说(1)\n")

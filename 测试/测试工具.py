@@ -8,10 +8,21 @@
   · 等条件：让 Qt 事件循环推进到条件成立或超时。
 """
 
+import atexit
 import os
 import shutil
 import tempfile
 import time
+
+_登记临时目录 = set()
+
+
+def _进程退出清理():
+    for 路径 in tuple(_登记临时目录):
+        清理目录(路径)
+
+
+atexit.register(_进程退出清理)
 
 
 def 确保离屏():
@@ -20,14 +31,21 @@ def 确保离屏():
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
 
-def 临时目录(前缀):
-    """创建独立临时目录，返回绝对路径；调用方用 清理目录 收尾。"""
-    return tempfile.mkdtemp(prefix=前缀)
+def 临时目录(prefix="核测试_", dir=None):
+    """创建独立临时目录，返回绝对路径；调用方用 清理目录 收尾。
+
+    同时在进程退出时兜底清理：即使某个脚本忘了写清理，也不会把临时目录
+    留在 %TEMP% 里越积越多。需要提前删的场景仍应显式调用 清理目录。
+    """
+    路径 = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    _登记临时目录.add(路径)
+    return 路径
 
 
 def 清理目录(路径):
     """尽力删除临时目录；清理失败不影响断言结果。"""
     if 路径:
+        _登记临时目录.discard(路径)
         shutil.rmtree(路径, ignore_errors=True)
 
 

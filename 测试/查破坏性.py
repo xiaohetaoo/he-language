@@ -23,7 +23,8 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("核工坊_配置目录", tempfile.mkdtemp(prefix="核工坊破坏性_"))
+from 测试工具 import 临时目录  # noqa: E402
+os.environ.setdefault("核工坊_配置目录", 临时目录(prefix="核工坊破坏性_"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -35,20 +36,18 @@ import 核工坊Qt  # noqa: E402
 应用 = QApplication.instance() or QApplication(sys.argv)
 窗 = 核工坊Qt.主窗()
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查破坏性")
+
 问题 = []
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
-临时 = tempfile.mkdtemp(prefix="核破坏性_")
+临时 = 临时目录(prefix="核破坏性_")
 
 # ---------------------------------------------------------------------------
 print("== 一、关窗口必须问要不要保存 ==")
@@ -346,7 +345,7 @@ for d in 窗Z.文档集:
 print("== 二、保存必须是原子写 ==")
 # 以前是 open(路径, "w") —— 先把原文件清空再写。
 # 写到一半崩了 / 磁盘满了 / 断电，用户的代码就没了。
-目录 = tempfile.mkdtemp(prefix="核原子写_")
+目录 = 临时目录(prefix="核原子写_")
 路径 = os.path.join(目录, "a.xht")
 with open(路径, "w", encoding="utf-8") as f:
     f.write("原始内容\n")
@@ -541,7 +540,7 @@ import subprocess as _sp  # noqa: E402
 import time as _time  # noqa: E402
 
 窗4 = 核工坊Qt.主窗()
-目录4 = tempfile.mkdtemp(prefix="核杀进程_")
+目录4 = 临时目录(prefix="核杀进程_")
 死循环 = os.path.join(目录4, "死循环.xht")
 with open(死循环, "w", encoding="utf-8") as f:
     f.write("核导入 time\n核循环若 核对：\n    time.sleep(0.05)\n")
@@ -574,9 +573,4 @@ shutil.rmtree(目录, ignore_errors=True)
 
 print()
 print("=" * 62)
-if 问题:
-    print("发现 %d 处破坏性问题：" % len(问题))
-    for 项 in 问题:
-        print("  · %s" % 项)
-    sys.exit(1)
-print("破坏性回归全部通过")
+sys.exit(验.结束())

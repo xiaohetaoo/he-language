@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """冒烟：真实启动主窗、打开例子、切主题、开各面板、运行一个程序，全程抓异常。"""
+from 测试工具 import 临时目录  # noqa: E402
 import os
 import shutil
 import sys
@@ -53,7 +54,7 @@ def 做(名, 函数):
 # 都往源码树里写一次文件。实测 例子/01_你好.xht 的 mtime 每次都被刷新，
 # 一旦当时编辑区里的内容不是原文（IDE 手滑、输入法误上屏、别的测试
 # 改过当前文档），这个「示例」就会被悄悄覆盖掉 —— 真的发生过。
-临时 = tempfile.mkdtemp(prefix="核工坊冒烟_")
+临时 = 临时目录(prefix="核工坊冒烟_")
 样例 = os.path.join(临时, "01_你好.xht")
 shutil.copyfile(os.path.join(这里, "例子", "01_你好.xht"), 样例)
 

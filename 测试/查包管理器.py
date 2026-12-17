@@ -21,22 +21,22 @@ import zipfile
 根目录 = os.path.dirname(这里)
 sys.path.insert(0, 根目录)
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查包管理器")
+
 问题 = []
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s" % 说明)
+    return 验.检(条件, 说明)
 
 
 # ---------------------------------------------------------------------------
 # 每轮都用独立的库目录，不碰用户真的库
 # ---------------------------------------------------------------------------
-库目录 = tempfile.mkdtemp(prefix="核包库_")
-工作区 = tempfile.mkdtemp(prefix="核包工作_")
+库目录 = 临时目录(prefix="核包库_")
+工作区 = 临时目录(prefix="核包工作_")
 os.environ["核语言_库目录"] = 库目录
 os.environ["核工坊_配置目录"] = os.path.join(工作区, "配置")
 
@@ -482,7 +482,7 @@ p = subprocess.run([sys.executable, os.path.join(根目录, "核.py"), "帮助"]
 
 # ---------------------------------------------------------------------------
 print("--- 库目录隔离：换个目录就认不到了 ---")
-别目录 = tempfile.mkdtemp(prefix="核包库2_")
+别目录 = 临时目录(prefix="核包库2_")
 环境2 = dict(环境)
 环境2["核语言_库目录"] = 别目录
 脚本3 = os.path.join(工作区, "用包3.xht")
@@ -597,9 +597,9 @@ _spec.loader.exec_module(_清单)
 检("包管理器.py" in _清单.归档清单(),
    "归档清单里有 包管理器.py")
 
-帮助源码 = open(os.path.join(根目录, "核.py"), encoding="utf-8").read()
+帮助源码 = open(os.path.join(根目录, "核命令行.py"), encoding="utf-8").read()
 检("核 安装" in 帮助源码 and "核 包列表" in 帮助源码,
-   "核.py 的帮助文本里有新命令")
+   "核命令行.py 的帮助文本里有新命令")
 
 
 # ---------------------------------------------------------------------------
@@ -1011,7 +1011,7 @@ print("== 配置目录被覆盖时，库目录跟到同级 ==")
 # 因为前面所有安装都显式设了更高优先级的 核语言_库目录。
 _旧库 = os.environ.pop("核语言_库目录", None)
 _旧配 = os.environ.get("核工坊_配置目录")
-_临时配 = tempfile.mkdtemp(prefix="核包配置_", dir=工作区)
+_临时配 = 临时目录(prefix="核包配置_", dir=工作区)
 os.environ["核工坊_配置目录"] = _临时配
 try:
     _期望 = os.path.join(os.path.dirname(os.path.abspath(_临时配)), "核语言库")
@@ -1035,7 +1035,7 @@ _旧记录["数学工具"] = {"版本": "1.0.0", "简介": "测试"}
 包管理器.写记录(_旧记录)
 if os.path.isdir(_数学目录):
     shutil.rmtree(_数学目录)
-_依赖项目 = tempfile.mkdtemp(prefix="核依赖项目_", dir=工作区)
+_依赖项目 = 临时目录(prefix="核依赖项目_", dir=工作区)
 with open(os.path.join(_依赖项目, 依赖声明.依赖文件名), "w",
           encoding="utf-8", newline="\n") as _f:
     _f.write("数学工具 1.0.0\n")
@@ -1100,9 +1100,4 @@ shutil.rmtree(工作区, ignore_errors=True)
 shutil.rmtree(别目录, ignore_errors=True)
 
 print()
-if 问题:
-    print("包管理器：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("包管理器全部正常")
+sys.exit(验.结束())

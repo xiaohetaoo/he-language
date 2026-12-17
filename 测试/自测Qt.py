@@ -25,7 +25,7 @@ import 核工坊Qt as gq
 import 查找对话框
 import 设置窗口Qt
 import 配置
-from 测试工具 import 等语法检查  # noqa: E402
+from 测试工具 import 等语法检查, 临时目录  # noqa: E402
 
 失败 = []
 
@@ -61,10 +61,10 @@ def 检查(条件, 说明):
 def 主():
     应用 = QApplication(sys.argv)
     应用.setApplicationName("核工坊")
-    目录 = tempfile.mkdtemp(prefix="核工坊Qt测试_")
+    目录 = 临时目录(prefix="核工坊Qt测试_")
     # 隔离配置：本测试会改字号/缩进/行号并写盘。若指向真实配置目录，
     # 跑一次就把用户的界面设置覆盖掉（曾经把制表宽留成 2）。
-    os.environ["核工坊_配置目录"] = tempfile.mkdtemp(prefix="核工坊Qt配置_")
+    os.environ["核工坊_配置目录"] = 临时目录(prefix="核工坊Qt配置_")
 
     print("[启动]")
     窗 = gq.主窗()

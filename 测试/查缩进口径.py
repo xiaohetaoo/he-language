@@ -27,15 +27,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import 核  # noqa: E402
 
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("查缩进口径")
+
 问题 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s%s" % (说明, ("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 def 载入编辑器():
@@ -116,9 +116,4 @@ _译 = 核.转译("核说(\t1)\n", "<测>")
 检("\t" in _译, "语句中间的 Tab 不折", "实际 %r" % _译)
 
 print()
-if 问题:
-    print("缩进口径：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("缩进口径全部正常")
+sys.exit(验.结束())

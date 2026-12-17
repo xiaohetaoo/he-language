@@ -35,7 +35,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # 这条测试会模拟 frozen 模式，缓存路径会走配置目录；
 # 不隔离的话会把「外部库路径.json」写进真实 APPDATA。
 _旧配置 = os.environ.get("核工坊_配置目录")
-_临时配置 = tempfile.mkdtemp(prefix="核外部库配置_")
+from 测试工具 import 临时目录  # noqa: E402
+_临时配置 = 临时目录(prefix="核外部库配置_")
 os.environ["核工坊_配置目录"] = _临时配置
 
 
@@ -49,15 +50,15 @@ def _清理外部库测试配置():
 
 atexit.register(_清理外部库测试配置)
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查外部库")
+
 问题 = []
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s%s" % (说明, ("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 print("--- 一、找得到本机 site-packages 吗 ---")
@@ -181,9 +182,4 @@ finally:
     核工坊Qt._找本机site包 = 原找
 
 print()
-if 问题:
-    print("外部库：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("外部库全部正常")
+sys.exit(验.结束())

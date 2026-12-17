@@ -20,7 +20,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 根目录 = os.path.dirname(这里)
 sys.path.insert(0, 根目录)
 
-工作区 = tempfile.mkdtemp(prefix="核导出_")
+from 测试工具 import 临时目录  # noqa: E402
+工作区 = 临时目录(prefix="核导出_")
 os.environ["核工坊_配置目录"] = os.path.join(工作区, "配置")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -30,15 +31,15 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 import 导出 as 导出模块  # noqa: E402
 import 核  # noqa: E402
 
+from 测试工具 import 检查器, 临时目录  # noqa: E402
+
+验 = 检查器("查导出")
+
 问题 = []
 
 
 def 检(条件, 说明文字):
-    if 条件:
-        print("  ok   %s" % 说明文字)
-    else:
-        问题.append(说明文字)
-        print("  !!   %s" % 说明文字)
+    return 验.检(条件, 说明文字)
 
 
 # ---------------------------------------------------------------------------
@@ -296,9 +297,4 @@ if _编占 is not None:
 # ---------------------------------------------------------------------------
 shutil.rmtree(工作区, ignore_errors=True)
 print()
-if 问题:
-    print("导出：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("导出全部正常")
+sys.exit(验.结束())
