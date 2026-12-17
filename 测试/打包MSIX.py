@@ -19,9 +19,9 @@ MSIX 会压缩，最终包大约 110~130 MB。
 
 需要填的两个值（`商店素材/identity.json`）
 ------------------------------------------
-  · `IdentityName` —— Partner Center「预留名称」之后给的，形如
-    `0E3B96CF.609877AA4824A`。**核工坊是新应用，必须自己预留**
-    （不能抄「核核工具箱」那个，那是另一个应用的专属 ID）。
+  · `IdentityName` —— Partner Center「产品标识」里 Package/Identity/Name 的真实值，
+    形如 `0E3B96CF.609877AA4824A`。核工坊的真实值是 `0E3B96CF.-`
+    （点号后就是一个连字符，不是占位；已随 0.3.10.0 上架）。
   · `Publisher` —— 签名证书的 Subject，形如 `CN=小核桃`。
     必须和证书**完全一致**，否则安装时报 `0x800B0109`。
 
@@ -100,25 +100,16 @@ def 校验配置(配置):
     elif 名.startswith(".") or 名.endswith("."):
         问题.append("IdentityName 不能以点开头或结尾：%r" % 名)
     else:
-        # **拦住占位残留**（实测踩到）：
-        # `0E3B96CF.-` 能过 makeappx（`-` 在合法字符集里），
-        # 但传商店会因 Identity 不匹配被拒。
-        # 真实形态是 `<发布者前缀>.<13 位十六进制>`，
-        # 比如 0E3B96CF.609877AA4824A。
-        后半 = 名.split(".", 1)[1] if "." in 名 else ""
-        if not 后半:
-            问题.append("IdentityName 缺少点号后的部分：%r\n"
-                        "      正常形态：0E3B96CF.609877AA4824A" % 名)
-        elif not any(c.isalnum() for c in 后半):
-            问题.append(
-                "IdentityName 的点号后是占位符：%r\n"
-                "      正常形态：0E3B96CF.609877AA4824A\n"
-                "      （去 Partner Center → 应用 → 产品标识 复制真实值）" % 名)
-        elif len(后半) < 8:
-            问题.append(
-                "IdentityName 的点号后太短（%d 字符）：%r\n"
-                "      正常是 13 位十六进制，比如 609877AA4824A"
-                % (len(后半), 名))
+        # 只查格式，不猜真假：IdentityName 是 Partner Center 分配的真实值，
+        # 本地无法从长相判断它是不是"占位"。
+        # 实测核工坊的真实值就是 `0E3B96CF.-`（点号后一个连字符）：
+        # 2026-12-09 用它打的 0.3.10.0 包在商店验证通过并已上架
+        # （PFN 0E3B96CF.-_7hd8jtxp6zvpr），所以不要按"13 位十六进制"
+        # 之类的长相去拦。占位值「待填.待填」在读配置时就已拦下。
+        if "." not in 名:
+            问题.append("IdentityName 缺少点号（形如 0E3B96CF.-）：%r" % 名)
+        elif not 名.split(".", 1)[1]:
+            问题.append("IdentityName 的点号后是空的：%r" % 名)
 
     发 = (配置.get("Publisher") or "").strip()
     if not 发:
