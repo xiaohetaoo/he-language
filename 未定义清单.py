@@ -6,12 +6,28 @@
 ``核文件.读源码``，依赖方向是「未定义清单 → 核文件」，不会形成循环。
 """
 
+import functools
 import os
 import tempfile
 import threading
 import time
 
 from 核文件 import 读源码
+
+
+def _加锁(方法):
+    """给 未定义报告 的公开方法加实例级可重入锁。
+
+    F9 在后台线程里编译并保存共享报告，主线程/别处也可能通过同一实例
+    读取或记录；没有这把锁时并发改字典或边改边序列化会丢条目甚至抛
+    RuntimeError: dictionary changed size during iteration。
+    """
+    @functools.wraps(方法)
+    def 包装(self, *参数, **关键字):
+        with self._锁:
+            return 方法(self, *参数, **关键字)
+
+    return 包装
 
 
 未定义文件名 = "未定义.txt"
@@ -33,12 +49,14 @@ class 未定义报告:
         self.路径 = 路径
         self.条目 = {}
         self._已见签名 = None
+        self._锁 = threading.RLock()
         self.读取()
 
     def _读文本(self, 路径):
         """读清单文本；保留这一层薄封装，测试可替换它模拟读失败。"""
         return 读源码(路径)
 
+    @_加锁
     def 读取(self):
         if not self.路径 or not os.path.exists(self.路径):
             self._已见签名 = self._磁盘签名()
@@ -80,6 +98,7 @@ class 未定义报告:
             return None
         return (信息.st_mtime_ns, 信息.st_size)
 
+    @_加锁
     def 刷新(self):
         """磁盘被外部改过就重读，返回是否真的重读了。
 
@@ -109,6 +128,7 @@ class 未定义报告:
             return False
         return True
 
+    @_加锁
     def 记录(self, 写法, 类别, 文件, 行, 列):
         位置 = "%s:%d:%d" % (self._相对(文件), 行, 列)
         key = (写法, 类别)
@@ -130,9 +150,11 @@ class 未定义报告:
             return 文件
         return 相对.replace("\\", "/")
 
+    @_加锁
     def 条数(self):
         return len(self.条目)
 
+    @_加锁
     def 并入快照(self, 快照, 已计):
         """把一次「整份重译」的结果并进来，返回新的已计表。
 
@@ -157,6 +179,7 @@ class 未定义报告:
                 现["最近"] = e["最近"]
         return 新计
 
+    @_加锁
     def 保存(self):
         if not self.路径:
             return

@@ -125,8 +125,8 @@ from 工坊Qt部件 import (  # noqa: E402
     图标路径, 可打开后缀, 顶行, 缩放品牌图, 画图标, 左竖条,
 )
 import 工坊Qt部件  # noqa: E402
-from 工坊会话 import 会话方法  # noqa: E402
-from 工坊项目树 import 项目树方法  # noqa: E402
+from 工坊会话 import 会话助手  # noqa: E402
+from 工坊项目树 import 项目树助手  # noqa: E402
 
 # 这四个类只在部件模块内部使用，但旧测试/调用方会从 核工坊Qt 取；
 # 用模块属性转成兼容别名，既不限制 __all__，也不会被当成死导入。
@@ -137,9 +137,11 @@ _控件样式 = 工坊Qt部件._控件样式
 栏钮 = 工坊Qt部件.栏钮
 
 
-class 主窗(QMainWindow, 会话方法, 项目树方法):
+class 主窗(QMainWindow):
     def __init__(self, 延迟项目树=False):
         super().__init__()
+        self._会话助手 = 会话助手(self)
+        self._项目树助手 = 项目树助手(self)
         self.内核 = 核
         self.配置 = 配置.读配置()
         self.主题名 = self.配置.get("主题", "深色")
@@ -199,7 +201,7 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
         self._检查池 = None
         self._检查中 = False
         self._检查代 = 0
-        self._检查待跑 = False
+        self._检查取消 = None
 
         self.setWindowTitle("核工坊 v%s" % 核.版本)
         self._还原窗口尺寸()
@@ -279,6 +281,64 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
                 应用.installEventFilter(self)
         except (AttributeError, RuntimeError):
             pass
+
+    # —— 会话助手 / 项目树助手 薄转发（显式组合，不再继承 mixin）——
+    def _会话要关机(self, _管理器=None):
+        return self._会话助手._会话要关机(_管理器)
+
+    def _写恢复文件(self, 编):
+        return self._会话助手._写恢复文件(编)
+
+    def _记录恢复文件(self, 路径们):
+        return self._会话助手._记录恢复文件(路径们)
+
+    def _标记退出中(self):
+        return self._会话助手._标记退出中()
+
+    def _恢复标签页(self):
+        return self._会话助手._恢复标签页()
+
+    def 存配置(self, 强制=False):
+        return self._会话助手.存配置(强制)
+
+    def _填最近菜单(self, 说失效=True, 清理=True):
+        return self._会话助手._填最近菜单(说失效, 清理)
+
+    def 加最近(self, 路径):
+        return self._会话助手.加最近(路径)
+
+    def _装项目树首屏(self):
+        return self._项目树助手._装项目树首屏()
+
+    def 装载项目树(self, 目录, 记住=True):
+        return self._项目树助手.装载项目树(目录, 记住)
+
+    def _记展开的项目目录(self):
+        return self._项目树助手._记展开的项目目录()
+
+    def _恢复展开的项目目录(self, 项, 展开目录):
+        return self._项目树助手._恢复展开的项目目录(项, 展开目录)
+
+    def _取文件图标(self):
+        return self._项目树助手._取文件图标()
+
+    def _取文件夹图标(self):
+        return self._项目树助手._取文件夹图标()
+
+    def _刷新项目树图标(self):
+        return self._项目树助手._刷新项目树图标()
+
+    def _填目录(self, 节点, 目录):
+        return self._项目树助手._填目录(节点, 目录)
+
+    def _展开树(self, 项):
+        return self._项目树助手._展开树(项)
+
+    def _双击树(self, 项, _列):
+        return self._项目树助手._双击树(项, _列)
+
+    def _树右键(self, 位置):
+        return self._项目树助手._树右键(位置)
 
     def _提示坏配置(self, 坏字段):
         """把「哪些设置因为值不合法被重置了」告诉用户（P1-7）。"""
@@ -2790,19 +2850,10 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
     def _取检查池(self):
         if self._检查池 is None:
             import 后台任务
-            self._检查池 = 后台任务.后台池(self)
+            # 最多两路并发：最新的 F9 可以马上开跑，旧任务被取消标记顶掉；
+            # 再多请求在队列里会因取消事件在 run() 入口直接退出。
+            self._检查池 = 后台任务.后台池(self, 最大线程=2)
         return self._检查池
-
-    def 等待语法检查(self, 超时=10.0):
-        """测试/退出前等待 F9 检查跑完（推进 Qt 事件循环，不阻塞界面线程）。"""
-        截止 = time.time() + max(0.0, 超时)
-        while time.time() < 截止:
-            QApplication.processEvents()
-            if not self._检查中 and not self._检查待跑:
-                return True
-            time.sleep(0.005)
-        QApplication.processEvents()
-        return not self._检查中 and not self._检查待跑
 
     def 检查语法(self):
         # 语法检查编译的是编辑区里的当前文本（见下面 编译源码 的入参），
@@ -2815,10 +2866,6 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
         # 先清掉上一次的错误行高亮：本轮若检查通过、报错位置解析不出来，
         # 或检查器自己出错，都不该继续挂着一条过期的红线。
         self.当前.清除错误行()
-        if self._检查中:
-            self._检查待跑 = True
-            self.状态("正在检查语法…")
-            return
         self._启动语法检查()
 
     def _启动语法检查(self):
@@ -2830,16 +2877,6 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
         路径 = 文档.文件路径 or os.path.join(self.项目目录, "未命名%s" % self.内核.扩展名)
         # 未定义清单写到**这个源文件所在的目录** —— 和 运行() 里内核自己
         # 写清单的位置保持同一个口径（见 核.默认报告路径）。
-        # 以前固定写 项目目录：文件在 项目/子目录/ 里时，按 F9 的未定义记录
-        # 落在项目根，而 F5 运行时落在子目录，同一个文件出现两份清单，
-        # 「打开未定义清单」又只看当前文件的目录 —— 按 F9 记下的那些
-        # 一条都看不到。用 取报告 拿共享实例：运行程序那边也用它，
-        # 两个实例各自「读一次、整份写回」会互相冲掉新增记录。
-        #
-        # 未命名文档 + 项目目录已经不存在时，**不要造报告路径**：
-        # 未定义报告.保存 会为了写清单把整个目录 makedirs 出来 ——
-        # 用户刚删掉的项目文件夹会被 F9 凭空复活成一个只装 未定义.txt 的目录。
-        # 这种时候用一份纯内存清单（None 路径，保存直接返回）。
         写在哪里 = (
             os.path.dirname(os.path.abspath(文档.文件路径))
             if 文档.文件路径
@@ -2851,27 +2888,26 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
         )
         文本 = 文档.取文本()
         编译 = self.内核.编译源码
+        # 新请求立即顶掉旧请求：旧任务只靠代次校验与取消标记丢弃，
+        # 不再排队等旧检查跑完才重查（大文件时用户按 F9 能马上看到新一轮）。
+        旧取消 = getattr(self, "_检查取消", None)
+        if 旧取消 is not None:
+            旧取消.set()
+        取消 = threading.Event()
+        self._检查取消 = 取消
         self._检查代 = getattr(self, "_检查代", 0) + 1
         代 = self._检查代
         self._检查中 = True
-        self._检查待跑 = False
 
         def 做检查():
-            # 错误信息要送进运行窗口的控制台，不能写 sys.stderr ——
-            # GUI 里 stderr 没有去处，用户按 F9 只看到状态栏一句
-            # 「语法有误，见运行窗口」，却根本看不到任何报错详情。
             import io
 
             缓冲 = io.StringIO()
-            # `代码` 必须**先赋 None**：编译源码若抛出意料之外的异常，
-            # finally 之后会直接判断结果 —— 变量没绑定的话 UnboundLocalError
-            # 会盖掉真正的错因。
             代码 = None
             意外 = None
             try:
                 代码, _ = 编译(文本, 路径, 报告, 缓冲)
             except Exception as e:  # noqa: BLE001
-                # 连检查器自己都崩了也要说话：静默失败会让人以为文件没问题。
                 意外 = e
             finally:
                 try:
@@ -2890,23 +2926,24 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
                 (False, "", RuntimeError(错误说明 or "后台检查任务失败")),
             )
 
-        self._取检查池().跑(做检查, 完成, 失败)
+        self._取检查池().跑(做检查, 完成, 失败, 取消=取消)
         self.状态("正在检查语法…")
 
     def _语法检查完成(self, 代, 文档, 文本, 结果):
         if not _还活着(self):
             return
         if 代 != getattr(self, "_检查代", 0):
+            # 旧任务的信号晚到：最新请求已经开始了，绝不能覆盖它的状态。
             return
         self._检查中 = False
+        if self._检查取消 is not None and self._检查取消.is_set():
+            return
         if not _还活着(文档) or 文档 is not self.当前:
             self.状态("检查已取消（文档已切换）")
-            self._续跑待检查()
             return
         if 文档.取文本() != 文本:
             # 检查期间编辑区变了：旧结果不能拿来标错误行、也不能报「通过」。
             self.状态("文档已修改，请重新检查语法")
-            self._续跑待检查()
             return
         成功, 详情, 意外 = 结果
         if 意外 is not None:
@@ -2920,23 +2957,15 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
             self._露出运行窗()
             self._写控制台((详情.rstrip("\n") if 详情 else "语法有误") + "\n")
             self.状态("语法有误，详情见运行窗口")
-            # 语法错误也直接定位到当前文档的出错行（和 F5 报错一套逻辑）
             try:
                 self._定位报错(详情 or "")
             except Exception:  # noqa: BLE001
                 pass
         else:
             if 详情.strip():
-                # 有提示（比如未定义名清单）也要让用户看见控制台。
                 self._露出运行窗()
                 self._写控制台(详情.rstrip("\n") + "\n")
             self.状态("检查通过")
-        self._续跑待检查()
-
-    def _续跑待检查(self):
-        if getattr(self, "_检查待跑", False) and _还活着(self):
-            self._检查待跑 = False
-            self._启动语法检查()
 
     def _定位报错(self, 输出文本):
         """从运行/语法检查的输出里解析报错行号，切到对应文档并标红那一行。
@@ -4147,6 +4176,9 @@ class 主窗(QMainWindow, 会话方法, 项目树方法):
                 # 作废还在路上的 F9 结果并等后台线程收尾，
                 # 避免窗口销毁后工作线程还回调 _语法检查完成。
                 self._检查代 = getattr(self, "_检查代", 0) + 1
+                取消 = getattr(self, "_检查取消", None)
+                if 取消 is not None:
+                    取消.set()
                 检查池.等(3000)
             查询器 = getattr(self, "_版本查询", None)
             if 查询器 is not None:

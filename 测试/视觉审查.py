@@ -26,12 +26,14 @@ import tempfile
 
 根 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 根)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.argv = [sys.argv[0]]
 
 输出 = os.path.join(根, "截图审查")
 os.makedirs(输出, exist_ok=True)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from 测试工具 import 等语法检查  # noqa: E402
 
 import 核工坊Qt  # noqa: E402
 
@@ -87,7 +89,7 @@ def 主():
     窗.打开(坏)
     等(应用, 10)
     窗.检查语法()
-    窗.等待语法检查()
+    等语法检查(窗)
     存(窗, "05_主窗_语法错误", 应用)
 
     # —— 6. 窄窗口 ——

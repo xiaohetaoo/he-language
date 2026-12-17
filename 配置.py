@@ -56,8 +56,148 @@ def _可转整数(值):
     return None
 
 
+#: 配置文件结构版本：写盘时带在顶层，读盘时先迁移再清洗。
+#: v1（无版本号）→ v2：最近/上次标签去重（非字符串项交给校验器摘除并留痕）。
+当前配置版本 = 2
+配置版本键 = "配置版本"
+
+
+def _校验整数(下限, 上限):
+    def 校验(值):
+        数 = _可转整数(值)
+        if 数 is None or not (下限 <= 数 <= 上限):
+            return None, "不是 %d–%d 的整数" % (下限, 上限)
+        return 数, None
+
+    return 校验
+
+
+def _校验布尔(值):
+    if not isinstance(值, bool):
+        return None, "不是 true/false"
+    return 值, None
+
+
+def _校验字符串(值, 非空=False):
+    if not isinstance(值, str):
+        return None, "不是字符串"
+    if 非空 and not 值.strip():
+        return None, "不是非空字符串"
+    return 值, None
+
+
+def _校验选项(允许们):
+    def 校验(值):
+        if 值 not in 允许们:
+            return None, "不是已知选项（只有 %s）" % "、".join(
+                "「%s」" % 项 for 项 in 允许们
+            )
+        return 值, None
+
+    return 校验
+
+
+def _校验字符串列表(上限=None, 去重=False, 报非串=False):
+    def 校验(值):
+        if not isinstance(值, list):
+            return None, "不是列表"
+        含非串 = any(not isinstance(项, str) for 项 in 值)
+        结果 = []
+        见过 = set()
+        for 项 in 值:
+            if not isinstance(项, str):
+                continue
+            if 去重 and 项 in 见过:
+                continue
+            见过.add(项)
+            结果.append(项)
+            if 上限 is not None and len(结果) >= 上限:
+                break
+        原因 = "列表里有非字符串项（已丢弃那些项）" if (报非串 and 含非串) else None
+        return 结果, 原因
+
+    return 校验
+
+
+#: 配置 schema：字段名 → (校验函数, 校验出问题时是否保留修复后的部分结果)。
+#: 新增字段只改这张表；未知字段原样保留，留给更高版本读写，不在旧版被抹掉。
+_字段规则 = {
+    "制表宽": (_校验整数(1, 16), False),
+    "字号": (_校验整数(8, 40), False),
+    "缩进线": (_校验布尔, False),
+    "行号": (_校验布尔, False),
+    "自动高亮": (_校验布尔, False),
+    "自动补全": (_校验布尔, False),
+    "窗口最大化": (_校验布尔, False),
+    "项目树": (_校验布尔, False),
+    "对照表": (_校验布尔, False),
+    "运行前清空": (_校验布尔, False),
+    "隐藏菜单栏": (_校验布尔, False),
+    "最近": (_校验字符串列表(去重=True, 报非串=True), True),
+    "上次标签": (_校验字符串列表(上限=20, 去重=True, 报非串=True), True),
+    "上次当前标签": (_校验字符串, False),
+    "窗口尺寸": (_校验字符串, False),
+    "窗口位置": (_校验字符串, False),
+    "主题": (_校验选项(("深色", "浅色")), False),
+    "项目目录": (lambda 值: _校验字符串(值, 非空=True), False),
+}
+
+
+def _迁移_1到2(数据):
+    """v1 → v2：最近/上次标签里的字符串项去重。
+
+    非字符串项在这里原样留着，交给后面的 schema 校验摘掉并写入 上次问题；
+    若在迁移里就悄悄过滤，用户永远不知道配置里混进过坏条目。
+    上次标签的 20 条上限也由校验器在摘掉坏项后再截，避免坏项挤掉有效路径。
+    """
+    结果 = dict(数据)
+    for 键 in ("最近", "上次标签"):
+        值 = 结果.get(键)
+        if not isinstance(值, list):
+            continue
+        去重 = []
+        见过 = set()
+        for 项 in 值:
+            if isinstance(项, str):
+                if 项 in 见过:
+                    continue
+                见过.add(项)
+            去重.append(项)
+        结果[键] = 去重
+    return 结果
+
+
+_迁移步骤 = {1: _迁移_1到2}
+
+
+def _迁移配置(原):
+    """按顶层版本号把配置迁移到当前 schema 版本，返回 (数据, 问题列表)。
+
+    没有版本号的旧文件按 v1 处理；版本号高于当前程序时不做猜测迁移，
+    保留原有字段按当前规则尽力读，未知字段也原样保留。
+    """
+    问题 = []
+    原版本 = 原.get(配置版本键, 1)
+    if isinstance(原版本, bool) or not isinstance(原版本, int) or 原版本 < 1:
+        问题.append((配置版本键, "版本号不合法（%r），按 v1 读取" % (原版本,)))
+        原版本 = 1
+    数据 = dict(原)
+    if 原版本 > 当前配置版本:
+        return 数据, 问题
+    版本 = 原版本
+    while 版本 < 当前配置版本:
+        步骤 = _迁移步骤.get(版本)
+        if 步骤 is None:
+            版本 = 当前配置版本
+            break
+        数据 = 步骤(数据)
+        版本 += 1
+    数据[配置版本键] = 当前配置版本
+    return 数据, 问题
+
+
 def _清洗配置(原):
-    """按 schema 校验配置，返回 (干净配置, 问题列表)。
+    """按 schema 表校验配置，返回 (干净配置, 问题列表)。
 
     为什么必须有这一层（P1-7）：`读配置()` 以前只挡住了「JSON 解析失败」，
     一经成功就原样返回。而配置文件是可以被手改、被别的版本写、被同步工具
@@ -73,78 +213,27 @@ def _清洗配置(原):
     处理原则：**坏字段丢掉（由调用方的默认值兜底），好字段一个不动**。
     丢掉而不是「修成一个猜的值」—— 猜错了用户更难查。
     """
-    问题 = []
     if not isinstance(原, dict):
-        问题.append(("(整个文件)", "顶层不是对象（实际是 %s）" % type(原).__name__))
-        return {}, 问题
+        return {}, [("(整个文件)", "顶层不是对象（实际是 %s）" % type(原).__name__)]
 
+    数据, 问题 = _迁移配置(原)
     净 = {}
-    for 键, 值 in 原.items():
-        坏 = None
-
-        if 键 == "制表宽":
-            数 = _可转整数(值)
-            if 数 is None or not (1 <= 数 <= 16):
-                坏 = "不是 1–16 的整数"
-            else:
-                值 = 数
-
-        elif 键 == "字号":
-            数 = _可转整数(值)
-            # 与 主题.字号最小 / 字号最大 保持一致：手改成 0、999 这类
-            # 合法整数也算坏字段，免得把超范围值原样留在净化后的配置里。
-            if 数 is None or not (8 <= 数 <= 40):
-                坏 = "不是 8–40 的整数"
-            else:
-                值 = 数
-
-        elif 键 in ("缩进线", "行号", "自动高亮", "自动补全", "窗口最大化", "项目树", "对照表", "运行前清空"):
-            if not isinstance(值, bool):
-                坏 = "不是 true/false"
-
-        elif 键 == "最近":
-            if not isinstance(值, list):
-                坏 = "不是列表"
-            else:
-                值 = [x for x in 值 if isinstance(x, str)]
-                if len(值) != len(原[键]):
-                    坏 = "列表里有非字符串项（已丢弃那些项）"
-                    # 这一条不算「整个字段作废」：合法项留着更有用
-                    问题.append((键, 坏))
-                    净[键] = 值
-                    continue
-
-        elif 键 == "上次标签":
-            # 上次会话开着哪些文件（只恢复文件标签，不恢复未保存的草稿）
-            if not isinstance(值, list):
-                坏 = "不是列表"
-            else:
-                值 = [x for x in 值 if isinstance(x, str)][:20]
-
-        elif 键 == "上次当前标签":
-            if not isinstance(值, str):
-                坏 = "不是字符串"
-
-        elif 键 in ("窗口尺寸", "窗口位置"):
-            if not isinstance(值, str):
-                坏 = "不是字符串"
-
-        elif 键 == "主题":
-            # 只认**真实存在**的主题名。以前只判「是不是字符串」，
-            # 手改成 "粉色" 也能过 —— 启动后 主题名="粉色"、实际套的是
-            # 深色表，存配置又原样写回，顶栏深色标题栏判断按
-            # `主题名 == "深色"` 走，于是深色界面配浅色标题栏。
-            if 值 not in ("深色", "浅色"):
-                坏 = "不是已知主题（只有「深色」「浅色」）"
-
-        elif 键 == "项目目录":
-            if not isinstance(值, str) or not 值.strip():
-                坏 = "不是非空字符串"
-
+    for 键, 值 in 数据.items():
+        if 键 == 配置版本键:
+            continue
+        规则 = _字段规则.get(键)
+        if 规则 is None:
+            # 更高版本写入的新字段不拦，降级运行时也能原样写回去。
+            净[键] = 值
+            continue
+        校验, 保留部分 = 规则
+        新值, 坏 = 校验(值)
         if 坏:
             问题.append((键, 坏))
+            if 保留部分 and 新值 is not None:
+                净[键] = 新值
             continue
-        净[键] = 值
+        净[键] = 新值
     return 净, 问题
 
 
@@ -196,8 +285,12 @@ def 存配置(配置):
             prefix="." + os.path.basename(路径) + ".",
             suffix=".tmp", dir=目录,
         )
+        落盘 = 配置
+        if isinstance(配置, dict):
+            落盘 = dict(配置)
+            落盘[配置版本键] = 当前配置版本
         with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(配置, f, ensure_ascii=False, indent=2)
+            json.dump(落盘, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
         os.replace(临时, 路径)

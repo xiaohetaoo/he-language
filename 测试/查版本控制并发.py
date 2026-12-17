@@ -17,21 +17,19 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+这里 = os.path.dirname(os.path.abspath(__file__))
+根目录 = os.path.dirname(这里)
+sys.path.insert(0, 根目录)
+sys.path.insert(0, 这里)
 
 import 版本控制  # noqa: E402
+from 测试工具 import 检查器  # noqa: E402
 
-问题 = []
+验 = 检查器("版本控制并发")
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 class 假结果:
@@ -89,9 +87,4 @@ finally:
     版本控制.subprocess.run = 原run
 
 print()
-if 问题:
-    print("失败 %d 项：" % len(问题))
-    for 说明, 详情 in 问题:
-        print("  - %s%s" % (说明, ("：" + 详情) if 详情 else ""))
-    sys.exit(1)
-print("git 查询并发上限通过")
+sys.exit(验.结束())

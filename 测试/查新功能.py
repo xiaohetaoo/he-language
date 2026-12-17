@@ -197,9 +197,9 @@ try:
 except Exception as e:  # noqa: BLE001
     检(False, "GBK 保存的未定义清单读不了：%s: %s" % (type(e).__name__, e))
 
-# 写进表（拿副本试，不动真的 核.py）
+# 写进表（拿副本试，不动真的 核对照表.py）
 核副本 = os.path.join(工作区, "核副本.py")
-with open(os.path.join(根目录, "核.py"), encoding="utf-8", newline="") as f:
+with open(os.path.join(根目录, "核对照表.py"), encoding="utf-8", newline="") as f:
     源码 = f.read()
 with open(核副本, "w", encoding="utf-8", newline="") as f:
     f.write(源码)
@@ -212,7 +212,7 @@ with open(核副本, encoding="utf-8", newline="") as f:
 # 语法仍要正常
 try:
     compile(新源码, "核副本", "exec")
-    检(True, "补完之后核.py 语法仍正常")
+    检(True, "补完之后核对照表.py 语法仍正常")
 except SyntaxError as e:
     检(False, "补完之后语法坏了：%s" % e)
 

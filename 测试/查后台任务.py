@@ -125,6 +125,29 @@ print("== 五、池的等()能等到队列收尾 ==")
 检("等()返回 True", 池.等(3000) is True)
 检("排队任务确实执行了", 完成 == ["ok"], repr(完成))
 
+print("== 五之二、最大线程=2 允许新任务不等旧任务 ==")
+池2 = 后台任务.后台池(最大线程=2)
+闸 = threading.Barrier(2)
+并行结果 = []
+
+
+def 同时跑():
+    闸.wait(timeout=3)
+    return "并行"
+
+
+池2.跑(同时跑, lambda 值: 并行结果.append(值))
+池2.跑(同时跑, lambda 值: 并行结果.append(值))
+截止 = time.time() + 4.0
+while len(并行结果) < 2 and time.time() < 截止:
+    应用.processEvents()
+    time.sleep(0.01)
+检("两任务能同时开跑，不被单线程队列卡住", len(并行结果) == 2,
+   repr(并行结果))
+池2.等(3000)
+池2.deleteLater()
+应用.processEvents()
+
 print("== 六、版本查询器停()后不再补跑排队查询 ==")
 import 版本查询  # noqa: E402
 

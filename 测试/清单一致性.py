@@ -27,16 +27,13 @@ sys.path.insert(0, 根目录)
 sys.path.insert(0, 这里)
 
 import 文件清单 as 清  # noqa: E402
+from 测试工具 import 检查器  # noqa: E402
 
-问题 = []
+验 = 检查器("清单一致性")
 
 
 def 检(条件, 说明, 详情=""):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !!   %s%s" % (说明, ("  " + 详情) if 详情 else ""))
+    return 验.检(条件, 说明, 详情)
 
 
 print("--- 一、清单里的文件磁盘上都在吗 ---")
@@ -148,9 +145,4 @@ zip全 = set(zip清单)
    "归档缺：%s" % sorted(缺模板))
 
 print()
-if 问题:
-    print("清单一致性：%d 处问题" % len(问题))
-    for 一 in 问题:
-        print("   -", 一)
-    sys.exit(1)
-print("清单一致性全部正常")
+sys.exit(验.结束())

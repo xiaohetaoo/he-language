@@ -16,19 +16,19 @@
 import os
 import sys
 
-根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if 根目录 not in sys.path:
-    sys.path.insert(0, 根目录)
+这里 = os.path.dirname(os.path.abspath(__file__))
+根目录 = os.path.dirname(这里)
+for _路 in (根目录, 这里):
+    if _路 not in sys.path:
+        sys.path.insert(0, _路)
 
-问题 = []
+from 测试工具 import 检查器  # noqa: E402
+
+验 = 检查器("测试安静")
 
 
 def 检(条件, 说明):
-    if 条件:
-        print("  ok   %s" % 说明)
-    else:
-        print("  FAIL %s" % 说明)
-        问题.append(说明)
+    return 验.检(条件, 说明)
 
 
 def 读(路径):
@@ -74,7 +74,4 @@ for 名称, 脚本 in 模.测试集:
    % ("、".join(漏设) if 漏设 else "无"))
 
 print()
-if 问题:
-    print("测试安静性检查未通过：%d 项" % len(问题))
-    sys.exit(1)
-print("测试安静性检查通过：回归默认后台离屏，不弹窗")
+sys.exit(验.结束())

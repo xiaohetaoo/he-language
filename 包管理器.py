@@ -66,12 +66,15 @@ pip 要处理 wheel、依赖解析、虚拟环境、源码编译 —— 那套�
     核 卸载 <包名>
     核 包列表
 """
+import contextlib
 import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from urllib.parse import urlsplit
 import tempfile
 import zipfile
@@ -210,10 +213,6 @@ def 写索引(包们, 路径=None):
     _写JSON原子(路径, {"包": 包们})
 
 
-#: 上一次 读记录() 发现记录文件损坏的路径；写记录前先备份它再覆盖。
-_上次损坏记录 = None
-
-
 def _记录文件损坏(路径):
     try:
         with open(路径, encoding="utf-8-sig") as f:
@@ -244,36 +243,111 @@ def _备份损坏记录(路径):
             return None
 
 
-def 读记录():
-    """读「装了什么」的记录。"""
-    global _上次损坏记录
+#: 同一进程内先串行化记录读改写；跨进程再由 `.lock` 文件锁兜底。
+_记录互斥 = threading.RLock()
+
+
+@contextlib.contextmanager
+def _记录文件锁(路径, 超时=5.0):
+    """跨进程排它锁：锁在 `记录路径 + '.lock'` 上，不锁记录文件本身。
+
+    记录文件用 `os.replace` 原子替换，锁它会让另一进程锁住一个已被
+    换走的 inode；单独的锁文件一直存在，Windows 用 msvcrt 锁 1 字节，
+    其它平台用 fcntl.flock，拿不到就短暂重试到超时。
+    """
+    锁路径 = 路径 + ".lock"
+    _确保目录(os.path.dirname(锁路径) or ".")
+    截止 = time.time() + max(0.0, 超时)
+    文件 = open(锁路径, "a+b")
+    try:
+        if os.fstat(文件.fileno()).st_size == 0:
+            文件.write(b"\0")
+            文件.flush()
+        文件.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(文件.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.time() >= 截止:
+                        raise TimeoutError("等待已装记录文件锁超时：%s" % 锁路径)
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                文件.seek(0)
+                try:
+                    msvcrt.locking(文件.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+        else:
+            import fcntl
+            while True:
+                try:
+                    fcntl.flock(文件.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.time() >= 截止:
+                        raise TimeoutError("等待已装记录文件锁超时：%s" % 锁路径)
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                try:
+                    fcntl.flock(文件.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+    finally:
+        文件.close()
+
+
+@contextlib.contextmanager
+def _记录事务():
     路径 = 记录路径()
+    with _记录互斥:
+        with _记录文件锁(路径):
+            yield 路径
+
+
+def _读记录文件(路径):
     try:
         with open(路径, encoding="utf-8-sig") as f:
             原 = json.load(f)
     except FileNotFoundError:
-        _上次损坏记录 = None
         return {}
-    except Exception:
-        _上次损坏记录 = 路径
+    except Exception:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
         return {}
-    if isinstance(原, dict):
-        _上次损坏记录 = None
-        return 原
-    _上次损坏记录 = 路径
-    return {}
+    return 原 if isinstance(原, dict) else {}
+
+
+def 读记录():
+    """读「装了什么」的记录。损坏时返回 {}，下次写记录前会备份原文件。"""
+    return _读记录文件(记录路径())
+
+
+def _写记录文件(路径, 记录):
+    路径 = 路径 or 记录路径()
+    # 每次落盘前现查原文件是否损坏，不再依赖模块级 `_上次损坏记录`：
+    # 上一位调用者读坏了跟当前写入没读坏是两回事，全局状态还会串进程/线程。
+    if _记录文件损坏(路径):
+        _备份损坏记录(路径)
+    _写JSON原子(路径, 记录)
 
 
 def 写记录(记录):
-    global _上次损坏记录
     路径 = 记录路径()
-    if _上次损坏记录 == 路径:
-        # 读记录时看到原文件损坏，写新记录前先备份原内容；
-        # 若用户期间已经手工修好，就不再把它当损坏文件挪走。
-        if _记录文件损坏(路径):
-            _备份损坏记录(路径)
-        _上次损坏记录 = None
-    _写JSON原子(路径, 记录)
+    with _记录事务():
+        _写记录文件(路径, 记录)
+
+
+def 改记录(修改):
+    """在跨进程锁内完成「读记录 → 修改函数(记录) → 写记录」，避免并发丢更新。"""
+    with _记录事务() as 路径:
+        记录 = _读记录文件(路径)
+        修改(记录)
+        _写记录文件(路径, 记录)
 
 
 def _确保目录(路径):
@@ -935,16 +1009,17 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
         # 会一直堆 `核安装_xxxxxx.zip`（装一次留一个，永远没人清）。
         _删中间文件(下载的)
 
-    # 记录
-    记录 = 读记录()
-    记录[包名] = {
-        "版本": 要装版本,
-        "简介": 简介,
-        "来源": 来源,
-        "安装时间": _现在(),
-    }
+    # 记录：在跨进程锁内读改写，两个安装进程同时装不同包不会互相覆盖。
+    def _记下新包(记录):
+        记录[包名] = {
+            "版本": 要装版本,
+            "简介": 简介,
+            "来源": 来源,
+            "安装时间": _现在(),
+        }
+
     try:
-        写记录(记录)
+        改记录(_记下新包)
     except OSError as e:
         # 包已经搬进库目录了，不能假装整件事失败让用户重复安装；
         # 但记录没写下来，下次列表/卸载会找不到它，必须说清楚。
@@ -1051,9 +1126,12 @@ def 卸(包名):
                 return False, "「%s」的文件删不掉：%s" % (包名, e)
             if os.path.exists(实际):
                 return False, "「%s」的文件删不掉（可能正被占用）" % 包名
-    记录.pop(包名, None)
+
+    def _去掉记录(当前记录):
+        当前记录.pop(包名, None)
+
     try:
-        写记录(记录)
+        改记录(_去掉记录)
     except OSError as e:
         return False, (
             "「%s」的文件已经删掉，但已装记录写不进去：%s\n"

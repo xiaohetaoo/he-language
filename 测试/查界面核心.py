@@ -12,24 +12,24 @@
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 
-根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+这里 = os.path.dirname(os.path.abspath(__file__))
+根目录 = os.path.dirname(这里)
 sys.path.insert(0, 根目录)
+sys.path.insert(0, 这里)
 
 import 界面核心  # noqa: E402
+from 测试工具 import 临时目录, 清理目录, 检查器  # noqa: E402
 
-坏 = []
+验 = 检查器("界面核心")
 
 
 def 检(条件, 说明):
-    print(("  ok   " if 条件 else "  !!   ") + 说明)
-    if not 条件:
-        坏.append(说明)
+    return 验.检(条件, 说明)
 
 
-目录 = tempfile.mkdtemp(prefix="核界面核心_")
+目录 = 临时目录("核界面核心_")
 旧目录 = os.getcwd()
 try:
     os.chdir(目录)
@@ -164,10 +164,7 @@ try:
        "根目录不存在返回空，不抛异常")
 finally:
     os.chdir(旧目录)
-    import shutil
-
-    shutil.rmtree(目录, ignore_errors=True)
+    清理目录(目录)
 
 print()
-print("界面共用纯逻辑：%d 处问题" % len(坏))
-sys.exit(1 if 坏 else 0)
+sys.exit(验.结束())

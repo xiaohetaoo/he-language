@@ -13,31 +13,27 @@ import importlib
 import json
 import os
 import sys
-import tempfile
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 根目录 = os.path.dirname(这里)
-if 根目录 not in sys.path:
-    sys.path.insert(0, 根目录)
+for _路 in (根目录, 这里):
+    if _路 not in sys.path:
+        sys.path.insert(0, _路)
 
-临时 = tempfile.mkdtemp(prefix="核工坊配置_")
+from 测试工具 import 临时目录, 清理目录, 检查器  # noqa: E402
+
+临时 = 临时目录("核工坊配置_")
 os.environ["核工坊_配置目录"] = 临时
 
 import 配置  # noqa: E402
 
 importlib.reload(配置)
 
-问题 = []
+验 = 检查器("配置")
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append(说明)
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 路径 = 配置.配置路径()
@@ -169,6 +165,44 @@ os.remove(路径)
 检(读回 == {}, "没有配置文件时返回空配置")
 检(not 配置.上次问题, "首次运行不留「坏配置」痕迹（实际 %r）" % (配置.上次问题,))
 
+print("== schema 版本与迁移 ==")
+with open(路径, "w", encoding="utf-8") as f:
+    json.dump({
+        "主题": "浅色",
+        "最近": ["a.xht", "a.xht", "b.xht", 5],
+        "上次标签": ["p.xht", "p.xht"],
+    }, f)
+读回 = 配置.读配置()
+检("旧配置迁移时最近去重且保留字符串项",
+   读回.get("最近") == ["a.xht", "b.xht"], repr(读回.get("最近")))
+检("旧配置迁移时上次标签去重",
+   读回.get("上次标签") == ["p.xht"], repr(读回.get("上次标签")))
+检("读出的配置不带内部版本键", 配置.配置版本键 not in 读回, repr(读回))
+配置.存配置({"主题": "深色"})
+with open(路径, encoding="utf-8") as f:
+    _盘 = json.load(f)
+检("写盘时带上当前 schema 版本",
+   _盘.get(配置.配置版本键) == 配置.当前配置版本, repr(_盘))
+_迁后, _迁问题 = 配置._迁移配置({"配置版本": 1, "最近": ["x", "x"]})
+检("_迁移配置 能把 v1 迁到当前版本",
+   _迁后.get("最近") == ["x"]
+   and _迁后.get(配置.配置版本键) == 配置.当前配置版本,
+   repr(_迁后))
+净未来, _ = 配置._清洗配置({"主题": "浅色", "未来字段": 123})
+检("未知字段原样保留，不导致降级丢失",
+   净未来.get("未来字段") == 123, repr(净未来))
+净坏项, 问坏项 = 配置._清洗配置({"最近": ["a.xht", "a.xht", 5, None]})
+检("旧配置里的坏条目被摘掉且留痕",
+   净坏项.get("最近") == ["a.xht"] and any(k == "最近" for k, _ in 问坏项),
+   "%r / %r" % (净坏项, 问坏项))
+净截断, 问截断 = 配置._清洗配置({
+    "上次标签": ["p%02d.xht" % i for i in range(25)] + [3, "p00.xht"],
+})
+检("上次标签先摘坏项再截到 20 条且留痕",
+   净截断.get("上次标签") == ["p%02d.xht" % i for i in range(20)]
+   and any(k == "上次标签" for k, _ in 问截断),
+   "%r / %r" % (净截断, 问截断))
+
 print("== Tk 旧版与 Qt 版共用同一份配置规则 ==")
 # 回归：Tk 版以前自带一套「json.load 成功就原样返回」的读法，
 # 同一个 工坊配置.json，Qt 认为该丢掉的坏字段，Tk 直接 int() 炸在启动里。
@@ -209,9 +243,5 @@ print("=" * 62)
 净2, _ = 配置._清洗配置({"主题": "浅色"})
 检("合法主题照常保留", 净2.get("主题") == "浅色", repr(净2))
 
-if 问题:
-    print("发现 %d 处配置问题：" % len(问题))
-    for 项 in 问题:
-        print("  · %s" % 项)
-    sys.exit(1)
-print("配置读写正常（原子写、失败不炸）")
+清理目录(临时)
+sys.exit(验.结束())

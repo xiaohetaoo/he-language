@@ -84,12 +84,20 @@ class 函数任务(QRunnable):
 
 
 class 后台池(QObject):
-    """单线程后台池：同一时刻只跑一个任务，避免连点堆出并发子进程。"""
+    """后台池：默认单线程，同一时刻只跑一个任务，避免连点堆出并发子进程。
 
-    def __init__(self, 父=None):
+    需要「新任务立即顶掉旧任务」场景（如 F9 语法检查）可传 `最大线程=2`，
+    配合调用方的取消事件与代次校验，让最新一次检查能马上开跑而旧结果被丢弃。
+    """
+
+    def __init__(self, 父=None, 最大线程=1):
         super().__init__(父)
         self._池 = QThreadPool(self)
-        self._池.setMaxThreadCount(1)
+        try:
+            线程数 = max(1, int(最大线程))
+        except (TypeError, ValueError):
+            线程数 = 1
+        self._池.setMaxThreadCount(线程数)
         self._任务号 = 0
         self._完成回调 = {}
         self._失败回调 = {}

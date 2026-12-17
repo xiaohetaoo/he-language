@@ -11,6 +11,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.argv = [sys.argv[0]]
 # 默认离屏：单独跑这个测试时也不该把主窗弹到前台抢焦点。
 # 要看真实窗口：先设 QT_QPA_PLATFORM=windows 再跑。
@@ -24,6 +25,7 @@ import 核工坊Qt as gq
 import 查找对话框
 import 设置窗口Qt
 import 配置
+from 测试工具 import 等语法检查  # noqa: E402
 
 失败 = []
 
@@ -720,13 +722,13 @@ def 主():
         _编N.置文本('核说("好")\n')
         应用.processEvents()
         _窗.检查语法()
-        _窗.等待语法检查()
+        等语法检查(_窗)
         应用.processEvents()
         检查(_窗.状态左.text() == "检查通过", "未保存也能检查语法（正确语法）")
         _编N.置文本("核说(1 +\n")
         应用.processEvents()
         _窗.检查语法()
-        _窗.等待语法检查()
+        等语法检查(_窗)
         应用.processEvents()
         检查("语法有误" in _窗.状态左.text(), "未保存也能检查语法（错误语法）")
     finally:

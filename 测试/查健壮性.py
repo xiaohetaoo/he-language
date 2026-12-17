@@ -27,6 +27,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 目录 = tempfile.mkdtemp(prefix="核健壮性_")
 os.environ["核工坊_配置目录"] = 目录
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QTextFormat  # noqa: E402
@@ -39,6 +40,7 @@ import 核工坊Qt  # noqa: E402
 import 查找对话框  # noqa: E402
 import 版本控制窗口  # noqa: E402
 import 主题  # noqa: E402
+from 测试工具 import 等语法检查  # noqa: E402
 
 窗 = 核工坊Qt.主窗()
 坏 = []
@@ -129,7 +131,7 @@ with open(乙, "w", encoding="utf-8") as f:
 编2 = 窗.打开(乙)
 检(编2 is not None, "子目录里的文件能打开")
 窗.检查语法()
-窗.等待语法检查()
+等语法检查(窗)
 子清单 = os.path.join(子, 核.未定义文件名)
 根清单 = os.path.join(项目根, 核.未定义文件名)
 检(os.path.isfile(子清单), "清单写在子目录：%s" % 子清单)
@@ -319,7 +321,7 @@ finally:
 # 把刚删掉的目录 makedirs 复活。
 不存在 = os.path.join(目录, "根本没有这个项目")
 查窗.检查语法()
-查窗.等待语法检查()
+等语法检查(查窗)
 检(not os.path.exists(不存在), "F9 不会凭空重建已删掉的项目目录")
 查窗.close()
 彻底销毁(查窗)
@@ -489,7 +491,7 @@ try:
     if 窗.当前 is None:
         窗.新建()
     窗.检查语法()
-    窗.等待语法检查()
+    等语法检查(窗)
     _状态文 = 窗.状态左.text()
     检("内部出错" in _状态文, "F9 内部异常会说出来（实际 %r）" % _状态文)
     检("模拟内核内部故障" in 窗.控制台.toPlainText(),

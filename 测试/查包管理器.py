@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 
 这里 = os.path.dirname(os.path.abspath(__file__))
@@ -1068,6 +1070,30 @@ _备份路径 = os.path.join(库目录, _备份们[0]) if _备份们 else None
 包管理器.写记录(_损坏前记录)
 if _备份路径 and os.path.exists(_备份路径):
     os.remove(_备份路径)
+
+print()
+print("== 改记录在锁内读改写，并发不丢更新 ==")
+包管理器.写记录({})
+
+
+def _并发加键(名):
+    包管理器.改记录(
+        lambda 记录: (time.sleep(0.03), 记录.__setitem__(名, {"版本": "1"}))[0]
+    )
+
+
+_线程们 = [threading.Thread(target=_并发加键, args=("并发包%d" % i,))
+         for i in range(2)]
+for _t in _线程们:
+    _t.start()
+for _t in _线程们:
+    _t.join(10)
+_并发后 = 包管理器.读记录()
+检("并发两路改记录都保留下来，没有后写覆盖先写（实际 %r）" % (sorted(_并发后),),
+   "并发包0" in _并发后 and "并发包1" in _并发后)
+检("记录锁文件保留在记录旁边",
+   os.path.exists(包管理器.记录路径() + ".lock"))
+包管理器.写记录(_损坏前记录)
 
 shutil.rmtree(库目录, ignore_errors=True)
 shutil.rmtree(工作区, ignore_errors=True)

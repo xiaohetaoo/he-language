@@ -12,29 +12,26 @@
 """
 
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 
-根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-临时 = tempfile.mkdtemp(prefix="核启动导入_")
+这里 = os.path.dirname(os.path.abspath(__file__))
+根目录 = os.path.dirname(这里)
+sys.path.insert(0, 这里)
+
+from 测试工具 import 临时目录, 清理目录, 检查器  # noqa: E402
+
+临时 = 临时目录("核启动导入_")
 库 = os.path.join(临时, "库")
 环境 = dict(os.environ)
 环境["核语言_库目录"] = 库
 环境["PYTHONIOENCODING"] = "utf-8"
 
-问题 = []
+验 = 检查器("启动导入")
 
 
 def 检(说明, 条件, 详情=""):
-    if 条件:
-        print("  OK  %s" % 说明)
-    else:
-        问题.append((说明, 详情))
-        print("  !! %s" % 说明)
-        if 详情:
-            print("        %s" % 详情)
+    return 验.检(条件, 说明, 详情)
 
 
 代码 = (
@@ -62,12 +59,7 @@ try:
     检("库目录仍按环境变量解析", ("库路径=" + os.path.abspath(库)) in (结果.stdout or ""),
        "输出=%r" % (结果.stdout or ""))
 finally:
-    shutil.rmtree(临时, ignore_errors=True)
+    清理目录(临时)
 
 print()
-if 问题:
-    print("启动导入：%d 处问题" % len(问题))
-    for 说明, 详情 in 问题:
-        print("  - %s%s" % (说明, ("：" + 详情) if 详情 else ""))
-    sys.exit(1)
-print("启动导入轻量性通过")
+sys.exit(验.结束())

@@ -19,11 +19,13 @@ os.environ["核工坊_配置目录"] = _测试配置
 根 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if 根 not in sys.path:
     sys.path.insert(0, 根)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QKeyEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from 测试工具 import 等语法检查  # noqa: E402
 
 应用 = QApplication.instance() or QApplication([])
 import 主题  # noqa: E402
@@ -716,12 +718,12 @@ w._本轮输出字 = 0
 w._显示文档(编)
 编.置文本("核定义 f(：\n    核通过\n")
 w.检查语法()
-w.等待语法检查()
+等语法检查(w)
 检(编._错误行 == 1, "F9 语法检查失败后标出出错行", str(编._错误行))
 编.置文本("核定义 f()：\n    核通过\n")
 编.标出错行(1)
 w.检查语法()
-w.等待语法检查()
+等语法检查(w)
 检(编._错误行 is None, "F9 语法检查通过后清除旧的出错行高亮")
 
 # F9 后台化：慢检查不阻塞调用方；检查期间改了文本，旧结果作废不误标错误。
@@ -741,7 +743,7 @@ try:
     _同步耗时 = time.time() - _起
     检(_同步耗时 < 0.2, "F9 语法检查立即返回，不阻塞界面",
        "同步耗时 %.3fs" % _同步耗时)
-    检(w.等待语法检查(5), "后台 F9 检查能收尾")
+    检(等语法检查(w, 5), "后台 F9 检查能收尾")
     检("检查通过" in w.状态左.text(), "后台 F9 检查结果回到状态栏",
        w.状态左.text())
 
@@ -749,10 +751,19 @@ try:
     w.检查语法()
     # 检查还在后台跑时把编辑区改成正确内容；旧结果不能把文档标成语法有误。
     编.置文本('核说(1)\n')
-    检(w.等待语法检查(5), "改文档后后台 F9 检查也能收尾")
+    检(等语法检查(w, 5), "改文档后后台 F9 检查也能收尾")
     检("文档已修改" in w.状态左.text(), "F9 检查期间改动文档会丢弃旧结果",
        w.状态左.text())
     检(编._错误行 is None, "被丢弃的旧检查结果不会残留错误行高亮")
+
+    编.置文本("核说(1 +\n")
+    w.检查语法()
+    编.置文本('核说(1)\n')
+    w.检查语法()
+    检(等语法检查(w, 5), "连续按 F9 时最新一轮能收尾")
+    检("检查通过" in w.状态左.text(),
+       "新 F9 请求立即顶掉旧检查，旧结果不覆盖新结果",
+       w.状态左.text())
 finally:
     w.内核.编译源码 = _原编译_慢
     编.清除错误行()
