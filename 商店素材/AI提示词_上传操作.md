@@ -1,17 +1,22 @@
-# AI 提示词：核工坊 0.3.9 上传操作
+# AI 提示词：核工坊 0.6.0 上传操作（GitHub）
 
-> **这份文件的用途**：把「上传」这一步交给另一个 AI 执行。
+> **这份文件的用途**：把「上传到 GitHub」这一步交给另一个 AI 执行。
 > 你（另一个 AI）读完这份就动手，**不需要问用户**，除非撞到「铁律」里的事。
 >
-> 生成时间：2026-12-09
+> 生成时间：2026-12-09（2026-12-17 按 0.6.0 更新）
 > 项目路径：`D:\dsh\dsh5`
 > 仓库：`xiaohetao/he-language`
+>
+> ⚠️ **这是 GitHub 上传提示词**；提交 **Microsoft Store** 请用
+> `AI提示词_微软商店提交.md`（那份是 0.6.0 时写的，更新）。
+> 文件里凡涉及 commit hash 的地方都已改成**动态检查** ——
+> 实际以 `git log --oneline origin/main..HEAD` 的**当前输出**为准。
 
 ---
 
 ## 一、你是谁、要做什么
 
-你是执行者。任务：把**已经做好的**核工坊 0.3.9 发布材料传上去。
+你是执行者。任务：把**已经做好的**核工坊 0.6.0 发布材料传上去。
 
 **你不负责写代码、不负责改功能。** 只做上传 + 验证 + 汇报。
 
@@ -45,7 +50,7 @@
 
 ### 🔴 3. 占位的 MSIX 不许传 Microsoft Store
 
-`dist/核工坊-0.3.9-x64.msix` 里的 Identity 是 **占位值**
+`dist/核工坊-0.6.0-x64.msix` 里的 Identity 是 **占位值**
 （`NuclearWorkshop.NuclearWorkshop`）。传商店会被拒，而且会浪费一次提交机会。
 
 **也不许把它传 GitHub Release** —— 用户会以为是正式安装包。
@@ -53,7 +58,7 @@
 ### 🔴 4. 只传「本版本」的产物
 
 `dist/` 里可能混着旧版本产物。**只传版本号匹配当前 `核.py` 的**。
-当前版本：**0.3.9**
+当前版本：**0.6.0**
 
 ### 🔴 5. 每一步都要「确认真的做到了」，不能只看返回码
 
@@ -87,7 +92,7 @@ git status --porcelain
 Select-String -Path 核.py -Pattern '^版本 = '
 ```
 
-**期望：`版本 = "0.3.9"`**
+**期望：`版本 = "0.6.0"`**
 
 ### 0.3 确认未推送的 commit
 
@@ -97,22 +102,15 @@ git log --oneline origin/main..HEAD
 
 **判据（不要死记数量，按这三条判断）**：
 
-1. `origin/main` 应该停在 `ee888bc`（0.3.7 发版那次）
-2. 至少有 **5 个** commit 待推送，其中一个必须是 `d7e4e51`（商店材料）或更晚
-3. 数量**比 5 多是正常的** —— 说明有新的提交，一起推上去
+1. 看 `git log --oneline origin/main -1` 和 `git log --oneline HEAD -1` ——
+   远程比本地旧就说明有东西要推
+2. `git log --oneline origin/main..HEAD` 至少要有几个 commit
+3. 数量**不是硬指标** —— 每次发版数量都不同，按当前 `git log` 输出为准
 
-写这份文件时（2026-12-09）的清单长这样，供你核对「有没有漏」：
+（清单以当前 `git log --oneline origin/main..HEAD` 为准）
 
-```
-cc2cc21 新增 AI提示词：上传操作交给另一个 AI 执行
-d7e4e51 商店材料补全：自签名证书 + 签名验证 + 隐私政策托管
-d783d50 商店素材核验脚本 + 测试登记
-f8dbf29 准备 Microsoft Store 发布材料（0.3.9）
-09d515e 修占位文字与高亮带不对齐（用户指出）
-0326257 落实两条维护性建议：清单单一来源 + 验证要确认真的做到了
-```
 
-**万一 `origin/main` 不是 `ee888bc`**（比如别人推过东西）→ 报告实际值，别硬推。
+**万一 `origin/main` 和本地对不上** → 报告 `git log --oneline origin/main -1` 和 `git log --oneline HEAD -1` 的实际值，别硬推。
 
 ### 0.4 确认全量回归通过
 
@@ -147,8 +145,8 @@ Get-ChildItem dist -File -Filter *.exe |
 | 产物 | 要求 |
 |---|---|
 | `核工坊Qt.exe` | 修改时间**必须晚于** `核.py` 的修改时间 |
-| `HeLanguage-0.3.9-win64.exe` | 必须存在 |
-| `HeLanguage-0.3.9-win64-source.zip` | 必须存在 |
+| `HeLanguage-0.6.0-win64.exe` | 必须存在 |
+| `HeLanguage-0.6.0-win64-source.zip` | 必须存在 |
 
 **如果 exe 是旧的（比如 12-05 打的，而 `核.py` 是 12-08 改的）→ 走阶段 1 重新打包。**
 
@@ -196,7 +194,7 @@ Get-Content "$env:TEMP\build_zip.txt" -Encoding UTF8 | Select-String "验包结�
 ### 1.3 改名成 ASCII（GitHub 要求）
 
 ```powershell
-Copy-Item "dist\核工坊Qt.exe" "dist\HeLanguage-0.3.9-win64.exe" -Force
+Copy-Item "dist\核工坊Qt.exe" "dist\HeLanguage-0.6.0-win64.exe" -Force
 ```
 
 > 为什么要改名：GitHub 会把中文文件名转成 `-` 并截断，
@@ -235,31 +233,31 @@ git log --oneline HEAD -1
 ### 3.1 打 tag
 
 ```powershell
-git tag -a v0.3.9 -m "0.3.9：细节修复 + Microsoft Store 材料"
+git tag -a v0.6.0 -m "0.6.0：细节修复 + Microsoft Store 材料"
 ```
 
-> ⚠️ 如果 `git tag --list v0.3.9` 已经有输出，说明 tag 存在，**跳过这步**。
+> ⚠️ 如果 `git tag --list v0.6.0` 已经有输出，说明 tag 存在，**跳过这步**。
 
 ### 3.2 推送 tag
 
 ```powershell
-git push origin v0.3.9
+git push origin v0.6.0
 ```
 
 ### 3.3 验证 tag 在远程
 
 ```powershell
-git ls-remote --tags origin v0.3.9
+git ls-remote --tags origin v0.6.0
 ```
 
-**期望：有输出，且 hash 和 `git rev-parse v0.3.9` 一致。**
+**期望：有输出，且 hash 和 `git rev-parse v0.6.0` 一致。**
 
 ### 3.4 准备 Release 说明
 
 **直接复制下面这段**到 `$env:TEMP\release_039.md`（用 UTF-8 保存）：
 
 ```markdown
-# 核语言 0.3.9
+# 核语言 0.6.0
 
 **细节修复 + Microsoft Store 发布材料准备**
 
@@ -295,8 +293,8 @@ git ls-remote --tags origin v0.3.9
 
 | 文件 | 说明 |
 |---|---|
-| `HeLanguage-0.3.9-win64.exe` | 单文件图形界面，不用装 Python（107 MB） |
-| `HeLanguage-0.3.9-win64-source.zip` | 源码包（15 MB） |
+| `HeLanguage-0.6.0-win64.exe` | 单文件图形界面，不用装 Python（约 108 MB） |
+| `HeLanguage-0.6.0-win64-source.zip` | 源码包（约 16 MB） |
 
 > 附件名是英文的：GitHub 会把非 ASCII 文件名转成 `-` 并截断。
 ```
@@ -305,20 +303,20 @@ git ls-remote --tags origin v0.3.9
 
 ```powershell
 cd D:\dsh\dsh5
-gh release create v0.3.9 `
+gh release create v0.6.0 `
   --repo xiaohetao/he-language `
-  --title "核语言 0.3.9" `
+  --title "核语言 0.6.0" `
   --notes-file "$env:TEMP\release_039.md" `
-  "dist\HeLanguage-0.3.9-win64.exe" `
-  "dist\HeLanguage-0.3.9-win64-source.zip"
+  "dist\HeLanguage-0.6.0-win64.exe" `
+  "dist\HeLanguage-0.6.0-win64-source.zip"
 ```
 
-> ⚠️ **不许**把 `核工坊-0.3.9-x64.msix` 加进附件列表（见铁律 3）。
+> ⚠️ **不许**把 `核工坊-0.6.0-x64.msix` 加进附件列表（见铁律 3）。
 
 ### 3.6 验证 Release
 
 ```powershell
-gh release view v0.3.9 --repo xiaohetao/he-language `
+gh release view v0.6.0 --repo xiaohetao/he-language `
   --json tagName,isDraft,assets |
   py -3 -c "import json,sys;d=json.load(sys.stdin);print('tag:',d['tagName'],'| 草稿:',d['isDraft']);[print(' ',a['name'],a['size'],a['state']) for a in d['assets']]"
 ```
@@ -374,7 +372,7 @@ gh api repos/xiaohetao/he-language/pages |
 ### 4.4 验证隐私政策 URL 能访问
 
 ```powershell
-curl.exe -s -o NUL -w "%{http_code}" https://xiaohetao.github.io/he-language/privacy
+curl.exe -s -o NUL -w "%{http_code}" https://xiaohetaoo.github.io/he-language/privacy.html
 ```
 
 **期望：`200`**
@@ -404,7 +402,7 @@ MSIX 不能由你上传，因为有 4 个前置条件只有用户能提供：
 3. 拿商业代码签名证书，把 `Publisher` 改成证书 Subject
 4. 重新打包：
    py -3 测试\打包MSIX.py --签名 证书.pfx
-5. 上传 `dist\核工坊-0.3.9-x64.msix` 到 Partner Center
+5. 上传 `dist\核工坊-0.6.0-x64.msix` 到 Partner Center
    ⚠️ 第 4 步之前打的包是占位 Identity，传了会被拒
 ```
 
@@ -422,9 +420,9 @@ MSIX 不能由你上传，因为有 4 个前置条件只有用户能提供：
 | 项 | 结果 | 证据 |
 |---|---|---|
 | git push | 3 个 commit 已推 | `git log origin/main -1` = <hash> |
-| tag v0.3.9 | 已推 | `git ls-remote --tags` = <hash> |
+| tag v0.6.0 | 已推 | `git ls-remote --tags` = <hash> |
 | GitHub Release | 已建，2 个附件 | <release URL> |
-| GitHub Pages | 已开启 | https://xiaohetao.github.io/he-language/privacy = 200 |
+| GitHub Pages | 已开启 | https://xiaohetaoo.github.io/he-language/privacy.html = 200 |
 
 ## ❌ 没做成的（有就写，没有就删这段）
 
@@ -437,7 +435,7 @@ MSIX 不能由你上传，因为有 4 个前置条件只有用户能提供：
 
 ## 📋 环境快照
 
-- 当前版本：0.3.9
+- 当前版本：0.6.0
 - 回归：50/50
 - 工作区：干净
 ```
@@ -465,17 +463,17 @@ Remove-Item Env:\QT_QPA_PLATFORM
 # 打包（需要时）
 py -3 -u 测试\打包Qt.py
 py -3 -u 测试\打包Zip.py --输出 dist --验包
-Copy-Item "dist\核工坊Qt.exe" "dist\HeLanguage-0.3.9-win64.exe" -Force
+Copy-Item "dist\核工坊Qt.exe" "dist\HeLanguage-0.6.0-win64.exe" -Force
 
 # 上传
 git push origin main
-git tag -a v0.3.9 -m "0.3.9：细节修复 + Microsoft Store 材料"
-git push origin v0.3.9
-gh release create v0.3.9 --repo xiaohetao/he-language --title "核语言 0.3.9" --notes-file "$env:TEMP\release_039.md" "dist\HeLanguage-0.3.9-win64.exe" "dist\HeLanguage-0.3.9-win64-source.zip"
+git tag -a v0.6.0 -m "0.6.0：细节修复 + Microsoft Store 材料"
+git push origin v0.6.0
+gh release create v0.6.0 --repo xiaohetao/he-language --title "核语言 0.6.0" --notes-file "$env:TEMP\release_039.md" "dist\HeLanguage-0.6.0-win64.exe" "dist\HeLanguage-0.6.0-win64-source.zip"
 
 # Pages
 gh api repos/xiaohetao/he-language/pages -X POST -f "source[branch]=main" -f "source[path]=/docs"
-curl.exe -s -o NUL -w "%{http_code}" https://xiaohetao.github.io/he-language/privacy
+curl.exe -s -o NUL -w "%{http_code}" https://xiaohetaoo.github.io/he-language/privacy.html
 ```
 
 ---
@@ -487,10 +485,10 @@ curl.exe -s -o NUL -w "%{http_code}" https://xiaohetao.github.io/he-language/pri
 | `git status` 有未提交改动 | 停，报告「工作区不干净，可能是上一个 AI 没做完」 |
 | 回归失败 | 停，贴失败项。**不许强推** |
 | `gh auth status` 未登录 | 停，让用户 `gh auth login` |
-| 产物版本对不上（exe 是 0.3.7） | 走阶段 1 重打；打不出来就停 |
+| 产物版本对不上（exe 不是 0.6.0） | 走阶段 1 重打；打不出来就停 |
 | `git push` 被拒（non-fast-forward） | **不许 `--force`**，停，报告 |
-| tag v0.3.9 已存在且指向别的 commit | 停，报告冲突 |
-| Release v0.3.9 已存在 | 停，问用户是「覆盖」还是「跳过」 |
+| tag v0.6.0 已存在且指向别的 commit | 停，报告冲突 |
+| Release v0.6.0 已存在 | 停，问用户是「覆盖」还是「跳过」 |
 | 发现要上传 `.pfx` | 立刻停，报告「证书私钥泄露风险」 |
 | 任何命令报错 2 次以上 | 停，贴完整报错 |
 

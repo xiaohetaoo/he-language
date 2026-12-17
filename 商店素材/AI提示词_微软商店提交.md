@@ -2,7 +2,7 @@
 
 > **给谁看**：另一个 AI 执行者。
 > **项目路径**：`D:\dsh\dsh5`
-> **版本**：0.5.0（2026-12-16 发布到 GitHub）
+> **版本**：0.6.0（2026-12-17 发布到 GitHub）
 > **任务**：把 核工坊 打成 MSIX 并提交到 Microsoft Store。
 
 ---
@@ -68,7 +68,7 @@ py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='u
 ### 🔴 4. 版本号不能退
 
 商店要求新提交的版本号**大于**上一次。核工坊**从未提交过**，
-所以 `0.5.0` 是首次，可以用。但如果你以后重做，
+所以 `0.6.0` 是首次，可以用。但如果你以后重做，
 必须先确认「上一次提交的版本号」。
 
 ### 🔴 5. 每一步都要「确认真的做到了」
@@ -104,7 +104,7 @@ py -3 测试\打包MSIX.py --自检
 
 **期望**：
 - 工作区输出为空
-- `版本 = "0.5.0"`
+- `版本 = "0.6.0"`
 - makeappx 存在 → `True`
 - 自检 → `素材自检：全部齐全 ✅`
 
@@ -137,7 +137,7 @@ py -3 测试\打包MSIX.py *> "$env:TEMP\msix.txt"
 Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|失败|EXIT="
 ```
 
-**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.5.0-x64.msix（约 113 MB）`
+**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.0-x64.msix（约 113 MB）`
 
 > ⏱ 约 3~5 分钟（2660 个文件）。
 >
@@ -150,7 +150,7 @@ Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|失�
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 $d = "$env:TEMP\msix_verify"
 Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-& $mk unpack /p "dist\核工坊-0.5.0-x64.msix" /d $d /o
+& $mk unpack /p "dist\核工坊-0.6.0-x64.msix" /d $d /o
 ```
 
 **三项必须全过**：
@@ -184,7 +184,7 @@ Get-Content "$d\AppxManifest.xml" -Encoding UTF8 | Select-String "Identity|Name=
 |---|---|
 | `Name` | Partner Center 的真实 Identity Name（**不是** `待填.待填`） |
 | `Publisher` | 商业证书的 Subject（和证书完全一致） |
-| `Version` | `0.5.0.0`（**4 段**，MSIX 要求） |
+| `Version` | `0.6.0.0`（**4 段**，MSIX 要求） |
 | `Executable` | `核工坊Qt.exe` |
 | `EntryPoint` | `Windows.FullTrustApplication` |
 | `Resource Language` | `zh-CN`（界面只有中文，不要加 en-US） |
@@ -207,7 +207,7 @@ py -3 测试\打包MSIX.py --签名 证书.pfx --密码 <密码>
 
 ```powershell
 $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-& $signtool verify /pa /v "dist\核工坊-0.5.0-x64.msix"
+& $signtool verify /pa /v "dist\核工坊-0.6.0-x64.msix"
 ```
 
 - `Successfully verified` → 通过
@@ -262,10 +262,10 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 
 | 项 | 在哪 |
 |---|---|
-| MSIX 包 | `dist\核工坊-0.5.0-x64.msix` |
+| MSIX 包 | `dist\核工坊-0.6.0-x64.msix` |
 | 商店文案 | `商店素材\商店文案.md`（13 节，逐栏复制） |
 | 截图 6 张 | `商店素材\截图\*.png`（1920×1080） |
-| 隐私政策 URL | `docs/privacy.md` 托管后的地址 |
+| 隐私政策 URL | `https://xiaohetaoo.github.io/he-language/privacy.html`（已实测 200） |
 | 支持邮箱 | 用户提供 |
 
 ### B.2 Partner Center 提交流程
@@ -275,7 +275,7 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 2. 用**组织账号**登录（xxx@xxx.onmicrosoft.com）
    ⚠️ 个人 MSA（@qq.com 这类）会陷入登录循环 —— 这是已知问题
 3. 应用 → 核工坊 → 开始更新
-4. 程序包 → 上传 dist\核工坊-0.5.0-x64.msix
+4. 程序包 → 上传 dist\核工坊-0.6.0-x64.msix
 5. 等「程序包验证」通过（几分钟）
 6. 商店列表 → 逐节填（用 商店文案.md 的内容）：
    · 描述（长/短）
@@ -300,7 +300,7 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 ## 需要你在 Partner Center 手动做的事
 
 1. 登录（组织账号）
-2. 上传 `D:\dsh\dsh5\dist\核工坊-0.5.0-x64.msix`
+2. 上传 `D:\dsh\dsh5\dist\核工坊-0.6.0-x64.msix`
 3. 商店列表按 `商店素材\商店文案.md` 填：
    - 描述（第 2 节）
    - 产品功能 14 条（第 3 节）
@@ -310,7 +310,9 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
    - 年龄分级问卷（第 6 节，全答「否」→ 3+）
    - 定价：免费
    - 市场：中国
-   - 隐私政策 URL：（待填）
+   - 隐私政策 URL：`https://xiaohetaoo.github.io/he-language/privacy.html`
+     （**已实测 200，直接用** —— 这是 Jekyll 渲染后的地址，
+     不带 `.html` 的 `/privacy` 是 404）
    - 支持邮箱：（待填）
 4. 审阅并提交
 ```
@@ -343,10 +345,10 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 | 项 | 结果 | 证据 |
 |---|---|---|
 | onedir 打包 | 完成 | dist\核工坊Qt\ 共 <N> 文件 |
-| MSIX 打包 | 完成 | 核工坊-0.5.0-x64.msix（<X> MB） |
+| MSIX 打包 | 完成 | 核工坊-0.6.0-x64.msix（<X> MB） |
 | 包结构 | <N> 文件 / 41 图标 | makeappx unpack |
 | 包内 exe | 退出码 0 | --自检界面 |
-| Manifest | Identity=<值> / Version=0.5.0.0 | 逐项核对 |
+| Manifest | Identity=<值> / Version=0.6.0.0 | 逐项核对 |
 | 签名 | <完成/未完成> | signtool verify |
 
 ## ⚠️ 商店提交
@@ -377,7 +379,7 @@ py -3 测试\打包MSIX.py --签名指纹 <SHA1>        # 签名
 
 # 验证
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
-& $mk unpack /p "dist\核工坊-0.5.0-x64.msix" /d "$env:TEMP\v" /o
+& $mk unpack /p "dist\核工坊-0.6.0-x64.msix" /d "$env:TEMP\v" /o
 (Get-ChildItem "$env:TEMP\v" -Recurse -File).Count
 (Get-ChildItem "$env:TEMP\v\Assets" -File).Count
 

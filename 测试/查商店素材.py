@@ -84,8 +84,10 @@ except (OSError, ValueError) as e:
     配置 = {}
 import re  # noqa: E402
 名 = (配置.get("IdentityName") or "").strip()
-检(bool(re.match(r"^[-.A-Za-z0-9]+$", 名) or not 名),
-   "IdentityName 是 ASCII（或还没填）", repr(名))
+# 「待填.待填」是模板占位（含中文）—— 不算格式错误，算「还没填」
+_是待填 = ("待填" in 名) or (not 名)
+检(bool(re.match(r"^[-.A-Za-z0-9]+$", 名)) or _是待填,
+   "IdentityName 是 ASCII（或还是占位）", repr(名))
 发 = (配置.get("Publisher") or "").strip()
 检(not 发 or 发.startswith(("CN=", "O=")),
    "Publisher 是 X500 格式（或还没填）", repr(发))
@@ -102,7 +104,7 @@ import re  # noqa: E402
 # 判断要按**这个具体值**来，不能搜「待填」。
 _占位名 = "NuclearWorkshop.NuclearWorkshop"
 _占位发 = "CN=NuclearWorkshop"
-_待填 = (名 == _占位名) or (发 == _占位发)
+_待填 = (名 == _占位名) or (发 == _占位发) or _是待填
 if _待填:
     项.append(("待办", "identity.json 仍是**占位值**（%s / %s）——"
                      " 需要填真实值，见 待办事项.md 第 1、2 节"
@@ -112,7 +114,10 @@ print("--- 五、MSIX 产物 ---")
 dist = os.path.join(根目录, "dist")
 msix们 = [f for f in os.listdir(dist)
           if f.endswith(".msix")] if os.path.isdir(dist) else []
-检(bool(msix们), "dist/ 里有 .msix 包", "、".join(msix们))
+if not msix们:
+    项.append(("待办", "dist/ 里还没有 .msix 包 —— 跑 python 测试/打包MSIX.py 生成"))
+else:
+    检(True, "dist/ 里有 .msix 包", "、".join(msix们))
 for f in msix们:
     大小 = os.path.getsize(os.path.join(dist, f)) / 1024 / 1024
     检(大小 > 50, "%s 大小合理（%.1f MB）" % (f, 大小))
@@ -177,8 +182,11 @@ for f in msix们:
         pass
     finally:
         shutil.rmtree(d, ignore_errors=True)
-检(bool(签名文件), "MSIX 包已签名（有 AppxSignature.p7x）",
-   ("已签：%s" % "、".join(签名文件)) if 签名文件 else "没有签名文件")
+if not msix们:
+    项.append(("待办", "还没有 MSIX 包，签名检查跳过"))
+else:
+    检(bool(签名文件), "MSIX 包已签名（有 AppxSignature.p7x）",
+       ("已签：%s" % "、".join(签名文件)) if 签名文件 else "没有签名文件")
 
 print()
 for 状态, 说明 in 项:
