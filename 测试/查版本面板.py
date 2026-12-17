@@ -369,6 +369,45 @@ else:
         改名 == ["c d.xht"],
         "改名项=%r" % (改名,),
     )
+    # 未跟踪目录：git status 默认折叠成 `新目录/`；加 -uall 后应展开成文件，
+    # 版本面板双击目录路径也不再把「这是文件夹」误报成「文件不在了」。
+    新目录 = os.path.join(改目录, "新目录")
+    os.makedirs(新目录, exist_ok=True)
+    with open(os.path.join(新目录, "新文件.xht"), "w", encoding="utf-8") as f:
+        f.write("核说(未跟踪目录)\n")
+    状态2 = 版本控制.状态(改目录)
+    未跟踪路径 = [路径 for 码位, 路径 in 状态2.get("改动", [])
+              if "??" in 码位]
+    检(
+        "未跟踪目录展开成具体文件",
+        "新目录/新文件.xht" in 未跟踪路径 and "新目录/" not in 未跟踪路径,
+        "未跟踪项=%r" % (未跟踪路径,),
+    )
+
+    class _假主:
+        def __init__(self):
+            self.状态们 = []
+
+        def 状态(self, 文本):
+            self.状态们.append(文本)
+
+    class _假窗:
+        def __init__(self):
+            self.目录 = 改目录
+            self.主窗 = _假主()
+
+    class _假项:
+        def data(self, *_参数):
+            return "新目录"
+
+    _假窗对象 = _假窗()
+    版本控制窗口.版本控制窗口._双击(_假窗对象, _假项(), 0)
+    检(
+        "双击目录项提示这是文件夹，不误报文件不在了",
+        bool(_假窗对象.主窗.状态们)
+        and _假窗对象.主窗.状态们[-1] == "这是文件夹：新目录",
+        repr(_假窗对象.主窗.状态们),
+    )
     shutil.rmtree(改目录, ignore_errors=True)
 
 print("== 六、没有 git / 不是仓库时降级 ==")

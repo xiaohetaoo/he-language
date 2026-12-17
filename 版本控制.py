@@ -255,7 +255,10 @@ def 状态(目录):
         结果["分支"] = 出.strip() or "(未知)"
         结果["可用"] = True
 
-    码, 出 = _跑(目录, ["status", "--porcelain"])
+    # `-uall` 把未跟踪目录展开成具体文件：默认 porcelain 会把整个新目录
+    # 折叠成 `?? 新目录/`，版本面板双击这条目录路径时 os.path.isfile 为假，
+    # 会误报「文件不在了」。展开后面板显示和打开的都是真实文件。
+    码, 出 = _跑(目录, ["status", "--porcelain", "-uall"])
     if 码 == 0:
         行们 = [行 for 行 in 出.splitlines() if 行.strip()]
         前缀 = ""

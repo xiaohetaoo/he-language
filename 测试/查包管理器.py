@@ -1048,6 +1048,27 @@ _好, _说明 = 包管理器.装("几何工具", 索引文件=索引文件, 装�
 检(_好 and os.path.isdir(_数学目录),
    "顺带装依赖时记录在但目录没了也要补装（%s）" % _说明.split("\n")[0])
 
+print()
+print("== 已装.json 损坏时，覆盖前要先备份原内容 ==")
+_记录路径 = 包管理器.记录路径()
+_损坏前记录 = dict(包管理器.读记录())
+_坏内容 = "{这不是合法 json"
+with open(_记录路径, "w", encoding="utf-8") as _f:
+    _f.write(_坏内容)
+检(包管理器.读记录() == {}, "损坏的已装.json 读成空记录而不是崩溃")
+包管理器.写记录({"新包": {"版本": "1.0.0"}})
+_备份们 = [n for n in os.listdir(库目录)
+          if n.startswith(包管理器.记录文件名 + ".损坏")]
+检(bool(_备份们), "覆盖损坏记录前生成了 .损坏 备份：%r" % _备份们)
+if _备份们:
+    with open(os.path.join(库目录, _备份们[0]), encoding="utf-8") as _f:
+        检(_f.read() == _坏内容, "备份里原样保留了损坏内容")
+检("新包" in 包管理器.读记录(), "写回后新记录可读")
+_备份路径 = os.path.join(库目录, _备份们[0]) if _备份们 else None
+包管理器.写记录(_损坏前记录)
+if _备份路径 and os.path.exists(_备份路径):
+    os.remove(_备份路径)
+
 shutil.rmtree(库目录, ignore_errors=True)
 shutil.rmtree(工作区, ignore_errors=True)
 shutil.rmtree(别目录, ignore_errors=True)

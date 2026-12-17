@@ -41,6 +41,59 @@ class 项目查找宿主(Protocol):
     def 跳到查找命中(self, 路径: str, 行号: int) -> Any: ...
 
 
+class 查找对话框宿主(Protocol):
+    """查找 / 替换对话框依赖的最小主窗接口。"""
+
+    当前: Any
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+
+class 跳转对话框宿主(Protocol):
+    """转到行对话框依赖的最小主窗接口。"""
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+
+class 版本控制窗口宿主(Protocol):
+    """只读版本控制面板依赖的最小主窗接口。"""
+
+    主题: dict
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+    def 打开(self, 路径: str) -> Any: ...
+
+
+class 版本历史宿主(Protocol):
+    """版本历史窗口依赖的最小主窗接口。
+
+    `项目目录` 与 `_找文档` 通过 getattr 可选读取，不强制宿主提供。
+    """
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+    def 打开(self, 路径: str) -> Any: ...
+
+
+class 关于对话框宿主(Protocol):
+    """关于窗口依赖的最小主窗接口。"""
+
+    内核: Any
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+
 #: 界面上「能当文本打开」的后缀。
 #: 项目树、拖放、打开对话框、快速打开都从这里取，避免各写一份：
 #: 加一个后缀时漏掉一处，就会出现「树里看得见、对话框里打不开」。

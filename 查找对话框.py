@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 import 主题
+import 界面核心
 
 
 def _还活着(对象):
@@ -35,7 +36,7 @@ def _还活着(对象):
 class 查找对话框(QDialog):
     """非模态的查找替换框，像 PyCharm 那样停在编辑器上方。"""
 
-    def __init__(self, 主窗, 编辑器):
+    def __init__(self, 主窗: 界面核心.查找对话框宿主, 编辑器):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.编辑器 = 编辑器
@@ -197,7 +198,7 @@ class 查找对话框(QDialog):
 class 跳转对话框(QDialog):
     """转到指定行。"""
 
-    def __init__(self, 主窗, 编辑器):
+    def __init__(self, 主窗: 界面核心.跳转对话框宿主, 编辑器):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.编辑器 = 编辑器

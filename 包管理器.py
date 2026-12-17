@@ -210,21 +210,69 @@ def 写索引(包们, 路径=None):
     _写JSON原子(路径, {"包": 包们})
 
 
+#: 上一次 读记录() 发现记录文件损坏的路径；写记录前先备份它再覆盖。
+_上次损坏记录 = None
+
+
+def _记录文件损坏(路径):
+    try:
+        with open(路径, encoding="utf-8-sig") as f:
+            原 = json.load(f)
+    except FileNotFoundError:
+        return False
+    except Exception:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
+        return True
+    return not isinstance(原, dict)
+
+
+def _备份损坏记录(路径):
+    """把损坏的已装.json 挪到旁边，返回备份路径；备份失败返回 None。"""
+    备 = 路径 + ".损坏"
+    序 = 2
+    while os.path.lexists(备):
+        备 = "%s.%d" % (路径 + ".损坏", 序)
+        序 += 1
+    try:
+        os.replace(路径, 备)
+        return 备
+    except OSError:
+        try:
+            with open(路径, "rb") as 源, open(备, "xb") as 目:
+                shutil.copyfileobj(源, 目)
+            return 备
+        except OSError:
+            return None
+
+
 def 读记录():
     """读「装了什么」的记录。"""
+    global _上次损坏记录
     路径 = 记录路径()
     try:
         with open(路径, encoding="utf-8-sig") as f:
             原 = json.load(f)
     except FileNotFoundError:
+        _上次损坏记录 = None
         return {}
     except Exception:
+        _上次损坏记录 = 路径
         return {}
-    return 原 if isinstance(原, dict) else {}
+    if isinstance(原, dict):
+        _上次损坏记录 = None
+        return 原
+    _上次损坏记录 = 路径
+    return {}
 
 
 def 写记录(记录):
+    global _上次损坏记录
     路径 = 记录路径()
+    if _上次损坏记录 == 路径:
+        # 读记录时看到原文件损坏，写新记录前先备份原内容；
+        # 若用户期间已经手工修好，就不再把它当损坏文件挪走。
+        if _记录文件损坏(路径):
+            _备份损坏记录(路径)
+        _上次损坏记录 = None
     _写JSON原子(路径, 记录)
 
 

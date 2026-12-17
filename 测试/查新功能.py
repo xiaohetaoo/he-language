@@ -457,6 +457,13 @@ finally:
         except AttributeError:
             pass
     编译exe.shutil.which = _原which
+_命令py = 编译exe.解释器命令(os.path.join("C:\\Windows", "py.exe"))
+_命令python = 编译exe.解释器命令(os.path.join("C:\\Python312", "python.exe"))
+检(len(_命令py) == 2 and os.path.basename(_命令py[0]) == "py.exe"
+   and _命令py[1] == "-3",
+   "Windows py 启动器显式补 -3（实际 %r）" % (_命令py,))
+检(_命令python == [os.path.join("C:\\Python312", "python.exe")],
+   "普通 python 解释器不塞 -3（实际 %r）" % (_命令python,))
 源 = os.path.join(工作区, "程序.xht")
 with open(源, "w", encoding="utf-8", newline="\n") as f:
     f.write("核说(\"编译测试\")\n核说(1 + 2)\n")

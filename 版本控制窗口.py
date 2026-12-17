@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 import 后台任务
 import 主题
+import 界面核心
 import 版本控制
 
 
@@ -68,7 +69,7 @@ def 等宽字体对象(主窗=None):
 
 
 class 版本控制窗口(QDialog):
-    def __init__(self, 主窗, 目录):
+    def __init__(self, 主窗: 界面核心.版本控制窗口宿主, 目录):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.目录 = 目录
@@ -537,6 +538,9 @@ class 版本控制窗口(QDialog):
         if not 相对:
             return
         全 = os.path.join(self.目录, 相对)
+        if os.path.isdir(全):
+            self.主窗.状态("这是文件夹：%s" % 相对)
+            return
         if not os.path.isfile(全):
             self.主窗.状态("文件不在了：%s" % 相对)
             return

@@ -160,6 +160,21 @@ def 找解释器():
     return shutil.which("python") or shutil.which("py")
 
 
+def 解释器命令(解释器):
+    """返回用该解释器运行模块的 argv 前缀。
+
+    Windows 的 `py` 启动器不带 `-3` 时会按系统配置挑默认版本，
+    若机器上还装着旧版 Python 2 / 旧环境，`py -m PyInstaller`
+    会落空或装到别的解释器里。这里只给 `py` / `py.exe` 补 `-3`，
+    真正的 `python.exe` / 路径不动。
+    """
+    if not 解释器:
+        return []
+    if os.path.basename(解释器).lower() in ("py", "py.exe"):
+        return [解释器, "-3"]
+    return [解释器]
+
+
 def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800):
     """把一个 .xht 编译成 exe。返回 (成功, 说明)。
 
@@ -230,12 +245,13 @@ def 编译(源路径, 产物路径=None, 控制台=True, 带库=(), 超时=1800)
 
         名 = os.path.splitext(os.path.basename(产物路径))[0]
         解释器 = 找解释器()
-        if not 解释器:
+        前缀 = 解释器命令(解释器)
+        if not 前缀:
             # subprocess 收到 [None, ...] 会抛 TypeError（不是 OSError），
             # 之前的 except 抓不到，命令行就甩一段 traceback。
             return False, "找不到可用的 Python 解释器，装不了 PyInstaller。"
-        命令 = [
-            解释器, "-m", "PyInstaller",
+        命令 = 前缀 + [
+            "-m", "PyInstaller",
             "--noconfirm", "--clean",
             "--onefile",
             "--console" if 控制台 else "--windowed",

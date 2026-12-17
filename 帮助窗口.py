@@ -299,7 +299,7 @@ def 拼更新历史文本(条目):
 class 版本历史对话框(QDialog):
     """列出 版本/ 下已归档的所有版本。"""
 
-    def __init__(self, 主窗, 当前版本, 额外目录=None):
+    def __init__(self, 主窗: 界面核心.版本历史宿主, 当前版本, 额外目录=None):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.当前版本 = 当前版本
@@ -438,7 +438,7 @@ class 关于对话框(QDialog):
     这边讲**运行环境**（内核、Python、后缀、仓库地址），内容不重复。
     """
 
-    def __init__(self, 主窗, 内核版本):
+    def __init__(self, 主窗: 界面核心.关于对话框宿主, 内核版本):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.内核版本 = 内核版本
