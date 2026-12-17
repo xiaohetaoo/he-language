@@ -58,7 +58,7 @@ def _子序列得分(词, 文):
 
 
 class 快速打开(QDialog):
-    def __init__(self, 主窗, 同步=False):
+    def __init__(self, 主窗: 界面核心.快速打开宿主, 同步=False):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.setWindowTitle("快速打开")

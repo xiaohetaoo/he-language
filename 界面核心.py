@@ -11,6 +11,34 @@
 """
 
 import os
+from typing import Any, Protocol
+
+
+class 快速打开宿主(Protocol):
+    """快速打开对话框依赖的最小主窗接口。
+
+    只声明它真正会读写的成员（项目目录、样式表、打开文件），
+    不要再从主窗拿别的状态。`测试/查健壮性.py` 里有一个只实现这三项
+    的最小 QWidget 宿主回归，防止以后悄悄扩大依赖。
+    """
+
+    项目目录: str
+
+    def styleSheet(self) -> str: ...
+
+    def 打开(self, 路径: str) -> Any: ...
+
+
+class 项目查找宿主(Protocol):
+    """项目内查找面板依赖的最小主窗接口。"""
+
+    项目目录: str
+
+    def styleSheet(self) -> str: ...
+
+    def 状态(self, 文本: str) -> Any: ...
+
+    def 跳到查找命中(self, 路径: str, 行号: int) -> Any: ...
 
 
 #: 界面上「能当文本打开」的后缀。

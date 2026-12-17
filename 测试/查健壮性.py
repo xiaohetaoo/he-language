@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QTextFormat  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget  # noqa: E402
 
 应用 = QApplication.instance() or QApplication([])
 import 核  # noqa: E402
@@ -403,6 +403,30 @@ with open(os.path.join(_项目, "build_v001", "内部.xht"), "w", encoding="utf-
 检(not 框2._过滤定时.isActive() and 框2._取消.is_set(),
    "reject() 关闭同样停过滤定时器并取消后台扫描")
 框2.deleteLater()
+应用.processEvents()
+
+# 快速打开只依赖宿主的三样东西：项目目录、样式表（QWidget 自带）、打开()。
+# 用一个只实现这些的最小 QWidget 宿主验证，防止以后又从主窗偷读别的状态，
+# 把对话框重新绑回整个主窗口。
+class _窄宿主(QWidget):
+    def __init__(self, 项目目录):
+        super().__init__()
+        self.项目目录 = 项目目录
+        self.开的 = []
+
+    def 打开(self, 全):
+        self.开的.append(全)
+        return 0
+
+
+_窄 = _窄宿主(_项目)
+_窄框 = 快速打开.快速打开(_窄, 同步=True)
+_窄框.输入框.setText("甲")
+_窄框._打开选中()
+检(len(_窄.开的) == 1 and os.path.basename(_窄.开的[0]) == "甲.xht",
+   "快速打开可在最小宿主接口上完成打开，不依赖整个主窗",
+   repr(_窄.开的))
+_窄框.deleteLater()
 应用.processEvents()
 
 print("== 十二、「打开」对话框的过滤器与可打开后缀一致 ==")

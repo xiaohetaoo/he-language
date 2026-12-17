@@ -117,7 +117,7 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
 class 项目查找对话框(QDialog):
     """非模态的项目内查找面板：输入、选项、可点击的结果树。"""
 
-    def __init__(self, 主窗):
+    def __init__(self, 主窗: 界面核心.项目查找宿主):
         super().__init__(主窗)
         self.主窗 = 主窗
         self.跟主题 = True
