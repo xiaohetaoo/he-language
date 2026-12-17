@@ -344,6 +344,33 @@ if "拼错" in _线 and "import 冒牌库" not in _线:
 else:
     坏 += 1
     print("  !! 缺库提示仍然指错方向：%r" % _线[:100])
+# 已映射的中文名没装时，不能一边说「对应 numpy」一边说「不在 pypi映射 表里」
+_缺已映射 = ModuleNotFoundError("No module named 'numpy'", name="核数值库")
+_线已映射 = 核._模块找不到的线索(_缺已映射)
+if ("对应的是 numpy" in _线已映射
+        and "既不在 pypi映射 表里" not in _线已映射
+        and "核 安装 核数值库 --pip" in _线已映射):
+    print("  %-16s OK" % "已映射缺库提示")
+else:
+    坏 += 1
+    print("  !! 已映射中文名的缺库提示自相矛盾：%r" % _线已映射[:160])
+
+# NameError/UnboundLocalError 也有 traceback；不能因为 isinstance(NameError)
+# 就跳过取出错行，否则「局部变量盖住内置函数」这条线索永远命中不了。
+_内置源 = "核定义 f()：\n    核说(核整数())\n    核整数 = 1\nf()\n"
+_内置异常 = None
+try:
+    exec(compile(核.转译(_内置源, "<测内置>"), "<测内置>", "exec"),
+         {"__name__": "__main__"})
+except Exception as _内置错:  # noqa: BLE001
+    _内置异常 = _内置错
+_内置线 = (核._覆盖内置的线索(_内置异常, _内置源)
+           if _内置异常 is not None else "")
+if "核整数" in _内置线 and "覆盖" in _内置线:
+    print("  %-16s OK" % "覆盖内置线索")
+else:
+    坏 += 1
+    print("  !! 局部变量覆盖内置名时没给出线索：%r" % _内置线[:120])
 
 print()
 print("=" * 60)

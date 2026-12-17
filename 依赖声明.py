@@ -109,7 +109,7 @@ def 写依赖(目录, 条目们, 说明=None):
         else:
             包名, 版本 = 条
             行们.append("%s %s" % (包名, 版本) if 版本 else 包名)
-    内容 = "\n".join(行们) + "\n"
+    内容 = ("\n".join(行们) + "\n") if 行们 else ""
     目录名 = os.path.dirname(路径)
     if 目录名 and not os.path.isdir(目录名):
         os.makedirs(目录名, exist_ok=True)

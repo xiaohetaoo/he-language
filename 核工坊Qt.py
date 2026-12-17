@@ -497,7 +497,7 @@ class 主窗(QMainWindow):
         收起.setObjectName("crumb")
         收起.setCursor(Qt.PointingHandCursor)
         收起.setToolTip("全部收起")
-        收起.mousePressEvent = lambda e: self.收起项目树()
+        收起.mousePressEvent = lambda e: e.button() == Qt.LeftButton and self.收起项目树()
         头布局.addWidget(收起)
         # **图标 + 名称**（PyCharm New UI 的工具窗口标题都带图标）
         项目图标 = self._取面板图标("文件夹")
@@ -967,6 +967,7 @@ class 主窗(QMainWindow):
             ("Ctrl+Shift+Tab", lambda: self._轮换标签(-1)),
             ("F2", self.重命名当前),
             ("Ctrl+Shift+F", self.在项目中查找),
+            ("Ctrl+Alt+E", self.导出为Python),
             # 代码折叠：跟 VS Code 的 Ctrl+Shift+[ / ] 一致，好记
             ("Ctrl+Shift+[", self.折叠当前),
             ("Ctrl+Shift+]", self.展开当前),
@@ -2311,7 +2312,7 @@ class 主窗(QMainWindow):
                 except queue.Empty:
                     break
         命令 = self._内核命令(self.当前.文件路径)
-        self._写控制台("> " + " ".join(命令[1:]) + "\n")
+        self._写控制台("> " + " ".join(命令[1:]) + "\n", 记入本轮=False)
 
         环境 = os.environ.copy()
         环境.update(
@@ -2331,7 +2332,7 @@ class 主窗(QMainWindow):
                 creationflags=版本控制.无窗口标志(),
             )
         except OSError as e:
-            self._写控制台("启动失败：%s\n" % e)
+            self._写控制台("启动失败：%s\n" % e, 记入本轮=False)
             self.进程 = None
             # 上面 停止(静默=True) 不会动界面状态（它默认还要给新进程用），
             # 但启动失败就没人来改「运行中…」了：状态点一直亮着、停止按钮
@@ -2426,7 +2427,7 @@ class 主窗(QMainWindow):
             # 把最后一块/解码器尾字节塞进队列。再吸一次，别让「程序结束」
             # 先打印出来、程序自己最后一行却永远没机会显示。
             self._吸输出()
-            self._写控制台("\n[程序结束，返回 %d]\n" % 码)
+            self._写控制台("\n[程序结束，返回 %d]\n" % 码, 记入本轮=False)
             self.运行状态.setText("就绪")
             self._刷新运行状态样式("就绪")
             self.竖条.设状态点("空闲")
@@ -2596,7 +2597,7 @@ class 主窗(QMainWindow):
         if self._轮询:
             self._轮询.stop()
         if not 静默:
-            self._写控制台("\n[已停止]\n")
+            self._写控制台("\n[已停止]\n", 记入本轮=False)
             self.运行状态.setText("就绪")
             self._刷新运行状态样式("就绪")
             self.竖条.设状态点("空闲")
@@ -2725,7 +2726,7 @@ class 主窗(QMainWindow):
         # 空行按 Tab 不列候选：池子里有四百多个名字，列出来既刷屏
         # 又看不出该选哪个。提示一句「先打字」比列 40 个更有用。
         if not 前缀:
-            self._写控制台("先在输入框里写几个字，再按 Tab 补全\n")
+            self._写控制台("先在输入框里写几个字，再按 Tab 补全\n", 记入本轮=False)
             return [], False
         候选 = self.补全候选(前缀)
         if not 候选:
@@ -2762,7 +2763,7 @@ class 主窗(QMainWindow):
             if 键 == Qt.Key_Tab:
                 候选, 已补 = self.补全()
                 if 候选 and not 已补:
-                    self._写控制台("候选：" + "  ".join(候选[:40]) + "\n")
+                    self._写控制台("候选：" + "  ".join(候选[:40]) + "\n", 记入本轮=False)
                 return True       # Tab 不再切焦点
         return False
 
@@ -2771,22 +2772,22 @@ class 主窗(QMainWindow):
         if self.进程 is None or self.进程.poll() is not None:
             # 先别清输入框：程序刚结束、这句没发出去时，用户还想把这行
             # 复制出来重跑；Tk 旧版也是只在发送成功后才清空。
-            self._写控制台("（程序已结束，这句没发出去）\n")
+            self._写控制台("（程序已结束，这句没发出去）\n", 记入本轮=False)
             return
         try:
             self.进程.stdin.write((文 + "\n").encode("utf-8"))
             self.进程.stdin.flush()
             # 回显也要走 _写控制台：程序刚打印的提示语（多半不带换行）
             # 后面就该紧接着用户输入，appendPlainText 会把它挤到下一行。
-            self._写控制台(文 + "\n")
+            self._写控制台(文 + "\n", 记入本轮=False)
             self.输入框.clear()
             # 记历史（发送**成功**才记 —— 发失败的那句用户还要重发）。
             self._记控制台历史(文)
         except (OSError, ValueError) as e:
             # 写失败也保留输入框内容，别让用户刚敲的一整行凭空消失。
-            self._写控制台("发送失败：%s\n" % e)
+            self._写控制台("发送失败：%s\n" % e, 记入本轮=False)
 
-    def _写控制台(self, 文本):
+    def _写控制台(self, 文本, 记入本轮=True):
         """把文本原样接进运行窗口，**保留它自己的换行结构**。
 
         以前统一用 appendPlainText(文本.rstrip("\\n"))：QPlainTextEdit 的
@@ -2794,6 +2795,11 @@ class 主窗(QMainWindow):
         （input 的提示语、核尾="" 的打印、进度提示）都被硬生生截成两行 ——
         实测 `请输入：` 和随后回显的 `小明` 明明该在同一行，却分成了两行。
         改法：直接 insertPlainText，光标先移到文末；要不要换行由文本自己决定。
+
+        `记入本轮=False` 用于界面自己的提示（命令回显、F9 检查结果、输入
+        回显、状态标记）：它们进控制台，但不属于子进程输出，不能混进
+        `_本轮输出` 让 `_定位报错` 把行号标到错误的来源上。进程输出
+        （`_吸输出`）保持默认 True。
         """
         if not 文本:
             return
@@ -2801,7 +2807,7 @@ class 主窗(QMainWindow):
         # 超长时丢**最旧**的块、保尾部：报错回溯总在输出的最后，留前 50 万字
         # 会让话痨程序运行到最后才出错时永远解析不到报错位置。
         缓 = getattr(self, "_本轮输出", None)
-        if 缓 is not None:
+        if 记入本轮 and 缓 is not None:
             缓.append(文本)
             self._本轮输出字 = getattr(self, "_本轮输出字", 0) + len(文本)
             限 = 500000
@@ -2950,12 +2956,16 @@ class 主窗(QMainWindow):
             self._露出运行窗()
             self._写控制台(
                 "语法检查出错（这是核工坊自己的问题，不是你代码的错）："
-                "%s: %s\n" % (type(意外).__name__, 意外)
+                "%s: %s\n" % (type(意外).__name__, 意外),
+                记入本轮=False,
             )
             self.状态("语法检查内部出错：%s" % 意外)
         elif not 成功:
             self._露出运行窗()
-            self._写控制台((详情.rstrip("\n") if 详情 else "语法有误") + "\n")
+            self._写控制台(
+                (详情.rstrip("\n") if 详情 else "语法有误") + "\n",
+                记入本轮=False,
+            )
             self.状态("语法有误，详情见运行窗口")
             try:
                 self._定位报错(详情 or "")
@@ -2964,7 +2974,7 @@ class 主窗(QMainWindow):
         else:
             if 详情.strip():
                 self._露出运行窗()
-                self._写控制台(详情.rstrip("\n") + "\n")
+                self._写控制台(详情.rstrip("\n") + "\n", 记入本轮=False)
             self.状态("检查通过")
 
     def _定位报错(self, 输出文本):
@@ -3525,6 +3535,11 @@ class 主窗(QMainWindow):
         for d in self.文档集:
             d.换主题()
         self._填对照表()
+        # 「运行中…」是行内样式写的旧主题强调色，换主题时若程序还在跑，
+        # 它不会自动跟着 QSS 变，得按新主题重刷一次。
+        if getattr(self, "运行状态", None) is not None:
+            self._刷新运行状态样式(
+                "运行" if getattr(self, "进程", None) is not None else "就绪")
         self.状态("已切换到%s主题" % self.主题["名"])
         self.存配置()
 
@@ -4029,6 +4044,26 @@ class 主窗(QMainWindow):
         self._已显示过 = True
         super().showEvent(事件)
 
+    def _恢复缩放光标(self):
+        """撤掉本过滤器设置的应用级缩放光标（只撤自己设的那一层）。"""
+        if getattr(self, "_缩放光标已设", False):
+            QApplication.restoreOverrideCursor()
+            self._缩放光标已设 = False
+
+    def _设缩放光标(self, 光标):
+        """设置/更新应用级缩放光标。
+
+        以前每次光标形状变化都 setOverrideCursor 再压一层，离开时只
+        restore 一次，旧形状会残留在 override 栈里（比如角光标未撤、
+        又叠上水平光标）。已设置时用 changeOverrideCursor 原地替换，
+        栈里始终只占一层。
+        """
+        if not getattr(self, "_缩放光标已设", False):
+            QApplication.setOverrideCursor(光标)
+            self._缩放光标已设 = True
+        else:
+            QApplication.changeOverrideCursor(光标)
+
     def eventFilter(self, 部件, 事件):
         """唯一的应用级过滤器：控制台输入 + 无边框窗口拖边缩放。
 
@@ -4071,6 +4106,9 @@ class 主窗(QMainWindow):
             except (AttributeError, RuntimeError):
                 属于本窗口 = False
             if not 属于本窗口:
+                # 指针移到别的顶层窗口（对话框、菜单、其他程序）上时，
+                # 缩放光标不能跟着全局残留，先撤掉自己设的那一层。
+                self._恢复缩放光标()
                 return super().eventFilter(部件, 事件)
             边 = None
             if not (self.isMaximized() or self.isFullScreen()):
@@ -4080,18 +4118,11 @@ class 主窗(QMainWindow):
                     边 = None
             光标 = self._边缘光标(边)
             if 光标 is not None:
-                现 = QApplication.overrideCursor()
-                if getattr(self, "_缩放光标已设", False) is False or (
-                        现 is None or 现.shape() != 光标):
-                    QApplication.setOverrideCursor(光标)
-                    self._缩放光标已设 = True
-            elif getattr(self, "_缩放光标已设", False):
-                QApplication.restoreOverrideCursor()
-                self._缩放光标已设 = False
+                self._设缩放光标(光标)
+            else:
+                self._恢复缩放光标()
         elif 事件.type() == QEvent.Leave:
-            if getattr(self, "_缩放光标已设", False):
-                QApplication.restoreOverrideCursor()
-                self._缩放光标已设 = False
+            self._恢复缩放光标()
         return super().eventFilter(部件, 事件)
 
     def event(self, 事件):
@@ -4169,6 +4200,7 @@ class 主窗(QMainWindow):
         不碰任何还活着的后台东西** —— 一旦停了就再也起不回来了。
         """
         if 真退出:
+            self._恢复缩放光标()
             self._关掉辅助浮窗()
             self.停止(静默=True)
             检查池 = getattr(self, "_检查池", None)

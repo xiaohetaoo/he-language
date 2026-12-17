@@ -385,7 +385,7 @@ class 设置对话框(QDialog):
         # 页面被压到最小宽度以下，右侧统计数字和链接会被裁掉。
         # 允许换行后页面宽度回落到正常值，窄屏也不会裁。
         链.setWordWrap(True)
-        链.mousePressEvent = lambda e: self._打开发布页()
+        链.mousePressEvent = lambda e: e.button() == Qt.LeftButton and self._打开发布页()
         布局.addWidget(链)
 
         # —— 更新历史 ——

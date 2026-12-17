@@ -46,7 +46,9 @@ class 未定义报告:
     """跨运行累积的未定义写法记录。"""
 
     def __init__(self, 路径):
-        self.路径 = 路径
+        # 存绝对路径：取报告 的缓存键是 realpath，但若把相对路径原样存进
+        # 实例，之后进程 chdir（测试/批量操作）会让 保存/相对路径 跑到别的目录。
+        self.路径 = os.path.abspath(路径) if 路径 else 路径
         self.条目 = {}
         self._已见签名 = None
         self._锁 = threading.RLock()
@@ -59,6 +61,9 @@ class 未定义报告:
     @_加锁
     def 读取(self):
         if not self.路径 or not os.path.exists(self.路径):
+            # 清单被删掉后再调用 读取：内存里不能留着旧条目，
+            # 否则下一次保存会把用户删掉的记录又写回去。
+            self.条目 = {}
             self._已见签名 = self._磁盘签名()
             return True
         try:
@@ -71,6 +76,7 @@ class 未定义报告:
             文本 = self._读文本(self.路径)
         except (OSError, UnicodeDecodeError):
             return False
+        新条目 = {}
         行集 = 文本.splitlines()
         for 行 in 行集:
             行 = 行.rstrip("\r\n")
@@ -84,7 +90,9 @@ class 未定义报告:
                 次数 = int(次数)
             except ValueError:
                 次数 = 1
-            self.条目[(写法, 类别)] = {"次数": 次数, "首次": 首次, "最近": 最近}
+            新条目[(写法, 类别)] = {"次数": 次数, "首次": 首次, "最近": 最近}
+        # 解析成功后再整体替换：直接 读取() 时旧条目不会残留在内存里。
+        self.条目 = 新条目
         self._已见签名 = self._磁盘签名()
         return True
 

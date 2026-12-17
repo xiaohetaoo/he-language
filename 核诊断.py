@@ -343,24 +343,32 @@ def _模块找不到的线索(e):
     缺 = getattr(e, "name", "") or ""
     if not 缺:
         return ""
-    # 缺的是中文名？查一下映射表里有没有、或者是不是 .xht 包
+    # 缺的是中文名？查一下映射表里有没有
     if not 缺.isascii():
-        提示们 = []
+        英文 = ""
         try:
             import pypi映射
 
-            英文 = pypi映射.英文名(缺)
-            if 英文:
-                提示们.append("「%s」对应的是 %s。" % (缺, 英文))
+            英文 = pypi映射.英文名(缺) or ""
         except Exception:  # noqa: BLE001
             pass
-        提示们.append(
+        if 英文:
+            # 中文名在映射表里、只是对应库没装：别再说「不在 pypi映射 表里」。
+            return (
+                "「%s」对应的是 %s，当前环境里没找到这个 Python 库。\n"
+                "        先装库：「核 安装 %s --pip」（实际装 %s，也可以直接用英文名写 import）；\n"
+                "        装好后写「核导入 %s」或直接 import %s；\n"
+                "        如果已经装过，检查是不是装在了别的 Python / 虚拟环境里，\n"
+                "        也可能有一个同名的 .xht 包 —— 用「核 安装 %s」从库目录找。"
+                % (缺, 英文, 缺, 英文, 英文, 英文, 缺))
+        提示们 = [
             "「%s」既不在 pypi映射 表里，也没有作为 .xht 包装进库目录。\n"
             "        是 Python 库的话，请写它的英文名（如 numpy），"
             "或先「核 安装 英文名 --pip」；\n"
             "        是 .xht 包的话，用「核 安装 %s」装；\n"
             "        也可能是名字拼错了 —— 右侧对照表列了全部内置中文名。"
-            % (缺, 缺))
+            % (缺, 缺)
+        ]
         return "\n        ".join(提示们)
     return (
         "「%s」没装。Python 库用「核 安装 %s --pip」装（走 pip）；\n"
@@ -398,15 +406,16 @@ def _覆盖内置的线索(e, 源码):
         return ""
     引用行 = ""
     类型 = getattr(e, "name", None)
-    if not isinstance(e, NameError):
-        # 从 traceback 里取最后一行的源码位置
-        try:
-            帧 = traceback.extract_tb(e.__traceback__)[-1]
-            行号 = 帧.lineno or 0
-            行集 = 源码.splitlines()
-            引用行 = 行集[行号 - 1] if 0 < 行号 <= len(行集) else ""
-        except Exception:
-            引用行 = ""
+    # 从 traceback 里取最后一行的源码位置。NameError（含 UnboundLocalError）
+    # 也有 traceback，不能跳过 —— 例如局部变量盖住内置名、在赋值前调用时，
+    # 要拿到出错行才能确认它确实是在当函数调用。
+    try:
+        帧 = traceback.extract_tb(e.__traceback__)[-1]
+        行号 = 帧.lineno or 0
+        行集 = 源码.splitlines()
+        引用行 = 行集[行号 - 1] if 0 < 行号 <= len(行集) else ""
+    except Exception:  # noqa: BLE001 - 没有 traceback 时退回不提示
+        引用行 = ""
 
     for 中, 英 in 函数表.items():
         # 源码里确实把这个名字赋过值

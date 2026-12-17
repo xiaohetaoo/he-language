@@ -485,18 +485,20 @@ def 是核核注释(s, i):
 
 
 def 规范化源码(s):
-    """代码区全角→半角、行首 Tab→4 空格；字符串内容与注释内容保持原样。"""
+    """代码区全角→半角、行首 Tab 按 4 列制表位→空格；字符串内容与注释内容保持原样。"""
     结果 = []
     i, n = 0, len(s)
     # 这一行到目前为止还全是空白（也就是还处在「行首缩进」里）。
     # 只有行首的 Tab 需要折成空格：缩进才是 Tab 有歧义的地方，
     # 语句中间那个 Tab 只是普通空白，Python 两种都认。
     在行首空白 = True
+    行首列 = 0
     while i < n:
         c = s[i]
         if c == "\n":
             结果.append(c)
             在行首空白 = True
+            行首列 = 0
             i += 1
             continue
         if c == "#":
@@ -678,7 +680,7 @@ def 规范化源码(s):
         # 只影响**代码区**：字符串与注释在上面就整段原样跳过了。
         if c == "\u3000" and nc == " ":
             nc = "  "
-        # **行首的制表符折成 4 个空格**（本轮修）——和上面全角空格同一条道理：
+        # **行首的制表符按制表位折成空格**（本轮修）——和上面全角空格同一条道理：
         #
         # 编辑器把 Tab 按「制表宽」显示（默认 4 列，见 编辑器.设置字体 里的
         # setTabStopDistance），而 Python 解析行首 Tab 时是按 **8 列**算的。
@@ -690,11 +692,16 @@ def 规范化源码(s):
         # → unindent does not match any outer indentation level，
         #   而屏幕上一点毛病都看不出来。
         #
-        # 折成 4 个空格之后，「屏幕宽度 / 折叠判定 / Python 缩进」三处
-        # 又以默认制表宽 4 对齐了（与全角空格折成 2 是同一套口径）。
+        # 折成空格时要按制表位对齐（也就是编辑器里 Tab 的显示口径），
+        # 不能每个 Tab 一律补 4 个空格：`空格 + Tab` 在屏幕上只到第 4 列
+        # （补 3 格），一律补 4 会变成 5 列，Python 和屏幕又差一格。
         # 只折**行首**：语句中间的 Tab 是普通空白，折了也没意义。
         if c == "\t" and 在行首空白:
-            nc = "    "
+            步 = 4 - (行首列 % 4)
+            nc = " " * 步
+            行首列 += 步
+        elif 在行首空白 and not nc.strip():
+            行首列 += len(nc)
         结果.append(nc)
         if nc.strip():
             在行首空白 = False
@@ -3441,35 +3448,54 @@ def _装xht导入器():
             exec(代码, module.__dict__)
 
     class 查找器(importlib.abc.MetaPathFinder):
+        def _造规格(self, 全名, 候选, 加载器对象, 是包=False):
+            规格 = importlib.util.spec_from_loader(
+                全名, 加载器对象, origin=候选, is_package=是包
+            )
+            if 规格 is not None:
+                # spec_from_loader 默认 has_location=False，模块里会没有
+                # __file__（用户包写 open(__file__) 直接 NameError）。
+                # 包还必须挂上真实的 __path__，否则 `包.子模块` 找不到
+                # 包目录里的子模块。
+                规格.has_location = True
+                if 是包:
+                    规格.submodule_search_locations = [os.path.dirname(候选)]
+            return 规格
+
         def find_spec(self, 全名, 搜索路径, 目标=None):
             末名 = 全名.rsplit(".", 1)[-1]
-            # 搜索路径为 None 时（顶层导入），兜底再看当前工作目录与脚本目录
-            目录集 = list(搜索路径) if 搜索路径 else []
-            目录集 += [os.getcwd(), _当前脚本目录()]
-            # **库目录**：用「核 安装」装进来的包都在这儿。
-            # 装了包却导入不到是最气人的那种「装了个寂寞」，
-            # 所以这里必须找得到。
-            目录集 += _库目录们()
+            if 搜索路径:
+                # 包内子模块：只认包自己的目录，不能跑去工作目录或库根目录
+                # 找同名文件，否则 `包.甲` 可能错加载成顶层的 甲.xht。
+                目录集 = list(搜索路径)
+            else:
+                # 顶层导入（或旧式空包路径）：按 sys.path、当前工作目录、
+                # 当前脚本目录、库目录兜底。
+                目录集 = list(sys.path) + [
+                    os.getcwd(), _当前脚本目录()
+                ] + _库目录们()
             for 目录 in 目录集:
-                if not 目录 or not os.path.isdir(目录):
+                if not 目录:
+                    continue
+                try:
+                    目录 = os.fsdecode(目录)
+                except TypeError:
+                    continue
+                if not os.path.isdir(目录):
                     continue
                 # 布局一：目录里直接放着 名字.xht（脚本同目录的 .xht）
                 候选 = os.path.join(目录, 末名 + 扩展名)
                 if os.path.isfile(候选):
-                    return importlib.util.spec_from_loader(
-                        全名, 加载器(候选), origin=候选
-                    )
+                    return self._造规格(全名, 候选, 加载器(候选))
                 # 布局二：目录/包名/包名.xht（**装好的包都在这儿**）
                 # 像 Python 的 site-packages/pkg/mod.py —— 一个包一个目录。
                 # 不认这一种的话，「核 安装」装完却导入不到。
                 候选2 = os.path.join(目录, 末名, 末名 + 扩展名)
                 if os.path.isfile(候选2):
-                    # is_package=True：让 importlib 给它挂 `__path__`
-                    # = [目录/末名]，这样 `核导入 包.子模块` 才能继续往下找。
-                    return importlib.util.spec_from_loader(
-                        全名, 加载器(候选2, 是包=True),
-                        origin=候选2, is_package=True,
-                    )
+                    # is_package=True + __path__=[目录/末名]：
+                    # `核导入 包.子模块` 才能继续往包目录里找。
+                    return self._造规格(
+                        全名, 候选2, 加载器(候选2, 是包=True), 是包=True)
                 # 布局三：包目录下的子模块（核导入 包.子模块）
                 if "." in 全名:
                     段们 = 全名.split(".")
@@ -3477,8 +3503,8 @@ def _装xht导入器():
                         候选3 = os.path.join(
                             目录, *段们[:-1], 段们[-1] + 扩展名)
                         if os.path.isfile(候选3):
-                            return importlib.util.spec_from_loader(
-                                全名, 加载器(候选3), origin=候选3)
+                            return self._造规格(
+                                全名, 候选3, 加载器(候选3))
             return None
 
     sys.meta_path.insert(0, 查找器())
@@ -3487,6 +3513,7 @@ def _装xht导入器():
 def 执行代码(代码, 源码, 文件名, 参数=None, 流=None):
     全局 = {"__name__": "__main__", "__file__": 文件名, "__doc__": None}
     旧参数 = sys.argv
+    旧脚本目录 = getattr(_当前脚本目录, "_值", "")
     sys.argv = [文件名] + list(参数 or [])
     # 让脚本所在目录可被导入，并按需把同目录的 .xht 当成模块
     脚本目录 = os.path.dirname(os.path.abspath(文件名)) if 文件名 else ""
@@ -3494,8 +3521,8 @@ def 执行代码(代码, 源码, 文件名, 参数=None, 流=None):
     _旧路径 = list(sys.path)
     if 脚本目录 and os.path.isdir(脚本目录) and 脚本目录 not in sys.path:
         sys.path.insert(0, 脚本目录)
-    _装xht导入器()
     try:
+        _装xht导入器()
         exec(代码, 全局)
     except SystemExit as e:
         码 = e.code
@@ -3513,6 +3540,7 @@ def 执行代码(代码, 源码, 文件名, 参数=None, 流=None):
         return 1
     finally:
         sys.argv = 旧参数
+        _当前脚本目录._值 = 旧脚本目录
         sys.path[:] = _旧路径
     return 0
 

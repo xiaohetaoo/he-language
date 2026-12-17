@@ -452,15 +452,8 @@ class 关于对话框(QDialog):
         # 取「至少 240、内容要多少给多少」，大字号时不裁切。
         self.resize(460, max(240, self.sizeHint().height()))
 
-    def _内核指纹(self):
-        """返回内核组成文件的一小段 sha256（前面带分隔），拿不到就返回空串。
-
-        为什么要它：界面上只显示 `核.版本` 这一个版本号，而改了几个内核
-        文件却没升版本号是很常见的（修 bug 时尤其如此）。此时「关于页
-        显示 v0.5.0」和「实际跑的是哪份代码」就对不上了。
-        给个 8 位指纹（按 核.内核指纹文件 顺序拼接摘要），至少能对比两次
-        运行是不是同一份内核。
-        """
+    def _内核信息(self):
+        """返回 `(实际读到的文件数, 指纹后缀)`；读不到时数量为 0、后缀为空串。"""
         核模块 = getattr(self.主窗, "内核", None)
         文件们 = tuple(getattr(核模块, "内核指纹文件", ("核.py",)) or ("核.py",))
         try:
@@ -478,13 +471,24 @@ class 关于对话框(QDialog):
                 摘要器.update(数据)
                 找到 += 1
             if not 找到:
-                return ""
+                return 0, ""
             摘要 = 摘要器.hexdigest()[:8]
             # **写明「指纹」二字** —— 光写 `核.py · 6317f402`，
             # 用户会以为那是文件编号（约定 6：不要默认用户什么都懂）。
-            return "（指纹 %s）" % 摘要
+            return 找到, "（指纹 %s）" % 摘要
         except OSError:
-            return ""
+            return 0, ""
+
+    def _内核指纹(self):
+        """返回内核组成文件的一小段 sha256（前面带分隔），拿不到就返回空串。
+
+        为什么要它：界面上只显示 `核.版本` 这一个版本号，而改了几个内核
+        文件却没升版本号是很常见的（修 bug 时尤其如此）。此时「关于页
+        显示 v0.5.0」和「实际跑的是哪份代码」就对不上了。
+        给个 8 位指纹（按 核.内核指纹文件 顺序拼接摘要），至少能对比两次
+        运行是不是同一份内核。
+        """
+        return self._内核信息()[1]
 
     def _建界面(self):
         布局 = QVBoxLayout(self)
@@ -501,7 +505,8 @@ class 关于对话框(QDialog):
         布局.addWidget(副)
 
         布局.addSpacing(10)
-        内核文件 = "核内核（6 个文件）"
+        内核数, 指纹 = self._内核信息()
+        内核文件 = ("核内核（%d 个文件）" % 内核数) if 内核数 else "核内核"
         # 注意别重复：上面的 副标题 已经写了「源文件后缀 .xht」，
         # 这里以前又列一条「源文件后缀」，关于页上同一件事出现两次（P2-26）。
         #
@@ -512,7 +517,7 @@ class 关于对话框(QDialog):
         条目 = [
             ("版本", "v%s（Qt 版）" % self.内核版本),
             ("Python", sys.version.split()[0]),
-            ("内核文件", 内核文件 + self._内核指纹()),
+            ("内核文件", 内核文件 + 指纹),
         ]
         for 名, 值 in 条目:
             行 = QHBoxLayout()
@@ -530,13 +535,15 @@ class 关于对话框(QDialog):
         链.setObjectName("linkLabel")
         链.setCursor(Qt.PointingHandCursor)
         链.setToolTip("打开项目主页")
-        链.mousePressEvent = lambda e: self._打开("https://github.com/xiaohetaoo/he-language")
+        链.mousePressEvent = lambda e: e.button() == Qt.LeftButton and self._打开(
+            "https://github.com/xiaohetaoo/he-language"
+        )
         布局.addWidget(链)
 
         链2 = QLabel("查看最新版本与下载 →")
         链2.setObjectName("linkLabel")
         链2.setCursor(Qt.PointingHandCursor)
-        链2.mousePressEvent = lambda e: self._打开(
+        链2.mousePressEvent = lambda e: e.button() == Qt.LeftButton and self._打开(
             "https://github.com/xiaohetaoo/he-language/releases"
         )
         布局.addWidget(链2)

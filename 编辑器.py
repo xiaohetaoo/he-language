@@ -2344,7 +2344,7 @@ class 编辑器(QPlainTextEdit):
         色 = self.主窗.主题
         绘 = QPainter(self.viewport())
         绘.setPen(QPen(QColor(色["缩进线"]), 1))
-        字宽 = QFontMetrics(self.font()).horizontalAdvance(" ")
+        字宽 = self.fontMetrics().horizontalAdvance(" ")
         宽 = 字宽 * self.制表宽
         if 宽 <= 0:
             return

@@ -408,34 +408,30 @@ def _跑安装(参数):
             print("  --pip      装 PyPI 上的 Python 库（走 pip，如 numpy）")
             print("  不加 --pip 装 .xht 中文源码包（走索引，如 数学工具）")
             return 0
-        if 项.startswith("-") and 包名 is not None:
-            # 包名之后的未知选项不能静默跳过：`核 安装 某包 --pipx`
-            # 以前会把 --pipx 当作没看见，按 .xht 包去索引里装，
-            # 用户以为自己在走 pip，实际装的是完全不同的东西。
+        if 项.startswith("-"):
+            # 未知选项不能静默跳过；在包名前出现时也不能被当成包名，
+            # 否则 `--pipx 包` 会被误报成「多余的参数」，或者一路传给 pip。
+            # 兼容旧提示里的「包名不能以 - 开头」，同时把「不认识的选项」说清楚。
             print(
                 "不认识的选项：「%s」。\n"
-                "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助"
+                "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助\n"
+                "        如果这是包名，包名不能以 - 开头（会被 pip 当成选项）。"
                 % 项,
                 file=sys.stderr,
             )
             return 2
         if 包名 is None:
             包名 = 项
+        else:
+            # 一次只能装一个包。以前第二个位置参数被静默丢掉，
+            # 用户以为两个都装了，其实只装了第一个。
+            print(
+                "多余的参数：「%s」。一次只能安装一个包；"
+                "批量装请用「核 安装 --依赖」。" % 项,
+                file=sys.stderr,
+            )
+            return 2
         i += 1
-
-    if 包名 and 包名.startswith("-"):
-        # 不认识的选项会被当成包名一路传给 pip。`核 安装 --index-url=... --pip`
-        # 于是真的让 pip 换了索引源 —— 那不是「装个包」，也不该由一次手滑决定。
-        # 明确要求：包名不能以 - 开头。`--` 分隔符在 `核 安装` 这里也不支持；
-        # 确有需要请直接 `py -3 -m pip install --user -- 那个名字`。
-        print(
-            "包名不能以 - 开头：「%s」看起来是个选项。\n"
-            "        已知选项：--pip --升级 --版本 --本地 --索引 --依赖 --帮助\n"
-            "        若确实要装名字以 - 开头的包，请用 pip 自己装：\n"
-            "            py -3 -m pip install --user -- 那个名字" % 包名,
-            file=sys.stderr,
-        )
-        return 2
 
     if not 包名 and not 走依赖:
         print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
@@ -528,6 +524,15 @@ def _跑依赖(参数):
     except ImportError as e:
         print("看不了：模块不在（%s）" % e, file=sys.stderr)
         return 2
+    if 参数:
+        项 = 参数[0]
+        if 项.startswith("-"):
+            print("不认识的选项：「%s」。\n        用法：核 依赖" % 项,
+                  file=sys.stderr)
+        else:
+            print("多余的参数：「%s」。\n        用法：核 依赖" % 项,
+                  file=sys.stderr)
+        return 2
     目录 = os.getcwd()
     路径 = 依赖声明.依赖文件路径(目录)
     if not os.path.isfile(路径):
@@ -608,15 +613,31 @@ def _跑补语言(参数):
             索引 += 1
             continue
         if 项.startswith("-"):
-            # 不认识的选项不参与名字匹配，也不静默当成目标
-            索引 += 1
-            continue
+            # 不认识的选项不能静默跳过：用户以为传了某个开关，结果命令
+            # 按另一套默认行为跑了。名字不以 - 开头，没有歧义。
+            print(
+                "不认识的选项：「%s」。\n"
+                "        已知选项：--清单 <路径> --全部" % 项,
+                file=sys.stderr,
+            )
+            return 2
         名字们.append(项)
         索引 += 1
+    if len(名字们) > 2:
+        print(
+            "多余的参数：「%s」。用法：核 补语言 <英文名> [中文名]，"
+            "或 核 补语言 --全部 / --清单 <路径>。" % " ".join(名字们[2:]),
+            file=sys.stderr,
+        )
+        return 2
     if not 清单路径:
         清单路径 = os.path.join(目录, "未定义.txt")
 
-    待补 = 补语言.待补清单(清单路径)
+    try:
+        待补 = 补语言.待补清单(清单路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读取未定义清单失败：%s" % e, file=sys.stderr)
+        return 2
     if not 待补:
         if os.path.isfile(清单路径):
             print("清单里的写法都已经有中文名了（%s）" % 清单路径)
@@ -757,7 +778,20 @@ def _跑查错(参数):
         print("查不了：模块不在（%s）" % e, file=sys.stderr)
         return 2
 
-    路径们 = [x for x in 参数 if not x.startswith("-")]
+    路径们 = []
+    for 项 in 参数:
+        if 项 in ("--帮助", "-h"):
+            print("用法：核查错 <文件%s> [...]" % _核().扩展名)
+            print("  静态检查：未定义的名字 / 未使用的变量 / 重名")
+            return 0
+        if 项.startswith("-"):
+            print(
+                "不认识的选项：「%s」。\n"
+                "        用法：核查错 <文件%s> [...]" % (项, _核().扩展名),
+                file=sys.stderr,
+            )
+            return 2
+        路径们.append(项)
     if not 路径们:
         print("用法：核查错 <文件%s> [...]" % _核().扩展名, file=sys.stderr)
         return 2
@@ -841,8 +875,22 @@ def _跑编译(参数):
             print("  --带库   把第三方库也收进 exe（如 --带库 numpy）")
             print("  --无窗   不带控制台窗口（GUI 程序用）")
             return 0
+        if 项.startswith("-"):
+            print(
+                "不认识的选项：「%s」。\n"
+                "        已知选项：-o/--输出 <路径> --带库 <包名> --无窗 --帮助"
+                % 项,
+                file=sys.stderr,
+            )
+            return 2
         if 源 is None:
             源 = 项
+        else:
+            print(
+                "多余的参数：「%s」。一次只能编译一个文件。" % 项,
+                file=sys.stderr,
+            )
+            return 2
         i += 1
 
     if not 源:
@@ -875,8 +923,20 @@ def _跑格式化(参数):
         print("格式化模块不在（%s）" % e, file=sys.stderr)
         return 2
 
-    只检查 = "--检查" in 参数 or "--check" in 参数
-    路径们 = [x for x in 参数 if not x.startswith("-")]
+    只检查 = False
+    路径们 = []
+    for 项 in 参数:
+        if 项 in ("--检查", "--check"):
+            只检查 = True
+        elif 项.startswith("-"):
+            print(
+                "不认识的选项：「%s」。\n"
+                "        用法：核 格式化 <文件> [--检查]" % 项,
+                file=sys.stderr,
+            )
+            return 2
+        else:
+            路径们.append(项)
 
     if not 路径们:
         print("用法：核 格式化 <文件%s> [--检查]" % _核().扩展名)

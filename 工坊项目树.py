@@ -172,6 +172,7 @@ class 项目树助手:
         except RuntimeError:
             return
         栈 = [树.topLevelItem(i) for i in range(树.topLevelItemCount())]
+        禁用色 = QColor(self.主窗.主题.get("禁用文本", "#888888"))
         while 栈:
             项 = 栈.pop()
             路径 = 项.data(0, Qt.UserRole)
@@ -181,7 +182,11 @@ class 项目树助手:
             # 灰色文档（浅色主题下尤其像“图标丢了”）。
             类型 = 项.data(0, Qt.UserRole + 2)
             try:
-                if 类型 == "目录":
+                if 项.data(0, Qt.UserRole + 1) == "占位":
+                    # 占位说明文字（空目录 / 读不了）用「禁用文本」色，
+                    # 这个颜色也是按主题算的，换主题要一起重刷。
+                    项.setForeground(0, QBrush(禁用色))
+                elif 类型 == "目录":
                     项.setIcon(0, 文件夹图标)
                 elif 类型 == "文件":
                     项.setIcon(0, 文件图标)
@@ -212,8 +217,9 @@ class 项目树助手:
             # Python 也会在 GC 时抛 ResourceWarning。用 with 明确关掉。
             with os.scandir(目录) as 迭代:
                 项 = sorted(迭代, key=目录项键)
-        except OSError as e:
-            # 目录不存在 / 没权限 / 网络盘掉线时 os.scandir 抛 OSError。
+        except (OSError, ValueError) as e:
+            # 目录不存在 / 没权限 / 网络盘掉线时 os.scandir 抛 OSError；
+            # 路径带 NUL 等非法字符时抛 ValueError，也不能让启动崩掉。
             # 以前这里直接 return：项目树只剩一个光秃秃的根节点，
             # 和「这个项目真的一个文件都没有」长得一模一样 ——
             # 用户看不出是「加载失败」还是「空项目」。

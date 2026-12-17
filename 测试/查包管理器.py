@@ -973,8 +973,15 @@ _子模块 = os.path.join(_包目录, "高级.xht")
 if os.path.isdir(_包目录):
     # 包目录里补一个子模块（zip 里只有入口 数学工具.xht）
     with open(_子模块, "w", encoding="utf-8") as _f:
-        _f.write("核定义 立方(甲):\n    核返回 甲 * 甲 * 甲\n")
-    _源 = "核导入 数学工具.高级\n核说(数学工具.高级.立方(2))\n"
+        _f.write(
+            "核定义 立方(甲):\n    核返回 甲 * 甲 * 甲\n"
+            "核定义 名字():\n    核返回 __name__\n"
+            "核定义 路径():\n    核返回 __file__\n"
+        )
+    _源 = (
+        "核导入 数学工具.高级\n核说(数学工具.高级.立方(2))\n"
+        "核说(数学工具.高级.名字())\n核说(数学工具.高级.路径())\n"
+    )
     _文件 = os.path.join(工作区, "用子模块.xht")
     with open(_文件, "w", encoding="utf-8") as _f:
         _f.write(_源)
@@ -986,6 +993,10 @@ if os.path.isdir(_包目录):
     检(_码.returncode == 0 and "8" in _码.stdout,
        "包.子模块 能导入并调用（码=%d，出=%r，错=%r）"
        % (_码.returncode, _码.stdout[-80:], _码.stderr[-120:]))
+    检(_码.returncode == 0
+       and "数学工具.高级" in _码.stdout
+       and "高级.xht" in _码.stdout,
+       "包的子模块有 __name__ 与 __file__（出=%r）" % _码.stdout[-160:])
 else:
     检(False, "装完没有包目录（实际 %r）" % os.listdir(库目录))
 

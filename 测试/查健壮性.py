@@ -296,6 +296,16 @@ finally:
 检(_刷成功 is False and ("核正切", "内置函数") in 报告.条目,
    "清单暂时读不了时刷新失败但保留内存条目（实际 %r）" % (list(报告.条目),))
 
+# 直接调用 读取() 也必须整体替换旧条目；文件被删后不能留着旧记录
+with open(清单, "w", encoding="utf-8") as f:
+    f.write("核正弦\t内置函数\t1\t甲.xht:1:1\t甲.xht:1:1\n")
+检(报告.读取() is True
+   and list(报告.条目) == [("核正弦", "内置函数")],
+   "读取() 重读清单时整体替换，旧条目不会残留（实际 %r）" % (list(报告.条目),))
+os.remove(清单)
+检(报告.读取() is True and 报告.条目 == {},
+   "清单被删除后 读取() 清空内存条目（实际 %r）" % (list(报告.条目),))
+
 print("== 九、项目目录不存在时，项目树要说明「读不了」而不是空白 ==")
 # windowed 打包 exe 的 sys.stdout 可能是 None；启动提示不能因此崩
 _原stdout = sys.stdout
@@ -710,6 +720,31 @@ _光 = 应用.overrideCursor()
 _窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 400, _角.y() + 300))
 检(应用.overrideCursor() is None and not getattr(_窗, "_缩放光标已设", False),
    "离开边缘后光标复原（不留 overrider）")
+
+# 从角（对角光标）移到上边（垂直光标）：光标形状变了，override 栈不能叠两层
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 2, _角.y() + 2))
+_顶中 = _窗.mapToGlobal(QPoint(max(40, _窗.width() // 2), 0))
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _顶中.x(), _顶中.y() + 2))
+_光2 = 应用.overrideCursor()
+检(_光2 is not None and _光2.shape() == Qt.SizeVerCursor,
+   "从角移到上边时切换成垂直缩放光标（实际 %r）"
+   % (None if _光2 is None else _光2.shape()))
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 400, _角.y() + 300))
+检(应用.overrideCursor() is None and not getattr(_窗, "_缩放光标已设", False),
+   "光标形状切换后离开边缘只撤一层，不留残余 override（实际 %r）"
+   % (None if 应用.overrideCursor() is None else 应用.overrideCursor().shape()))
+
+# 指针移到别的顶层窗口（对话框/菜单）上时，缩放光标必须复原，不能全局残留
+from PySide6.QtWidgets import QWidget as _别窗类  # noqa: E402
+_别窗 = _别窗类()
+_窗.eventFilter(_编, _鼠标(QEvent.MouseMove, _角.x() + 2, _角.y() + 2))
+_窗.eventFilter(_别窗, _鼠标(QEvent.MouseMove, _角.x() + 400, _角.y() + 300))
+检(应用.overrideCursor() is None and not getattr(_窗, "_缩放光标已设", False),
+   "指针移到别的顶层窗口后缩放光标复原（实际 %r）"
+   % (None if 应用.overrideCursor() is None else 应用.overrideCursor().shape()))
+_别窗.deleteLater()
+while 应用.overrideCursor() is not None:
+    应用.restoreOverrideCursor()  # 防前面的断言失败时污染后面的用例
 
 print()
 print("== 另存为新文件后，项目树里当场就能看见 ==")

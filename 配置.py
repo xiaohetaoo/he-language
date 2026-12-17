@@ -81,6 +81,10 @@ def _校验布尔(值):
 def _校验字符串(值, 非空=False):
     if not isinstance(值, str):
         return None, "不是字符串"
+    if "\x00" in 值:
+        # JSON 里可以写出 "\u0000"；带 NUL 的路径/尺寸字符串交给
+        # os.stat、os.scandir 会抛 ValueError，启动时直接把界面弄崩。
+        return None, "含非法控制字符 NUL"
     if 非空 and not 值.strip():
         return None, "不是非空字符串"
     return 值, None

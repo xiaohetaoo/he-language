@@ -137,6 +137,19 @@ def 安装控件样式():
     return 样式
 
 
+def _左键才(动作):
+    """包一层鼠标按下处理：只有左键才触发动作。
+
+    品牌字、项目名、顶栏按钮和窗口控制钮以前用裸 lambda 直接绑
+    mousePressEvent —— 右键（甚至中键）也会打开菜单、运行或关闭窗口，
+    与普通按钮的行为不一致。这里统一挡掉非左键。
+    """
+    def 处理(事件):
+        if 事件.button() == Qt.LeftButton:
+            动作()
+    return 处理
+
+
 def _按拼音排(条目们):
     """兼容旧调用：真正的拼音排序在 界面核心.按拼音排。"""
     return 界面核心.按拼音排(条目们)
@@ -339,7 +352,7 @@ class 顶行(QWidget):
         self.品牌字.setObjectName("品牌字")
         self.品牌字.setCursor(Qt.PointingHandCursor)
         self.品牌字.setToolTip("核工坊 v%s" % 核.版本)
-        self.品牌字.mousePressEvent = lambda e: 主窗.弹主菜单(self.品牌字)
+        self.品牌字.mousePressEvent = _左键才(lambda: 主窗.弹主菜单(self.品牌字))
         布局.addWidget(self.品牌字)
         布局.addSpacing(8)
 
@@ -347,7 +360,7 @@ class 顶行(QWidget):
         self.菜单钮.setObjectName("menuBtn")
         self.菜单钮.setCursor(Qt.PointingHandCursor)
         self.菜单钮.setToolTip("主菜单")
-        self.菜单钮.mousePressEvent = lambda e: 主窗.弹主菜单(self.菜单钮)
+        self.菜单钮.mousePressEvent = _左键才(lambda: 主窗.弹主菜单(self.菜单钮))
         布局.addWidget(self.菜单钮)
         布局.addSpacing(4)
 
@@ -363,7 +376,7 @@ class 顶行(QWidget):
         # 窄窗口没有余量时仍会回落到 50px 并自动省略。
         self.项目名.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.项目名.setCursor(Qt.PointingHandCursor)
-        self.项目名.mousePressEvent = lambda e: 主窗.弹出项目菜单(self.项目名)
+        self.项目名.mousePressEvent = _左键才(lambda: 主窗.弹出项目菜单(self.项目名))
         # 给项目名一个拉伸因子：顶行右侧已有 addStretch，若这里不抢，
         # 宽窗口多出来的空间全被空白吃掉，项目名永远只有 sizeHint 的 52px
         # （实测 1400px 窗口仍然只显示三个字）。有拉伸因子后它会长到
@@ -383,7 +396,7 @@ class 顶行(QWidget):
         self.版本钮.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.版本钮.setCursor(Qt.PointingHandCursor)
         self.版本钮.setToolTip("版本控制（只读：分支与改动文件）")
-        self.版本钮.mousePressEvent = lambda e: 主窗.版本控制面板()
+        self.版本钮.mousePressEvent = _左键才(lambda: 主窗.版本控制面板())
         # 窄窗口保底 150px（760px 下不会把关闭按钮挤出边界）；
         # 宽窗口最多长到 220px，完整摘要（约 195px）终于不用一直省略。
         布局.addWidget(self.版本钮, 1)
@@ -400,7 +413,7 @@ class 顶行(QWidget):
         # 于是可点区是个 30x44 的竖条 —— 看起来像图标上下各空一大块，
         # 和右边等高的搜索框（28）视觉重心也不一致。
         self.运行钮.setFixedSize(32, 32)
-        self.运行钮.mousePressEvent = lambda e: 主窗.运行()
+        self.运行钮.mousePressEvent = _左键才(lambda: 主窗.运行())
         布局.addWidget(self.运行钮)
         布局.addSpacing(主题.间距_紧)
 
@@ -419,9 +432,9 @@ class 顶行(QWidget):
         self.关闭 = 窗口钮("✕", "关闭", 关闭类=True)
         for 钮 in (self.最小化, self.最大化, self.关闭):
             布局.addWidget(钮)
-        self.最小化.mousePressEvent = lambda e: 主窗.showMinimized()
-        self.最大化.mousePressEvent = lambda e: self.切最大化()
-        self.关闭.mousePressEvent = lambda e: 主窗.退出()
+        self.最小化.mousePressEvent = _左键才(lambda: 主窗.showMinimized())
+        self.最大化.mousePressEvent = _左键才(lambda: self.切最大化())
+        self.关闭.mousePressEvent = _左键才(lambda: 主窗.退出())
 
     def 刷新图标(self, 主题表=None):
         """重画顶行的运行三角。品牌标记用原图，不在这里改。"""
@@ -478,7 +491,8 @@ class 顶行(QWidget):
         super().mouseReleaseEvent(事件)
 
     def mouseDoubleClickEvent(self, 事件):
-        self.切最大化()
+        if 事件.button() == Qt.LeftButton:
+            self.切最大化()
         super().mouseDoubleClickEvent(事件)
 
 
@@ -506,8 +520,8 @@ def 画图标(形状, 颜色, 大小=18):
     """自己画竖条图标。
 
     以前用 ▤ ☰ ▶ ⚙ 这类符号当图标，全是细线条，缩到 18px 后彼此分不清
-    （用户反馈「功能图标太像了，没有区分度」）。这里改成实心几何形状 +
-    各自独立的颜色：文件夹/列表一眼能分辨，颜色再拉开一层区分。
+    （用户反馈「功能图标太像了，没有区分度」）。这里改成实心几何形状；
+    颜色由调用方传入，同一形状在不同选中状态可用不同颜色重画。
     """
     from PySide6.QtCore import QPointF, QRectF
     from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
@@ -686,8 +700,12 @@ class 左竖条(QWidget):
             钮 = 栏钮(提示, self)
             钮.setCheckable(True)
             钮.clicked.connect(lambda _=False, c=命令: c())
+            钮.toggled.connect(lambda _=False, k=键: self._刷新一键图标(k))
             布局.addWidget(钮)
             self.钮们[键] = 钮
+        self._形状表 = {键: 形状 for 键, 形状, _, _, _ in self._图标表}
+        self._形状表["设置"] = "齿轮"
+        self._当前主题表 = {}
 
         布局.addStretch(1)
 
@@ -727,26 +745,42 @@ class 左竖条(QWidget):
             self.状态点.setToolTip("运行状态：空闲")
         self.状态点.setPixmap(画图标("圆点", 色))
 
+    def _图标颜色(self, 键, 主题表):
+        """按钮图标当前该用什么颜色：选中态用正文亮色，未选中用次要文本色。
+
+        选中态不能直接用「强调」蓝：深色主题里 #3574F0 压在选中底色
+        #393B40 上只有 2.62:1，低于图标 3:1 的可见性门槛。正文色
+        # 在深浅两套主题的选中底色上都足够亮；强调色由左侧 2px 竖条承担。
+        """
+        钮 = self.钮们.get(键)
+        if 钮 is not None and 钮.isCheckable() and 钮.isChecked():
+            return 主题表.get("文本", 主题表.get("强调", "#DFE1E5"))
+        return 主题表.get("活动栏图标", 主题表.get("次要文本", "#6F737A"))
+
+    def _刷新一键图标(self, 键, 主题表=None):
+        形状 = self._形状表.get(键)
+        钮 = self.钮们.get(键)
+        if not 形状 or 钮 is None:
+            return
+        表 = 主题表 or self._当前主题表 or getattr(self.主窗, "主题", {}) or {}
+        钮.setIcon(QIcon(画图标(形状, self._图标颜色(键, 表))))
+
     def 刷新图标(self, 主题表=None):
         """按当前主题重画竖条图标。
 
         **图标用单色**（PyCharm New UI 的做法）：
         以前三个按钮各用一种彩色（蓝/紫/绿），活动栏看起来像玩具，
         而且彩色和编辑器里的语法高亮抢注意力。PyCharm 的活动栏图标
-        是单色的 —— 未选中是次要文本色，选中才变亮，彩色只留给语法高亮。
+        是单色的 —— 未选中是次要文本色，选中换成正文亮色，彩色只留给语法高亮。
 
-        选中态靠 QSS 的 `:checked` 规则变色（见 主题.py 的 #actBtn），
-        所以这里只管「未选中」那一档的颜色。
+        图标是 QPixmap，QSS 的 `color` 不会重新着色它（见 主题.py 的
+        #railBtn 说明）。所以选中/取消选中时要按当前状态重新画图标；
+        按钮的 toggled 信号和换主题都会走到这里。
         """
         表 = 主题表 or getattr(self.主窗, "主题", {}) or {}
-        取 = lambda 键, 备: 表.get(键, 备)
-        形状表 = {键: 形状 for 键, 形状, _, _, _ in self._图标表}
-        # 单色：统一用次要文本色（主题里没有就退回 PyCharm 的 #6F737A）
-        单色 = 取("活动栏图标", 取("次要文本", "#6F737A"))
-        self.钮们["项目"].setIcon(QIcon(画图标(形状表["项目"], 单色)))
-        self.钮们["结构"].setIcon(QIcon(画图标(形状表["结构"], 单色)))
-        self.钮们["运行"].setIcon(QIcon(画图标(形状表["运行"], 单色)))
-        self.钮们["设置"].setIcon(QIcon(画图标("齿轮", 单色)))
+        self._当前主题表 = 表
+        for 键 in self._形状表:
+            self._刷新一键图标(键, 表)
         # 状态点的颜色由运行状态决定，不能在这里无条件重置成空闲色
         self.设状态点(getattr(self, "_状态", "空闲"))
 
@@ -755,10 +789,11 @@ class 左竖条(QWidget):
 
         真实状态在 主窗._项目可见 等字段里；按钮只是它的显示。
         无论从菜单、快捷键、设置窗口还是点按钮本身改的状态，都要走这里，
-        否则 QSS 的 :checked 底色会和实际面板开合对不上。
+        否则 QSS 的 :checked 底色和图标颜色会和实际面板开合对不上。
         """
         钮 = self.钮们.get(键)
         if 钮 is not None and 钮.isCheckable():
             钮.setChecked(bool(开))
+            self._刷新一键图标(键)
 
 
