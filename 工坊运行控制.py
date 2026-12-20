@@ -839,16 +839,44 @@ class 运行控制助手:
             self.状态("检查通过")
 
 
-    def _定位报错(self, 输出文本):
-        """从运行/语法检查的输出里解析报错行号，切到对应文档并标红那一行。
+    def _找已开文档(self, 路径):
+        if not 路径:
+            return None
+        try:
+            规范 = self._规范路径(路径)
+        except 可恢复异常:  # noqa: BLE001
+            return None
+        if 规范 is None:
+            return None
+        for d in self.文档集:
+            if d.文件路径 and self._规范路径(d.文件路径) == 规范:
+                return d
+        return None
 
-        语法错误带文件名直接比对；运行错误没有文件名，按本轮运行的文件
-        （`_本轮运行路径`）找还开着的标签。找不到对应文档就不硬跳，
-        免得把行号标到别的文件上。
-        """
+    def _回退报错目标(self, 文件):
+        if 文件:
+            现 = None
+            if self.当前 is not None:
+                现 = self.当前.文件路径 or os.path.join(
+                    self.项目目录 or "",
+                    "未命名%s" % getattr(self.内核, "扩展名", ".xht"),
+                )
+            if 现 is None:
+                return None
+            try:
+                if self._规范路径(文件) != self._规范路径(现):
+                    return None
+            except 可恢复异常:  # noqa: BLE001
+                return None
+            return self.当前
+        if getattr(self, "_本轮运行路径", None):
+            return None
+        return self.当前
+
+    def _定位报错(self, 输出文本):
+        """从运行/语法检查的输出里解析报错行号，切到对应文档并标红那一行。"""
         try:
             import 报错定位
-
             位 = 报错定位.解析出错位置(输出文本)
         except 可恢复异常 as e:  # noqa: BLE001
             记错误("解析报错位置", e)
@@ -856,64 +884,21 @@ class 运行控制助手:
         if not 位:
             return False
         行号, 文件 = 位
-        目标 = None
         if 文件:
-            try:
-                规范 = self._规范路径(文件)
-            except 可恢复异常:  # noqa: BLE001
-                规范 = None
-            if 规范 is not None:
-                for d in self.文档集:
-                    if d.文件路径 and self._规范路径(d.文件路径) == 规范:
-                        目标 = d
-                        break
+            目标 = self._找已开文档(文件)
         else:
-            运行路径 = getattr(self, "_本轮运行路径", None)
-            规范 = None
-            if 运行路径:
-                try:
-                    规范 = self._规范路径(运行路径)
-                except 可恢复异常:  # noqa: BLE001
-                    规范 = None
-            if 规范 is not None:
-                for d in self.文档集:
-                    if d.文件路径 and self._规范路径(d.文件路径) == 规范:
-                        目标 = d
-                        break
+            目标 = self._找已开文档(getattr(self, "_本轮运行路径", None))
         if 目标 is None:
-            # 没见过这个报错文件（比如导入的 .xht 模块）就别拿当前文档凑数：
-            # 行号对不上文件，标出来是误导。只有报错文件就是当前文档
-            # （未保存的文档按 检查语法 的占位名 未命名.xht 编译）时才回退。
-            if 文件:
-                现 = None
-                if self.当前 is not None:
-                    现 = self.当前.文件路径 or os.path.join(
-                        self.项目目录 or "",
-                        "未命名%s" % getattr(self.内核, "扩展名", ".xht"),
-                    )
-                if 现 is None:
-                    return False
-                try:
-                    if self._规范路径(文件) != self._规范路径(现):
-                        return False
-                except 可恢复异常:  # noqa: BLE001
-                    return False
-            elif getattr(self, "_本轮运行路径", None):
-                # 知道本轮跑的是哪个文件，但它已经不在打开的标签里（用户中途
-                # 关了标签/另存改名了）—— 不能把行号标到当前恰好打开的别的文件上。
-                # 只有 _本轮运行路径 未知（None/空，直接调用或未命名兜底）才退回当前文档。
-                return False
-            目标 = self.当前
+            目标 = self._回退报错目标(文件)
         if 目标 is None:
             return False
         if 目标 is not self.当前:
             self._显示文档(目标)
         try:
             if 目标.跳到行(行号):
-                # 不在这里改状态栏：调用方（运行结束 / 语法有误）已经写了自己的
-                # 提示，覆盖掉会让「语法有误，详情见运行窗口」这类关键信息消失。
                 目标.标出错行(行号)
                 return True
         except (TypeError, ValueError):
             pass
         return False
+

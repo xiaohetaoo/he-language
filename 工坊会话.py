@@ -194,13 +194,7 @@ class 会话助手:
     def _标记退出中(self):
         self.主窗._收到退出信号 = True
 
-    def _恢复标签页(self):
-        """按配置里的「上次标签」恢复文件标签；没有就开一页空白未命名。
-
-        只恢复有路径的文件（未命名的草稿不落盘，无从恢复），文件已被
-        删掉/改名/打不开的跳过；最后停在「上次当前标签」那个文件上。
-        """
-        路径们 = getattr(self.主窗, "_待恢复标签", None)
+    def _恢复已开标签(self, 路径们):
         if not isinstance(路径们, list):
             路径们 = []
         已开 = []
@@ -210,34 +204,39 @@ class 会话助手:
             try:
                 if not os.path.isfile(路径):
                     continue
-                # 启动恢复不是用户主动打开：不能把上次会话的标签按打开顺序
-                # 重新塞进「最近打开」，否则 20 个恢复标签会把原有最近记录
-                # 全部挤掉。
                 编 = self.主窗.打开(路径, 记最近=False, 延迟=True)
             except 可恢复异常:  # noqa: BLE001
                 continue
             if 编 is not None:
                 已开.append(编)
+        return 已开
+
+    def _选上次当前(self, 已开):
+        上次当前 = getattr(self.主窗, "_待恢复当前", "")
+        if not isinstance(上次当前, str) or not 上次当前.strip():
+            return 已开[-1]
+        try:
+            规范 = self.主窗._规范路径(上次当前)
+        except 可恢复异常:  # noqa: BLE001
+            规范 = None
+        if 规范 is None:
+            return 已开[-1]
+        for 编 in 已开:
+            if 编.文件路径 and self.主窗._规范路径(编.文件路径) == 规范:
+                return 编
+        return 已开[-1]
+
+    def _恢复标签页(self):
+        """按配置里的「上次标签」恢复文件标签；没有就开一页空白未命名。"""
+        已开 = self._恢复已开标签(getattr(self.主窗, "_待恢复标签", None))
         if not 已开:
             self.主窗.新建()
             self.主窗._会话已恢复 = True
             return
-        上次当前 = getattr(self.主窗, "_待恢复当前", "")
-        选中 = 已开[-1]
-        if isinstance(上次当前, str) and 上次当前.strip():
-            try:
-                规范 = self.主窗._规范路径(上次当前)
-            except 可恢复异常:  # noqa: BLE001
-                规范 = None
-            if 规范 is not None:
-                for 编 in 已开:
-                    if 编.文件路径 and self.主窗._规范路径(编.文件路径) == 规范:
-                        选中 = 编
-                        break
-        # 只在全部占位建完后显示一次：_显示文档 只给当前标签排延迟读取，
-        # 其余标签保持空壳，切过去时再读盘，启动不再同步读 20 个大文件。
+        选中 = self._选上次当前(已开)
         self.主窗._显示文档(选中)
         self.主窗._会话已恢复 = True
+
 
     def 存配置(self, 强制=False):
         """把界面状态写盘，下次启动还原。

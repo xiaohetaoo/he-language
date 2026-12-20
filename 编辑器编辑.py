@@ -29,71 +29,32 @@ class 编辑助手:
         return None
 
 
-    def 切换注释(self):
-        """给选中的行加/去注释。
-
-        两条硬规矩 —— 破坏代码的两条路：
-
-        1. **跨行字符串里的内容不能动**。多行三引号串的中间几行在语法上
-           是字符串的一部分，在那里插一个「核核 」会直接改掉程序的输出。
-           实测：
-               核说(\"\"\"第一行
-               # 井号行
-               第三行\"\"\")
-           切一次就变成「核核 第三行\"\"\"」—— 程序输出当场变了。
-           所以整行注释只对「不落在跨行串里、也不在行尾留下未闭合引号」
-           的行做（见 _标出字符串的块）；单行字符串整行加/去注释不会改动
-           字符串本身，照常可用。
-
-        2. **已经是注释的行不要套第二层**。「核核 已有」再加一次会变成
-           「核核 核核 已有」，之后再也去不掉。
-
-        注释前缀统一用「核核 」（核语言自己的写法），不再按行混用 # ——
-        同一个文件里有的行是 #、有的行是 核核，来回切注释就会漂移。
-        """
-        光标 = self.textCursor()
-        起 = self.document().findBlock(光标.selectionStart()).blockNumber()
-        止位 = 光标.selectionEnd()
-        止块 = self.document().findBlock(止位)
-        止 = 止块.blockNumber()
-        # 和 _缩进选中行 同一条规矩：选区正好停在下一行行首时，那一行
-        # 一个字都没被选中。Shift+↓ 选中一整行就是这个形状，以前会把
-        # 下一行也一起注释掉 —— 用户只选了一行，却看到两行变了。
-        if 光标.hasSelection() and 止 > 起 and 止位 == 止块.position():
-            止 -= 1
-        块们 = [self.document().findBlockByNumber(i) for i in range(起, 止 + 1)]
+    def _分析注释选区(self, 块们):
         有内容 = [b for b in 块们 if b.text().strip()]
         if not 有内容:
-            return
-        # 先算每一行「哪些字符在字符串里」。
-        # 多行三引号串会跨块，所以要按块序号记住「上一块结束时字符串还没闭合」。
+            return None
         串行 = self._标出字符串的块(块们)
-        # 被字符串保护、一个字符都不许动的行，**不参与「是否全是注释」的判定**。
-        #
-        # 以前这里给它们记了个 None 并算进 all()：
-        #   前缀们 = [None if 串行.get(号) else self._取注释前缀(文) ...]
-        #   全注释 = all(p is not None for p in 前缀们)
-        # 只要有**一行**被保护，全注释就恒为 False —— 永远走「加注释」分支，
-        # 而「已经注释的行不再套第二层」那条规矩又把加过的行跳过。
-        # 结果就是：能加上注释，却再也去不掉。
-        # 实测选区含 `核说("hi")` 这类字符串行时，连切三次内容一动不动。
         受保护 = [b.blockNumber() in 串行 for b in 有内容]
         前缀 = [
             None if 保护 else self._取注释前缀(b.text())
             for b, 保护 in zip(有内容, 受保护)
         ]
-        # 全注释 = 每一行**能动**的都已经是注释行。
-        #   · 被保护的行不算（它们本来就动不了，算进来会锁死上面那种状态）；
-        #   · 全部行都被保护时，可动集合是空的 —— all(空) 为 True，
-        #     走「去注释」分支，而那里每一行都会被 continue 跳过，等于什么都没做。
-        #     这正好是我们要的：整段都是字符串时，切换注释是个安全的空操作。
-        # 另外「以前只判全是同一种前缀」的旧毛病也要保住：
-        #   核说(1)          ← 代码
-        #   核核 已有         ← 已经是注释
-        # 这种混合块会被当成「要加注释」，给已经有注释的那行**再加一层** ——
-        # 变成「核核 核核 已有」，第二次切换又只去掉一个，注释再也去不掉。
         可动前缀 = [p for p, 保护 in zip(前缀, 受保护) if not 保护]
-        全注释 = all(p is not None for p in 可动前缀)
+        return 串行, all(p is not None for p in 可动前缀)
+
+    def _去注释前缀(self, 体):
+        去掉 = 体
+        if 去掉.startswith("核核"):
+            去掉 = 去掉[2:]
+            if 去掉.startswith(" "):
+                去掉 = 去掉[1:]
+        elif 去掉.startswith("#"):
+            去掉 = 去掉[1:]
+            if 去掉.startswith(" "):
+                去掉 = 去掉[1:]
+        return 去掉
+
+    def _改注释块(self, 块们, 串行, 全注释):
         游标 = self.textCursor()
         游标.beginEditBlock()
         for 块 in 块们:
@@ -102,35 +63,40 @@ class 编辑助手:
                 continue
             编号 = 块.blockNumber()
             if 编号 in 串行:
-                # 这一行在字符串里：一个字符都不能动
                 continue
             缩进 = len(文) - len(文.lstrip())
             体 = 文[缩进:]
             游 = QTextCursor(块)
             if 全注释:
-                # 去掉注释前缀。原来是「核核 abc」就只去掉「核核 」，
-                # 原来是「# abc」就只去掉「#」和它后面那个空格。
-                去掉 = 体
-                if 去掉.startswith("核核"):
-                    去掉 = 去掉[2:]
-                    if 去掉.startswith(" "):
-                        去掉 = 去掉[1:]
-                elif 去掉.startswith("#"):
-                    去掉 = 去掉[1:]
-                    if 去掉.startswith(" "):
-                        去掉 = 去掉[1:]
-                新文 = 文[:缩进] + 去掉
+                去 = self._去注释前缀(体)
+                新文 = 文[:缩进] + 去
                 游.movePosition(QTextCursor.StartOfBlock)
                 游.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
                 游.insertText(新文)
             else:
-                # 已经是注释的行不动 —— 再套一层就再也去不掉了。
                 if self._取注释前缀(体) is not None:
                     continue
                 游.movePosition(QTextCursor.StartOfBlock)
                 游.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, 缩进)
                 游.insertText("核核 ")
         游标.endEditBlock()
+
+    def 切换注释(self):
+        """给选中的行加/去注释。"""
+        光标 = self.textCursor()
+        起 = self.document().findBlock(光标.selectionStart()).blockNumber()
+        止位 = 光标.selectionEnd()
+        止块 = self.document().findBlock(止位)
+        止 = 止块.blockNumber()
+        if 光标.hasSelection() and 止 > 起 and 止位 == 止块.position():
+            止 -= 1
+        块们 = [self.document().findBlockByNumber(i) for i in range(起, 止 + 1)]
+        判定 = self._分析注释选区(块们)
+        if 判定 is None:
+            return
+        串行, 全注释 = 判定
+        self._改注释块(块们, 串行, 全注释)
+
 
 
     def 查找下一个(self, 词, 区分大小写=False):

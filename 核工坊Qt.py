@@ -664,66 +664,62 @@ class 主窗(QMainWindow):
 
 
 
-    def eventFilter(self, 部件, 事件):
-        """唯一的应用级过滤器：控制台输入 + 无边框窗口拖边缩放。
+    def _尝试开始拖边缩放(self, 部件, 事件):
+        try:
+            属于本窗口 = 部件.window() is self
+        except (AttributeError, RuntimeError):
+            属于本窗口 = False
+        if not 属于本窗口 or self.isMaximized() or self.isFullScreen():
+            return False
+        try:
+            边 = self._落在边缘(事件.globalPosition().toPoint())
+        except (AttributeError, RuntimeError):
+            边 = None
+        if 边 is None:
+            return False
+        句柄 = self.windowHandle()
+        return 句柄 is not None and 句柄.startSystemResize(边)
 
-        QLineEdit 自己会吃掉 Tab（焦点切换）和 Up/Down（光标移动），
-        控制台那三条键必须先在这里拦（见 `_控制台按键`）。
-        """
+    def _更新拖边光标(self, 部件, 事件):
+        try:
+            属于本窗口 = 部件.window() is self
+        except (AttributeError, RuntimeError):
+            属于本窗口 = False
+        if not 属于本窗口:
+            self._恢复缩放光标()
+            return
+        边 = None
+        if not (self.isMaximized() or self.isFullScreen()):
+            try:
+                边 = self._落在边缘(事件.globalPosition().toPoint())
+            except (AttributeError, RuntimeError):
+                边 = None
+        光标 = self._边缘光标(边)
+        if 光标 is not None:
+            self._设缩放光标(光标)
+        else:
+            self._恢复缩放光标()
+
+    def eventFilter(self, 部件, 事件):
+        """唯一的应用级过滤器：控制台输入 + 无边框窗口拖边缩放。"""
         from PySide6.QtCore import QEvent
 
         if (部件 is getattr(self, "标签栏", None)
                 and 事件.type() == QEvent.Resize):
-            # 主窗 resizeEvent 发生时，QTabBar 还没有拿到新宽度；
-            # 等它自己的 Resize 事件再决定 ElideRight/ElideMiddle。
             self._调标签截断()
             return False
         if self._控制台按键(部件, 事件):
             return True
-        if 事件.type() == QEvent.MouseButtonPress and 事件.button() == Qt.LeftButton:
-            try:
-                属于本窗口 = 部件.window() is self
-            except (AttributeError, RuntimeError):
-                属于本窗口 = False
-            if 属于本窗口 and not (self.isMaximized() or self.isFullScreen()):
-                try:
-                    边 = self._落在边缘(事件.globalPosition().toPoint())
-                except (AttributeError, RuntimeError):
-                    边 = None
-                if 边 is not None:
-                    句柄 = self.windowHandle()
-                    if 句柄 is not None and 句柄.startSystemResize(边):
-                        return True
-        elif 事件.type() == QEvent.MouseMove:
-            # 无边框窗口的中央区被编辑器/项目树盖住，窗口自己的
-            # mouseMoveEvent 收不到 —— 只做 Press 不放 Move 的话，
-            # 用户在内容上方移到边缘时看不到缩放光标，以为不能改大小。
-            # 这里用应用级 overrideCursor 补上提示，并在离开边缘时还原。
-            # 只还原**自己设的**那个（_缩放光标已设），别把别的模块
-            # 设的忙等光标一起恢复掉。
-            try:
-                属于本窗口 = 部件.window() is self
-            except (AttributeError, RuntimeError):
-                属于本窗口 = False
-            if not 属于本窗口:
-                # 指针移到别的顶层窗口（对话框、菜单、其他程序）上时，
-                # 缩放光标不能跟着全局残留，先撤掉自己设的那一层。
-                self._恢复缩放光标()
-                return super().eventFilter(部件, 事件)
-            边 = None
-            if not (self.isMaximized() or self.isFullScreen()):
-                try:
-                    边 = self._落在边缘(事件.globalPosition().toPoint())
-                except (AttributeError, RuntimeError):
-                    边 = None
-            光标 = self._边缘光标(边)
-            if 光标 is not None:
-                self._设缩放光标(光标)
-            else:
-                self._恢复缩放光标()
-        elif 事件.type() == QEvent.Leave:
+        类型 = 事件.type()
+        if 类型 == QEvent.MouseButtonPress and 事件.button() == Qt.LeftButton:
+            if self._尝试开始拖边缩放(部件, 事件):
+                return True
+        elif 类型 == QEvent.MouseMove:
+            self._更新拖边光标(部件, 事件)
+        elif 类型 == QEvent.Leave:
             self._恢复缩放光标()
         return super().eventFilter(部件, 事件)
+
 
     def event(self, 事件):
         """把边缘按下交给系统做原生缩放。
@@ -1024,6 +1020,9 @@ def _挂载方法(目标, 来源, 名列表):
 
 _挂载方法(主窗, 界面助手, [
     "_提示坏配置",
+    "_解析窗口尺寸",
+    "_夹窗口尺寸",
+    "_还原窗口位置",
     "_还原窗口尺寸",
     "_建界面",
     "_取面板图标",
@@ -1045,7 +1044,19 @@ _挂载方法(主窗, 界面助手, [
 
 _挂载方法(主窗, 文档助手, [
     "_合法文件名",
+    "_文件名基础错误",
+    "_文件名保留或字符错误",
+    "_保存前确认",
+    "_保存后收尾",
+    "_询问重命名",
+    "_改名候选名",
+    "_重命名目标冲突",
+    "_执行重命名",
+    "_重命名后同步",
     "导出为Python",
+    "_导出规范化目标",
+    "_导出目标确认",
+    "_导出源码并写出",
     "重命名当前",
     "在项目中查找",
     "跳到查找命中",
@@ -1075,9 +1086,19 @@ _挂载方法(主窗, 文档助手, [
     "_问磁盘已变",
     "_重新加载",
     "打开",
+    "_查找已开标签",
+    "_核对已开标签磁盘",
+    "_挂延迟占位",
+    "_丢弃编辑器",
+    "_读新文档内容",
     "保存",
     "保存当前",
     "另存为",
+    "_另存默认路径",
+    "_另存校验收尾",
+    "_另存目标确认",
+    "_另存还原归属",
+    "_另存后刷新项目树",
     "_关掉初始空白",
     "_在管理器显示路径",
 ])
@@ -1112,6 +1133,8 @@ _挂载方法(主窗, 运行控制助手, [
     "检查语法",
     "_启动语法检查",
     "_语法检查完成",
+    "_找已开文档",
+    "_回退报错目标",
     "_定位报错",
 ])
 

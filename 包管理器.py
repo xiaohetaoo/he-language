@@ -463,101 +463,88 @@ def 安全包名(包名):
 # 下载
 # ---------------------------------------------------------------------------
 
-def 下载(url, 目标=None):
-    """把 url 下载到本地文件，返回本地路径。
-
-    支持 https:// 和本地路径（本地路径直接复制，这样离线也能装，
-    也能装自己写的包）。明文 http:// 默认拒绝，确需内网明文时
-    设置 `核语言_允许明文HTTP=1`。
-
-    目标文件也是用户数据：无论网络/复制在哪一步失败，都不能先把
-    用户原有的目标文件截断。所有内容先写同目录的唯一临时文件，
-    完整成功后才 `os.replace` 到目标；失败只删自己的临时文件。
-    """
-    if url.startswith("http://") and not _允许明文HTTP():
+def _验证下载地址(响应, url):
+    最终地址 = 响应.geturl() if hasattr(响应, "geturl") else url
+    最终 = str(最终地址 or url).strip()
+    try:
+        方案 = urlsplit(最终).scheme.lower()
+    except ValueError:
+        方案 = ""
+    if 方案 not in ("http", "https"):
         raise RuntimeError(
-            "出于安全考虑，默认只允许 https:// 下载包；"
-            "确需明文 HTTP 时设置环境变量 核语言_允许明文HTTP=1"
+            "下载被重定向到不支持的协议（%s），已拒绝" % 最终)
+    if 方案 == "http" and not _允许明文HTTP():
+        raise RuntimeError(
+            "下载被重定向到明文 HTTP（%s），已拒绝；"
+            "确需内网明文时设置 核语言_允许明文HTTP=1" % 最终
         )
-    if url.startswith(("https://", "http://")):
-        import urllib.request
 
-        临时 = None
-        文件号 = None
-        输出 = 目标
+
+def _复制下载内容(响应, f, url):
+    已收 = 0
+    while True:
+        块 = 响应.read(1024 * 256)
+        if not 块:
+            break
+        已收 += len(块)
+        if 已收 > 下载上限:
+            raise RuntimeError(
+                "包超过 %d MB，已停止下载（%s）"
+                % (下载上限 // 1048576, url))
+        f.write(块)
+    f.flush()
+    os.fsync(f.fileno())
+
+
+def _清理下载临时(文件号, 临时):
+    if 文件号 is not None:
         try:
-            目标目录 = (os.path.dirname(os.path.abspath(输出))
-                        if 输出 is not None else tempfile.gettempdir())
-            if 输出 is not None:
-                前缀 = "." + os.path.basename(输出) + "."
-                后缀 = ".下载中"
-            else:
-                前缀 = "核安装_"
-                后缀 = ".zip"
-            文件号, 临时 = tempfile.mkstemp(
-                prefix=前缀, suffix=后缀, dir=目标目录)
-            # 边读边写，不把整个响应读进内存；顺便卡住「无穷大响应」。
-            # fdopen 接管文件号后，异常路径不能再 close 同一个 fd。
-            with urllib.request.urlopen(url, timeout=60) as 响应:
-                最终地址 = 响应.geturl() if hasattr(响应, "geturl") else url
-                # 不能只看初始 URL，也不能只盯 http://：服务端可以 302 到
-                # ftp://、file:// 或别的协议，urllib 会照跟。这里统一按
-                # 最终地址的 scheme 判定，只放行 http/https；其中明文
-                # HTTP 仍要用户显式允许。
-                最终 = str(最终地址 or url).strip()
-                try:
-                    方案 = urlsplit(最终).scheme.lower()
-                except ValueError:
-                    方案 = ""
-                if 方案 not in ("http", "https"):
-                    raise RuntimeError(
-                        "下载被重定向到不支持的协议（%s），已拒绝" % 最终)
-                if 方案 == "http" and not _允许明文HTTP():
-                    raise RuntimeError(
-                        "下载被重定向到明文 HTTP（%s），已拒绝；"
-                        "确需内网明文时设置 核语言_允许明文HTTP=1" % 最终
-                    )
-                with os.fdopen(文件号, "wb") as f:
-                    文件号 = None
-                    已收 = 0
-                    while True:
-                        块 = 响应.read(1024 * 256)
-                        if not 块:
-                            break
-                        已收 += len(块)
-                        if 已收 > 下载上限:
-                            raise RuntimeError(
-                                "包超过 %d MB，已停止下载（%s）"
-                                % (下载上限 // 1048576, url))
-                        f.write(块)
-                    f.flush()
-                    os.fsync(f.fileno())
-            if 输出 is not None:
-                os.replace(临时, 输出)
-            else:
-                输出 = 临时
-            临时 = None
-            return 输出
-        except 可恢复异常 as e:
-            if 文件号 is not None:
-                try:
-                    os.close(文件号)
-                except OSError:
-                    pass
-            # 只清自己生成的临时文件；用户原有的目标文件一个字节没动。
-            if 临时 is not None:
-                try:
-                    os.remove(临时)
-                except OSError:
-                    pass
-            if isinstance(e, RuntimeError):
-                raise
-            raise RuntimeError("下载失败：%s（%s）" % (url, e))
+            os.close(文件号)
+        except OSError:
+            pass
+    if 临时 is not None:
+        try:
+            os.remove(临时)
+        except OSError:
+            pass
 
-    # 本地路径
-    源 = os.path.abspath(url)
-    if not os.path.isfile(源):
-        raise RuntimeError("找不到文件：%s" % 源)
+
+def _下载网络(url, 目标):
+    import urllib.request
+
+    临时 = None
+    文件号 = None
+    输出 = 目标
+    try:
+        目标目录 = (os.path.dirname(os.path.abspath(输出))
+                    if 输出 is not None else tempfile.gettempdir())
+        if 输出 is not None:
+            前缀 = "." + os.path.basename(输出) + "."
+            后缀 = ".下载中"
+        else:
+            前缀 = "核安装_"
+            后缀 = ".zip"
+        文件号, 临时 = tempfile.mkstemp(
+            prefix=前缀, suffix=后缀, dir=目标目录)
+        with urllib.request.urlopen(url, timeout=60) as 响应:
+            _验证下载地址(响应, url)
+            with os.fdopen(文件号, "wb") as f:
+                文件号 = None
+                _复制下载内容(响应, f, url)
+        if 输出 is not None:
+            os.replace(临时, 输出)
+        else:
+            输出 = 临时
+        临时 = None
+        return 输出
+    except 可恢复异常 as e:
+        _清理下载临时(文件号, 临时)
+        if isinstance(e, RuntimeError):
+            raise
+        raise RuntimeError("下载失败：%s（%s）" % (url, e))
+
+
+def _本地复制(源, 目标):
     if 目标 is None:
         文件号, 输出 = tempfile.mkstemp(prefix="核安装_", suffix=".zip")
         os.close(文件号)
@@ -574,8 +561,6 @@ def 下载(url, 目标=None):
                 prefix=前缀, suffix=".复制中", dir=目标目录)
             os.close(文件号)
         else:
-            # mkstemp 先占一个唯一名字，copy2 再写进去，避免两个进程
-            # 同时复制到同一个临时名。
             临时 = 输出
         shutil.copy2(源, 临时)
         if 目标 is not None:
@@ -589,6 +574,22 @@ def 下载(url, 目标=None):
             except OSError:
                 pass
         raise
+
+
+def 下载(url, 目标=None):
+    """把 url 下载到本地文件，返回本地路径。"""
+    if url.startswith("http://") and not _允许明文HTTP():
+        raise RuntimeError(
+            "出于安全考虑，默认只允许 https:// 下载包；"
+            "确需明文 HTTP 时设置环境变量 核语言_允许明文HTTP=1"
+        )
+    if url.startswith(("https://", "http://")):
+        return _下载网络(url, 目标)
+    源 = os.path.abspath(url)
+    if not os.path.isfile(源):
+        raise RuntimeError("找不到文件：%s" % 源)
+    return _本地复制(源, 目标)
+
 
 
 def 文件摘要(路径):
@@ -607,36 +608,23 @@ def 文件摘要(路径):
 # 解包
 # ---------------------------------------------------------------------------
 
-def _安全名(名):
-    """zip 里的条目名安不安全？
-
-    zip slip：条目名形如 `../../evil.py` 时，解压会写到目标目录外面去。
-    绝对路径（盘符开头或根斜杠开头）同理。
-
-    还要挡住 Windows 路径归一化带来的绕过：段名结尾的空格/点会被系统
-    悄悄剥掉，于是 `.. /evil.xht`、`.../evil.xht` 在字符串上看着不是
-    `..`，真正落盘时却可能变成上级目录；NTFS 备用数据流、控制字符同理。
-
-    返回 True 表示安全。
-    """
+def _安全名头部(名):
     if not 名 or 名.startswith(("/", "\\")):
         return False
     if any(ord(字) < 32 for 字 in 名):
         return False
     if ":" in 名.split("/")[0] and len(名.split("/")[0]) == 2:
-        return False        # 盘符开头（C:）
-    # Windows 文件名里不允许出现这几个字符，这里照样拒：
-    # 其中 `名字:流名` 是 NTFS 的**备用数据流**写法 —— 解出来会得到一个
-    # 在资源管理器里看不见的文件（内容还在磁盘上，却谁也找不到），
-    # 而 `*` `?` 这类带通配符的名字在 Windows 上写入会直接报错。
-    # Linux 上打的包偶尔会带这些字符，与其解一半报错，不如整包拒掉。
+        return False
     if any(字 in 名 for 字 in '<>:"|?*'):
         return False
+    return True
+
+
+def _安全路径段们(名):
     规范 = 名.replace("\\", "/")
     段们 = 规范.split("/")
     for 序, 段 in enumerate(段们):
         if 段 == "":
-            # 只有结尾那个目录斜杠带来的空段可以接受
             if 序 == len(段们) - 1 and 规范.endswith("/") and 序 > 0:
                 continue
             return False
@@ -644,15 +632,17 @@ def _安全名(名):
             continue
         if 段 == "..":
             return False
-        # Windows 会剥掉段尾的空格和点：`.. `→`..`、`...`→空。
-        # `foo.`/`foo ` 这类名字在 Windows 上本身也建不出来，整包拒绝。
         if 段 != 段.rstrip(" ."):
             return False
-        # `CON`、`NUL.xht`、`子/COM1` 在 Windows 上会撞保留设备名，
-        # 要么写入失败，要么重定向到设备；不能只靠落盘报错。
         if _是Windows设备名(段):
             return False
     return True
+
+
+def _安全名(名):
+    """zip 里的条目名安不安全？"""
+    return _安全名头部(名) and _安全路径段们(名)
+
 
 
 def _建目录记(目录, 记录):
@@ -674,39 +664,59 @@ def _建目录记(目录, 记录):
     _确保目录(目录)
 
 
+def _规划解包条目(z, 目标绝对):
+    计划 = []
+    总字节 = 0
+    for 信息 in z.infolist():
+        名 = 信息.filename
+        if not _安全名(名):
+            raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
+        if 信息.file_size > 单文件上限:
+            raise ValueError(
+                "包里有太大的文件（%d MB），已拒绝安装：%s"
+                % (信息.file_size // 1048576, 名))
+        总字节 += 信息.file_size
+        if 总字节 > 解压上限:
+            raise ValueError(
+                "包解开后超过 %d MB，已拒绝安装（防压缩炸弹）"
+                % (解压上限 // 1048576))
+        落点 = os.path.abspath(os.path.join(目标绝对, 名))
+        if os.path.commonpath([落点, 目标绝对]) != 目标绝对:
+            raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
+        是目录项 = 名.replace("\\", "/").endswith("/")
+        if 落点 == 目标绝对:
+            if 是目录项:
+                continue
+            raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
+        计划.append((信息, 名, 落点, 是目录项))
+    return 计划
+
+
+def _写出解包条目(z, 计划, 已建目录, 写入):
+    for 信息, 名, 落点, 是目录项 in 计划:
+        if 是目录项:
+            _建目录记(落点, 已建目录)
+            continue
+        _建目录记(os.path.dirname(落点), 已建目录)
+        写入.append(落点)
+        with z.open(信息) as 源, open(落点, "wb") as 目标:
+            shutil.copyfileobj(源, 目标)
+
+
 def 解包(zip路径, 目标目录):
-    """把 zip 解到目标目录。
-
-    三道防线：
-    1. 条目名不许带 `..` 或绝对路径（zip slip）
-    2. 单文件不超过 20 MB
-    3. 解出来总量不超过 100 MB（zip 炸弹）
-
-    先整份校验、再统一写盘：以前边校验边写，坏条目排在后面时会把
-    前面已经写出的文件留在目标目录里（解到一半的脏目录）。写盘阶段
-    失败（磁盘满、权限、条目冲突等）同样回滚已写文件和本次新建的目录。
-    """
+    """把 zip 解到目标目录。"""
     已建目录: list[str] = []
     目标绝对 = os.path.abspath(目标目录)
-    # 目标目录本身若是符号链接/目录联接，即使它看起来是空目录也不能写：
-    # listdir 会顺着链接看到目标空目录，解出来的文件会落到目标目录之外，
-    # 失败回滚时还会删到链接另一头的文件。
     if os.path.lexists(目标绝对) and _是链接或联接(目标绝对):
         raise ValueError(
             "目标目录是链接/目录联接，拒绝解包：%s" % 目标目录)
     _确保目录(目标目录)
     if not os.path.isdir(目标绝对):
         raise ValueError("目标路径不是目录，拒绝解包：%s" % 目标目录)
-    # 解包只在全新/空目录里进行：目标里已有文件/目录/链接时，
-    # 写盘可能覆盖并把原内容冲掉，后续失败回滚还会把被覆盖的文件删掉；
-    # 目录里的符号链接也可能把写入引到目标目录之外。
-    # 生产路径 装() 用的都是 mkdtemp 新建的空暂存目录，这里拒绝非空目标。
     if os.listdir(目标绝对):
         raise ValueError(
             "目标目录不是空的，拒绝解包（避免覆盖已有文件）：%s" % 目标目录)
-    总字节 = 0
     写入: list[str] = []
-    计划 = []
 
     def _回滚():
         for 路 in reversed(写入):
@@ -724,40 +734,8 @@ def 解包(zip路径, 目标目录):
 
     try:
         with zipfile.ZipFile(zip路径) as z:
-            for 信息 in z.infolist():
-                名 = 信息.filename
-                if not _安全名(名):
-                    raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
-                if 信息.file_size > 单文件上限:
-                    raise ValueError(
-                        "包里有太大的文件（%d MB），已拒绝安装：%s"
-                        % (信息.file_size // 1048576, 名))
-                总字节 += 信息.file_size
-                if 总字节 > 解压上限:
-                    raise ValueError(
-                        "包解开后超过 %d MB，已拒绝安装（防压缩炸弹）"
-                        % (解压上限 // 1048576))
-                落点 = os.path.abspath(os.path.join(目标绝对, 名))
-                # 双保险：即使 名 看起来安全，算出来的绝对路径也必须在目标里
-                if os.path.commonpath([落点, 目标绝对]) != 目标绝对:
-                    raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
-                # 目录条目（`包/`、`./`）末尾的斜杠代表文件夹，不是文件
-                是目录项 = 名.replace("\\", "/").endswith("/")
-                if 落点 == 目标绝对:
-                    if 是目录项:
-                        continue
-                    raise ValueError("包里有不安全的路径，已拒绝安装：%s" % 名)
-                计划.append((信息, 名, 落点, 是目录项))
-            for 信息, 名, 落点, 是目录项 in 计划:
-                if 是目录项:
-                    _建目录记(落点, 已建目录)
-                    continue
-                _建目录记(os.path.dirname(落点), 已建目录)
-                # 先登记再打开写：复制中途失败（磁盘满/中断）时文件已经
-                # 创建出来，只有提前进 写入 才能让 _回滚 把半截文件删掉。
-                写入.append(落点)
-                with z.open(信息) as 源, open(落点, "wb") as 目标:
-                    shutil.copyfileobj(源, 目标)
+            计划 = _规划解包条目(z, 目标绝对)
+            _写出解包条目(z, 计划, 已建目录, 写入)
     except zipfile.BadZipFile:
         _回滚()
         raise ValueError("这不是一个有效的 zip 文件")
@@ -765,6 +743,7 @@ def 解包(zip路径, 目标目录):
         _回滚()
         raise
     return 写入
+
 
 
 # ---------------------------------------------------------------------------
@@ -1246,100 +1225,88 @@ def 在虚拟环境():
                 or hasattr(sys, "real_prefix"))
 
 
-def 装PyPI(包名, 升级=False, 超时=900):
-    """用 pip 装一个包。返回 (成功, 说明文字)。
+def _规范PyPI包名(包名):
+    try:
+        import pypi映射
+    except 可恢复异常:  # noqa: BLE001
+        return 包名, None
+    try:
+        包名 = pypi映射.安装名(包名) or 包名
+    except 可恢复异常:  # noqa: BLE001
+        pass
+    try:
+        if pypi映射.是标准库(包名):
+            return 包名, (
+                "「%s」是 Python 自带的标准库，不用装 —— 直接 "
+                "`import %s`（核语言里写 `核导入 …`，若有中文名）就能用。"
+                % (包名, 包名))
+    except 可恢复异常:  # noqa: BLE001
+        pass
+    return 包名, None
 
-    默认加 `--user`：装到当前用户目录，不用管理员权限。
-    **venv 里不能加** —— pip 会直接拒绝（`--user is not supported
-    in a virtual environment`），所以那边什么都不加。
-    """
-    # 包名最后一道防线：**绝不能以 - 开头**。
-    #
-    # pip 会把 `-r`、`--index-url=...` 这种当成自己的选项，而不是包名：
-    # 一个手滑（或从别处粘贴来的命令）就能让 pip 去另一个索引源装东西，
-    # 而回显里看起来只是「装了个包」。调用方（核.py 的 CLI）已经拦过一次，
-    # 这里再拦一次，因为 装PyPI 也可能被别的入口直接调用。
+
+def _跑pip命令(参数, 超时):
+    try:
+        return subprocess.run(
+            参数, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=超时,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)), None
+    except subprocess.TimeoutExpired:
+        return None, "pip 装超时（>%d 秒），多半是在下载大包" % 超时
+    except OSError as e:
+        return None, "调 pip 失败：%s" % e
+
+
+def _执行pip(参数们, 超时):
+    结果, 错 = _跑pip命令(参数们[0], 超时)
+    if 结果 is None:
+        return None, "", 错
+    出 = (结果.stdout or "") + (结果.stderr or "")
+    if (结果.returncode != 0 and len(参数们) > 1
+            and "Can not perform a '--user' install" in 出):
+        结果, 错 = _跑pip命令(参数们[1], 超时)
+        if 结果 is None:
+            return None, "", 错
+        出 = (结果.stdout or "") + (结果.stderr or "")
+    return 结果, 出, ""
+
+
+def _pip成功行(出):
+    成功行 = ""
+    for 行 in 出.splitlines():
+        if "Successfully installed" in 行 or "already satisfied" in 行:
+            成功行 = 行.strip()
+    return 成功行
+
+
+def 装PyPI(包名, 升级=False, 超时=900):
+    """用 pip 装一个包。返回 (成功, 说明文字)。"""
     if not 包名 or 包名.startswith("-"):
         return False, (
             "包名不合法：「%s」。包名不能为空、也不能以 - 开头（那会被 pip "
             "当成选项）。" % 包名)
-
-    # 导入名 → 发行包名（yaml → PyYAML、scipy.stats → scipy）。
-    # pip 认的是发行包名：照导入名装，装到的可能是废弃占位包，
-    # 或者直接报「找不到版本」。调用方（核.py）已经换过一次，
-    # 这里再换一次，保证别的入口直接调 装PyPI 也不会错。
-    try:
-        import pypi映射
-
-        包名 = pypi映射.安装名(包名) or 包名
-    except 可恢复异常:  # noqa: BLE001 - 映射表不在也要能装包
-        pass
-
-    # 标准库先拦一道：`核 安装 re --pip` / `核 安装 json --pip` 以前会真的
-    # 去 PyPI 找一个叫 re、json 的包，报
-    # 「Could not find a version that satisfies the requirement re」——
-    # 用户以为是自己网络不行，其实这些包**根本不需要装**（Python 自带）。
-    # 判据复用 pypi映射.是标准库（按 sys.stdlib_module_names 判，见那边的说明）。
-    try:
-        import pypi映射
-
-        if pypi映射.是标准库(包名):
-            return False, (
-                "「%s」是 Python 自带的标准库，不用装 —— 直接 "
-                "`import %s`（核语言里写 `核导入 …`，若有中文名）就能用。"
-                % (包名, 包名))
-    except 可恢复异常:  # noqa: BLE001 - 映射表不在也要能装包
-        pass
-
+    包名, 拒绝 = _规范PyPI包名(包名)
+    if 拒绝:
+        return False, 拒绝
     命令 = pip命令()
     if 命令 is None:
         return False, (
             "找不到 pip。装 Python 库要用 pip ——\n"
             "        试试：py -3 -m pip install %s" % 包名)
-
     基础 = 命令 + ["install"]
     if 升级:
         基础.append("--upgrade")
     基础.append(包名)
-    # `--user` 放在包名**前面**（pip 对位置不挑，但这个顺序更常见）
     用户级 = 基础[:-1] + ["--user", 包名]
-
-    def 跑(参数):
-        try:
-            return subprocess.run(
-                参数, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=超时,
-                # GUI 里装 pip 包不能闪控制台窗口
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)), None
-        except subprocess.TimeoutExpired:
-            return None, "pip 装超时（>%d 秒），多半是在下载大包" % 超时
-        except OSError as e:
-            return None, "调 pip 失败：%s" % e
-
     参数们 = [基础] if 在虚拟环境() else [用户级, 基础]
-    结果, 错 = 跑(参数们[0])
+    结果, 出, 错 = _执行pip(参数们, 超时)
     if 结果 is None:
         return False, 错
-    出 = (结果.stdout or "") + (结果.stderr or "")
-    # `--user` 不是处处可用：venv 里不行，**关掉了 user site-packages
-    # 的 Python 也不行**（`Can not perform a '--user' install.
-    # User site-packages are disabled for this Python.`）。
-    # 这种情况原样把 pip 的报错甩给用户，看着像「装不了」，其实只是参数不合。
-    # 去掉 --user 再试一次，让 pip 装到它自己认为对的地方。
-    if (结果.returncode != 0 and len(参数们) > 1
-            and "Can not perform a '--user' install" in 出):
-        结果, 错 = 跑(参数们[1])
-        if 结果 is None:
-            return False, 错
-        出 = (结果.stdout or "") + (结果.stderr or "")
-
     if 结果.returncode == 0:
-        成功行 = ""
-        for 行 in 出.splitlines():
-            if "Successfully installed" in 行 or "already satisfied" in 行:
-                成功行 = 行.strip()
+        成功行 = _pip成功行(出)
         return True, "已装好 %s%s" % (包名, ("　（%s）" % 成功行) if 成功行 else "")
     return False, "pip 装不上：\n%s" % 出.strip()[-800:]
+
 
 
 def 卸PyPI(包名, 超时=300):
@@ -1387,11 +1354,31 @@ def 装了没(包名):
         return False
 
 
-def 装依赖文件(目录=None, 索引文件=None):
-    """照 `核依赖.txt` 批量装。返回 (成功, 说明文字)。
+def _依赖已满足(包名, 版本, 记录, 在库, 依赖声明):
+    已装版本 = ""
+    if 包名 in 记录 and isinstance(记录[包名], dict):
+        已装版本 = str(记录[包名].get("版本", ""))
+    if 包名 not in 在库:
+        if 版本:
+            已装版本 = ""
+    if (包名 in 在库 and 版本 and 已装版本
+            and 依赖声明.比较版本(已装版本, 版本) >= 0):
+        return True, 已装版本
+    return False, 已装版本
 
-    说明里逐条写清楚：装了什么、哪个没装上、为什么。
-    """
+
+def _装依赖条目(包名, 版本, 记录, 在库, 索引文件, 依赖声明):
+    满足, 已装版本 = _依赖已满足(包名, 版本, 记录, 在库, 依赖声明)
+    if 满足:
+        return True, "  %s 已经是 %s，跳过" % (包名, 已装版本)
+    好, 说明 = 装(包名, 版本=版本 or None, 索引文件=索引文件)
+    if 好:
+        return True, "  装好 %s%s" % (包名, (" " + 版本) if 版本 else "")
+    return False, "  没装上 %s：%s" % (包名, 说明.split("\n")[0])
+
+
+def 装依赖文件(目录=None, 索引文件=None):
+    """照 `核依赖.txt` 批量装。返回 (成功, 说明文字)。"""
     import 依赖声明
 
     目录 = 目录 or os.getcwd()
@@ -1401,42 +1388,27 @@ def 装依赖文件(目录=None, 索引文件=None):
             "这里没有依赖清单：%s\n"
             "        项目需要第三方 .xht 包时，在项目根目录放一个 %s，"
             "一行一个包名。" % (路径, 依赖声明.依赖文件名))
-
     try:
         条目们 = 依赖声明.读依赖(目录)
     except 依赖声明.依赖错误 as e:
         return False, "依赖清单读不出来：%s" % e
     if not 条目们:
         return True, "%s 里没有要装的包。" % 依赖声明.依赖文件名
-
     记录 = 读记录()
     在库 = set(库目录里的包())
     行们 = []
     失败 = []
     for 包名, 版本 in 条目们:
-        已装版本 = ""
-        if 包名 in 记录 and isinstance(记录[包名], dict):
-            已装版本 = str(记录[包名].get("版本", ""))
-        if 包名 not in 在库:
-            # 记录写着版本、目录却不在（被手工删了或库被清过）时不能跳过，
-            # 否则反复提示「已经是 1.0.0，跳过」，一运行却找不到包。
-            if 版本:
-                已装版本 = ""
-        if 包名 in 在库 and 版本 and 已装版本 and 依赖声明.比较版本(已装版本, 版本) >= 0:
-            行们.append("  %s 已经是 %s，跳过" % (包名, 已装版本))
-            continue
-        好, 说明 = 装(包名, 版本=版本 or None, 索引文件=索引文件)
-        if 好:
-            行们.append("  装好 %s%s" % (包名, (" " + 版本) if 版本 else ""))
-        else:
+        好, 行 = _装依赖条目(包名, 版本, 记录, 在库, 索引文件, 依赖声明)
+        行们.append(行)
+        if not 好:
             失败.append(包名)
-            行们.append("  没装上 %s：%s"
-                        % (包名, 说明.split("\n")[0]))
     if 失败:
         return False, ("依赖清单里有 %d 个没装上：\n%s"
                        % (len(失败), "\n".join(行们)))
     return True, ("按 %s 装好了：\n%s"
                   % (依赖声明.依赖文件名, "\n".join(行们)))
+
 
 
 def 依赖状态(目录=None, 索引文件=None):

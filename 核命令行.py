@@ -80,52 +80,64 @@ def _交互可切分(缓冲, 历史, 编译命令):
     return 0
 
 
+def _交互读行(缓冲):
+    try:
+        return input("核> " if not 缓冲 else "... ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+
+
+def _交互运行(代码, 源, 全局, 报告):
+    try:
+        exec(代码, 全局)
+    except SystemExit:
+        报告.保存()
+        return True
+    except BaseException as e:  # noqa: BLE001
+        _核().显示运行错误(e, 源, "<交互>")
+    return False
+
+
+def _交互拆前段(缓冲, 历史, 编译命令):
+    切 = _交互可切分(缓冲, 历史, 编译命令)
+    if not 切:
+        return None, None, None
+    前段, 新缓冲 = 缓冲[:切], 缓冲[切:]
+    前码, _, _ = _交互编译(前段 + [""], 历史, 编译命令)
+    return 前码, 前段, 新缓冲
+
+
 def 交互模式():
     报告路径 = os.path.join(os.getcwd(), _核().未定义文件名)
     报告 = _核().取报告(报告路径)
     全局 = {"__name__": "__main__"}
     编译命令 = codeop.CommandCompiler()
     缓冲: list[str] = []
-    # 交互会话里之前已经执行过的源码行。翻译当前这一行时，绑定名必须
-    # 连历史一起扫：否则第一行写 `核正弦 = 5`、第二行写 `核说(核正弦)`，
-    # 第二行单独扫不到赋值，会把 核正弦 译回 sin，运行时报中文名 NameError。
-    # 只累计**真正执行过**的行；语法错误/还没写完的缓冲不算。
     历史: list[str] = []
-    # 缓冲每次重译都要重算一遍，不能直接往 报告 里累加 —— 见 并入快照
     已计: dict[str, int] = {}
     print("%s %s" % (_核().程序名, _核().版本))
     print("交互模式：输入 核退出 结束\n")
     while True:
-        try:
-            行 = input("核> " if not 缓冲 else "... ")
-        except (EOFError, KeyboardInterrupt):
-            print()
+        行 = _交互读行(缓冲)
+        if 行 is None:
             break
         if not 缓冲 and 行.strip() in 退出词:
             break
         if not 缓冲 and not 行.strip():
             continue
         缓冲.append(行)
-        # 内层循环：缓冲里可能既有「已写完整的前段」又有「新凑的这一句」，
-        # 前段执行掉之后剩下的行要继续按新缓冲处理，所以不急着回外层读输入。
         while 缓冲:
             源 = "\n".join(缓冲)
-            译 = 源     # 编译失败时 显示语法错误 也要有个「转译结果」可显示
+            译 = 源
             try:
                 代码, 译, 临时 = _交互编译(缓冲, 历史, 编译命令)
             except SyntaxError as e:
-                切 = _交互可切分(缓冲, 历史, 编译命令)
-                if 切:
-                    # 前段是「完整的旧语句」，先执行；剩下的留作新缓冲。
-                    前段, 缓冲 = 缓冲[:切], 缓冲[切:]
-                    前码, _, _ = _交互编译(前段 + [""], 历史, 编译命令)
-                    try:
-                        exec(前码, 全局)
-                    except SystemExit:
-                        报告.保存()
+                前码, 前段, 新缓冲 = _交互拆前段(缓冲, 历史, 编译命令)
+                if 前码 is not None:
+                    缓冲 = 新缓冲
+                    if _交互运行(前码, "\n".join(前段), 全局, 报告):
                         return 0
-                    except BaseException as 前错:  # noqa: BLE001
-                        _核().显示运行错误(前错, "\n".join(前段), "<交互>")
                     历史.extend(前段)
                     continue
                 _核().显示语法错误(源, 译, e, "<交互>")
@@ -138,25 +150,18 @@ def 交互模式():
                 已计 = {}
                 break
             if 代码 is None:
-                # 语句还不完整（比如刚写完 核若 …：），继续攒缓冲
                 已计 = 报告.并入快照(临时, 已计)
                 break
             已计 = 报告.并入快照(临时, 已计)
-            try:
-                exec(代码, 全局)
-            except SystemExit:
-                报告.保存()
+            if _交互运行(代码, 源, 全局, 报告):
                 return 0
-            except BaseException as e:  # noqa: BLE001
-                _核().显示运行错误(e, 源, "<交互>")
-            # 这段源码已经真的执行过（哪怕运行到一半抛错），其中的赋值/
-            # 定义要留给下一行做绑定判断；语法错误和未完成的缓冲不算。
             历史.extend(缓冲)
             缓冲 = []
             已计 = {}
             break
     报告.保存()
     return 0
+
 
 
 # ---------------------------------------------------------------------------
@@ -252,166 +257,206 @@ def 准备输入():
         pass
 
 
+def _命令版本(argv):
+    print("%s %s" % (_核().程序名, _核().版本))
+    print("Python %s" % sys.version.split()[0])
+    return 0
+
+
+def _命令帮助(argv):
+    打印帮助()
+    return 0
+
+
+def _命令工坊(argv):
+    try:
+        import 核工坊Qt
+    except 可恢复异常 as e:  # noqa: BLE001 - 缺 Qt/缺 DLL 都要能退回旧界面
+        return _开旧工坊(argv[1:], "Qt 界面打不开（%s）" % e)
+    return 核工坊Qt.启动(argv[1:])
+
+
+def _命令工坊旧(argv):
+    return _开旧工坊(argv[1:], None)
+
+
+def _命令运行(argv):
+    if len(argv) < 2:
+        print("用法：核 运行 文件.%(扩展)s [参数...]" % {"扩展": _核().扩展名.lstrip(".")}, file=sys.stderr)
+        return 2
+    return _核().运行文件(argv[1], argv[2:])
+
+
+def _命令检查(argv):
+    if len(argv) < 2:
+        print("用法：核 检查 文件%s" % _核().扩展名, file=sys.stderr)
+        return 2
+    return _核().检查文件(argv[1])
+
+
+def _命令转译(argv):
+    if len(argv) < 2:
+        print("用法：核 转译 文件%s [-o 输出.py]" % _核().扩展名, file=sys.stderr)
+        return 2
+    输出 = None
+    if "-o" in argv:
+        k = argv.index("-o")
+        if k + 1 < len(argv):
+            输出 = argv[k + 1]
+        else:
+            print("-o 后面要跟输出文件路径", file=sys.stderr)
+            return 2
+    elif len(argv) > 2:
+        # 常见误用：把输出路径直接当第二个参数写。
+        # 直接忽略会让人以为「写了文件却没生成」，这里给个明确提示。
+        多余 = argv[2]
+        print(
+            "提示：要写出到文件请用 -o，例如 核 转译 %s -o %s"
+            % (argv[1], 多余),
+            file=sys.stderr,
+        )
+        print("（当前仍只把结果打印到屏幕）", file=sys.stderr)
+    return _核().转译文件(argv[1], 输出)
+
+
+def _命令报告(argv):
+    return _核().查看报告(argv[1] if len(argv) > 1 else None)
+
+
+def _命令安装(argv):
+    return _跑安装(argv[1:])
+
+
+def _命令依赖(argv):
+    return _跑依赖(argv[1:])
+
+
+def _命令补语言(argv):
+    return _跑补语言(argv[1:])
+
+
+def _命令查错(argv):
+    return _跑查错(argv[1:])
+
+
+def _命令编译(argv):
+    return _跑编译(argv[1:])
+
+
+def _命令格式化(argv):
+    return _跑格式化(argv[1:])
+
+
+def _命令卸载(argv):
+    return _跑卸载(argv[1:])
+
+
+def _命令包列表(argv):
+    return _跑包列表(argv[1:])
+
+
+def _命令分发表():
+    return {
+        "版本": _命令版本, "--版本": _命令版本, "-v": _命令版本, "--version": _命令版本,
+        "帮助": _命令帮助, "--帮助": _命令帮助, "-h": _命令帮助, "--help": _命令帮助,
+        "-?": _命令帮助, "/?": _命令帮助,
+        "工坊": _命令工坊, "界面": _命令工坊, "gui": _命令工坊, "--gui": _命令工坊,
+        "工坊旧": _命令工坊旧, "界面旧": _命令工坊旧, "gui-tk": _命令工坊旧,
+        "运行": _命令运行, "run": _命令运行,
+        "检查": _命令检查, "check": _命令检查,
+        "转译": _命令转译, "translate": _命令转译,
+        "报告": _命令报告, "report": _命令报告,
+        "安装": _命令安装, "install": _命令安装, "pip": _命令安装,
+        "依赖": _命令依赖, "deps": _命令依赖,
+        "补语言": _命令补语言, "补全语言": _命令补语言,
+        "查错": _命令查错, "静态检查": _命令查错, "lint": _命令查错,
+        "编译": _命令编译, "compile": _命令编译, "编译exe": _命令编译,
+        "格式化": _命令格式化, "format": _命令格式化, "fmt": _命令格式化,
+        "卸载": _命令卸载, "uninstall": _命令卸载, "remove": _命令卸载,
+        "包列表": _命令包列表, "列表": _命令包列表, "list": _命令包列表, "packages": _命令包列表,
+    }
+
+
 def 命令行(argv):
     if not argv:
         return 交互模式()
-
     首 = argv[0]
-    if 首 in ("版本", "--版本", "-v", "--version"):
-        print("%s %s" % (_核().程序名, _核().版本))
-        print("Python %s" % sys.version.split()[0])
-        return 0
-    if 首 in ("帮助", "--帮助", "-h", "--help", "-?", "/?"):
-        打印帮助()
-        return 0
-    if 首 in ("工坊", "界面", "gui", "--gui"):
-        # 主推 Qt 版（核工坊Qt）。tkinter 版自 0.0.6 起冻结不更新，
-        # 没有代码折叠、版本控制面板、帮助菜单 —— 让「核 工坊」进旧版，
-        # 用户会把旧版的缺陷当成新版的缺陷报回来。旧版保留成 工坊旧。
-        try:
-            import 核工坊Qt
-        except 可恢复异常 as e:  # noqa: BLE001 - 缺 Qt/缺 DLL 都要能退回旧界面
-            return _开旧工坊(argv[1:], "Qt 界面打不开（%s）" % e)
-        return 核工坊Qt.启动(argv[1:])
-
-    if 首 in ("工坊旧", "界面旧", "gui-tk"):
-        return _开旧工坊(argv[1:], None)
-
-    if 首 in ("运行", "run"):
-        if len(argv) < 2:
-            print("用法：核 运行 文件.%(扩展)s [参数...]" % {"扩展": _核().扩展名.lstrip(".")}, file=sys.stderr)
-            return 2
-        return _核().运行文件(argv[1], argv[2:])
-
-    if 首 in ("检查", "check"):
-        if len(argv) < 2:
-            print("用法：核 检查 文件%s" % _核().扩展名, file=sys.stderr)
-            return 2
-        return _核().检查文件(argv[1])
-
-    if 首 in ("转译", "translate"):
-        if len(argv) < 2:
-            print("用法：核 转译 文件%s [-o 输出.py]" % _核().扩展名, file=sys.stderr)
-            return 2
-        输出 = None
-        if "-o" in argv:
-            k = argv.index("-o")
-            if k + 1 < len(argv):
-                输出 = argv[k + 1]
-            else:
-                print("-o 后面要跟输出文件路径", file=sys.stderr)
-                return 2
-        elif len(argv) > 2:
-            # 常见误用：把输出路径直接当第二个参数写。
-            # 直接忽略会让人以为「写了文件却没生成」，这里给个明确提示。
-            多余 = argv[2]
-            print(
-                "提示：要写出到文件请用 -o，例如 核 转译 %s -o %s"
-                % (argv[1], 多余),
-                file=sys.stderr,
-            )
-            print("（当前仍只把结果打印到屏幕）", file=sys.stderr)
-        return _核().转译文件(argv[1], 输出)
-
-    if 首 in ("报告", "report"):
-        return _核().查看报告(argv[1] if len(argv) > 1 else None)
-
-    if 首 in ("安装", "install", "pip"):
-        return _跑安装(argv[1:])
-
-    if 首 in ("依赖", "deps"):
-        return _跑依赖(argv[1:])
-
-    if 首 in ("补语言", "补全语言"):
-        return _跑补语言(argv[1:])
-
-    if 首 in ("查错", "静态检查", "lint"):
-        return _跑查错(argv[1:])
-
-    if 首 in ("编译", "compile", "编译exe"):
-        return _跑编译(argv[1:])
-
-    if 首 in ("格式化", "format", "fmt"):
-        return _跑格式化(argv[1:])
-
-    if 首 in ("卸载", "uninstall", "remove"):
-        return _跑卸载(argv[1:])
-
-    if 首 in ("包列表", "列表", "list", "packages"):
-        return _跑包列表(argv[1:])
-
+    处理 = _命令分发表().get(首)
+    if 处理 is not None:
+        return 处理(argv)
     if 首.lower().endswith(_核().扩展名) or os.path.isfile(首):
         return _核().运行文件(首, argv[1:])
-
     if os.path.isdir(首):
         print("「%s」是一个目录，不是 %s 源文件。" % (首, _核().扩展名), file=sys.stderr)
         print("      例如：核 运行 %s" % os.path.join(首, "某个文件" + _核().扩展名), file=sys.stderr)
         return 2
-
     print("不认识的命令：%s" % 首, file=sys.stderr)
     打印帮助()
     return 2
 
 
-def _跑安装(参数):
-    """`核 安装 包名`：把第三方 .xht 包装到库目录里。"""
-    try:
-        import 包管理器
-    except ImportError as e:
-        print("装不了：包管理器模块不在（%s）" % e, file=sys.stderr)
-        return 2
+def _安装带值选项(项, 参数, i, 状态):
+    if 项 not in ("--版本", "-v", "--本地", "--本地包", "--索引"):
+        return i, None
+    if i + 1 >= len(参数):
+        例 = {
+            "--版本": "1.0.0", "-v": "1.0.0",
+            "--本地": "数学工具.zip", "--本地包": "数学工具.zip",
+            "--索引": "索引.json",
+        }.get(项, "")
+        print("%s 后面要跟一个值（例如 %s %s）" % (项, 项, 例), file=sys.stderr)
+        return i, 2
+    值 = 参数[i + 1]
+    if 项 in ("--版本", "-v"):
+        状态["版本"] = 值
+    elif 项 in ("--本地", "--本地包"):
+        状态["本地"] = 值
+    else:
+        状态["索引"] = 值
+    return i + 2, None
 
-    包名 = None
-    版本 = None
-    本地 = None
-    索引 = None
-    走pip = False
-    走依赖 = False
-    升级 = False
-    i = 0
-    while i < len(参数):
-        项 = 参数[i]
-        # 带值的选项必须真的带值。以前 `核 安装 某包 --本地` 少了路径时
-        # 这个 --本地 被静默跳过，于是从**索引**装了个同名包，用户还以为
-        # 自己装的是本地 zip。--版本 / --索引 同理。
-        if 项 in ("--版本", "-v", "--本地", "--本地包", "--索引") and i + 1 >= len(参数):
-            例 = {
-                "--版本": "1.0.0", "-v": "1.0.0",
-                "--本地": "数学工具.zip", "--本地包": "数学工具.zip",
-                "--索引": "索引.json",
-            }.get(项, "")
-            print("%s 后面要跟一个值（例如 %s %s）" % (项, 项, 例), file=sys.stderr)
-            return 2
-        if 项 in ("--版本", "-v") and i + 1 < len(参数):
-            版本 = 参数[i + 1]
-            i += 2
+
+def _安装开关选项(项, 状态):
+    if 项 == "--pip":
+        状态["走pip"] = True
+        return True
+    if 项 == "--依赖":
+        状态["走依赖"] = True
+        return True
+    if 项 == "--升级":
+        状态["升级"] = True
+        return True
+    return False
+
+
+def _安装打印用法(流):
+    print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
+          "[--本地 包.zip] [--索引 索引.json]", file=流)
+
+
+def _解析安装参数(参数):
+    # 带值的选项必须真的带值。以前 `核 安装 某包 --本地` 少了路径时
+    # 这个 --本地 被静默跳过，于是从**索引**装了个同名包，用户还以为
+    # 自己装的是本地 zip。--版本 / --索引 同理。
+    状态 = {"包名": None, "版本": None, "本地": None, "索引": None,
+            "走pip": False, "走依赖": False, "升级": False}
+    索引 = 0
+    while 索引 < len(参数):
+        项 = 参数[索引]
+        新索引, 码 = _安装带值选项(项, 参数, 索引, 状态)
+        if 码 is not None:
+            return None, 码
+        if 新索引 != 索引:
+            索引 = 新索引
             continue
-        if 项 in ("--本地", "--本地包") and i + 1 < len(参数):
-            本地 = 参数[i + 1]
-            i += 2
-            continue
-        if 项 == "--索引" and i + 1 < len(参数):
-            索引 = 参数[i + 1]
-            i += 2
-            continue
-        if 项 == "--pip":
-            走pip = True
-            i += 1
-            continue
-        if 项 == "--依赖":
-            走依赖 = True
-            i += 1
-            continue
-        if 项 == "--升级":
-            升级 = True
-            i += 1
+        if _安装开关选项(项, 状态):
+            索引 += 1
             continue
         if 项 in ("--帮助", "-h"):
-            print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
-                  "[--本地 包.zip] [--索引 索引.json]")
+            _安装打印用法(sys.stdout)
             print("  --pip      装 PyPI 上的 Python 库（走 pip，如 numpy）")
             print("  不加 --pip 装 .xht 中文源码包（走索引，如 数学工具）")
-            return 0
+            return None, 0
         if 项.startswith("-"):
             # 未知选项不能静默跳过；在包名前出现时也不能被当成包名，
             # 否则 `--pipx 包` 会被误报成「多余的参数」，或者一路传给 pip。
@@ -423,9 +468,9 @@ def _跑安装(参数):
                 % 项,
                 file=sys.stderr,
             )
-            return 2
-        if 包名 is None:
-            包名 = 项
+            return None, 2
+        if 状态["包名"] is None:
+            状态["包名"] = 项
         else:
             # 一次只能装一个包。以前第二个位置参数被静默丢掉，
             # 用户以为两个都装了，其实只装了第一个。
@@ -434,14 +479,95 @@ def _跑安装(参数):
                 "批量装请用「核 安装 --依赖」。" % 项,
                 file=sys.stderr,
             )
-            return 2
-        i += 1
-
-    if not 包名 and not 走依赖:
-        print("用法：核 安装 <包名> [--pip] [--升级] [--版本 版本] "
-              "[--本地 包.zip] [--索引 索引.json]", file=sys.stderr)
+            return None, 2
+        索引 += 1
+    if not 状态["包名"] and not 状态["走依赖"]:
+        _安装打印用法(sys.stderr)
         print("      批量装项目依赖：核 安装 --依赖", file=sys.stderr)
+        return None, 2
+    return 状态, None
+
+
+def _安装中文到PyPI(包名):
+    # 中文名也认：`核 安装 核数值库 --pip` 实际装的是 numpy。
+    # 不认的话 pip 会去 PyPI 找一个叫「核数值库」的包，报
+    # 「Could not find a version that satisfies the requirement 核数值库」,
+    # 用户看着像是网络问题，其实是名字没对上。
+    try:
+        import pypi映射
+
+        英文 = pypi映射.英文名(包名) or 包名
+        # 导入名 ≠ 发行包名：yaml → PyYAML、scipy.stats → scipy。
+        # 不换的话 pip 会装一个叫 yaml 的废弃占位包（装成功但 import 失败），
+        # 或者对 scipy.stats 报「找不到版本」。
+        装名 = pypi映射.安装名(英文)
+        if 装名 != 包名:
+            print("「%s」对应的 PyPI 包是 %s，装它。" % (包名, 装名))
+        return 装名
+    except 可恢复异常:  # noqa: BLE001
+        return 包名
+
+
+def _pip导入名(包名, 装名):
+    导入名 = None
+    中文名 = None
+    try:
+        import pypi映射
+
+        中英 = pypi映射.pypi映射
+        if 包名 in 中英:
+            导入名 = 中英[包名]
+            中文名 = 包名
+        elif 包名 in set(中英.values()):
+            导入名 = 包名
+        else:
+            for 中, 英 in 中英.items():
+                if pypi映射.安装名(英) == 装名:
+                    导入名 = 英
+                    中文名 = 中
+                    break
+        if 导入名 is None:
+            导入名 = 包名
+        if 中文名 is None:
+            for 中, 英 in 中英.items():
+                if 英 == 导入名:
+                    中文名 = 中
+                    break
+    except 可恢复异常:  # noqa: BLE001 - 映射表不在就按装名提示
+        导入名 = 装名
+    return 导入名, 中文名
+
+
+def _打印安装成功提示(包名, 装名, 走pip):
+    if not 走pip:
+        print("提示：现在可以直接写「核导入 %s」用它了。" % 包名)
+        return
+    # 提示里的 `import` 名必须用真正的导入名（PIL / yaml），
+    # 不能用 pip 发行包名（Pillow / PyYAML）—— `import Pillow`
+    # 和 `import PyYAML` 都不存在。用户输入中文名时优先回显
+    # 他用的那个中文写法。
+    导入名, 中文名 = _pip导入名(包名, 装名)
+    if 中文名:
+        print("提示：写「import %s」或「核导入 %s」都能用它了。"
+              % (导入名, 中文名))
+    else:
+        print("提示：写「import %s」就能用它了。" % 导入名)
+
+
+def _跑安装(参数):
+    """`核 安装 包名`：把第三方 .xht 包装到库目录里。"""
+    try:
+        import 包管理器
+    except ImportError as e:
+        print("装不了：包管理器模块不在（%s）" % e, file=sys.stderr)
         return 2
+
+    选项, 码 = _解析安装参数(参数)
+    if 选项 is None:
+        return 码
+    包名 = 选项["包名"]
+    走pip = 选项["走pip"]
+    走依赖 = 选项["走依赖"]
 
     if 走依赖:
         # 照项目根目录的 核依赖.txt 批量装
@@ -451,70 +577,19 @@ def _跑安装(参数):
             # 忽略，用户看到一堆「已安装 xxx」，以为自己的包也进去了。
             print("提示：带了 --依赖 就按 核依赖.txt 批量装，包名「%s」被忽略。" % 包名,
                   file=sys.stderr)
-        好, 说明 = 包管理器.装依赖文件(os.getcwd(), 索引)
+        好, 说明 = 包管理器.装依赖文件(os.getcwd(), 选项["索引"])
         print(说明)
         return 0 if 好 else 1
     装名 = 包名
     if 走pip:
-        # 中文名也认：`核 安装 核数值库 --pip` 实际装的是 numpy。
-        # 不认的话 pip 会去 PyPI 找一个叫「核数值库」的包，报
-        # 「Could not find a version that satisfies the requirement 核数值库」,
-        # 用户看着像是网络问题，其实是名字没对上。
-        try:
-            import pypi映射
-
-            英文 = pypi映射.英文名(包名) or 包名
-            # 导入名 ≠ 发行包名：yaml → PyYAML、scipy.stats → scipy。
-            # 不换的话 pip 会装一个叫 yaml 的废弃占位包（装成功但 import 失败），
-            # 或者对 scipy.stats 报「找不到版本」。
-            装名 = pypi映射.安装名(英文)
-            if 装名 != 包名:
-                print("「%s」对应的 PyPI 包是 %s，装它。" % (包名, 装名))
-        except 可恢复异常:  # noqa: BLE001
-            pass
-        好, 说明 = 包管理器.装PyPI(装名, 升级=升级)
+        装名 = _安装中文到PyPI(包名)
+        好, 说明 = 包管理器.装PyPI(装名, 升级=选项["升级"])
     else:
-        好, 说明 = 包管理器.装(包名, 版本=版本, 本地=本地, 索引文件=索引)
+        好, 说明 = 包管理器.装(包名, 版本=选项["版本"], 本地=选项["本地"],
+                                索引文件=选项["索引"])
     if 好:
         print(说明)
-        if 走pip:
-            # 提示里的 `import` 名必须用真正的导入名（PIL / yaml），
-            # 不能用 pip 发行包名（Pillow / PyYAML）—— `import Pillow`
-            # 和 `import PyYAML` 都不存在。用户输入中文名时优先回显
-            # 他用的那个中文写法。
-            导入名 = None
-            中文名 = None
-            try:
-                import pypi映射
-
-                中英 = pypi映射.pypi映射
-                if 包名 in 中英:
-                    导入名 = 中英[包名]
-                    中文名 = 包名
-                elif 包名 in set(中英.values()):
-                    导入名 = 包名
-                else:
-                    for 中, 英 in 中英.items():
-                        if pypi映射.安装名(英) == 装名:
-                            导入名 = 英
-                            中文名 = 中
-                            break
-                if 导入名 is None:
-                    导入名 = 包名
-                if 中文名 is None:
-                    for 中, 英 in 中英.items():
-                        if 英 == 导入名:
-                            中文名 = 中
-                            break
-            except 可恢复异常:  # noqa: BLE001 - 映射表不在就按装名提示
-                导入名 = 装名
-            if 中文名:
-                print("提示：写「import %s」或「核导入 %s」都能用它了。"
-                      % (导入名, 中文名))
-            else:
-                print("提示：写「import %s」就能用它了。" % 导入名)
-        else:
-            print("提示：现在可以直接写「核导入 %s」用它了。" % 包名)
+        _打印安装成功提示(包名, 装名, 走pip)
         return 0
     print(说明, file=sys.stderr)
     return 1
@@ -581,19 +656,7 @@ def _跑依赖(参数):
     return 0
 
 
-def _跑补语言(参数):
-    """`核补语言`：把未定义清单里的英文写法补进语言。
-
-    `核补语言`              列出待补的写法 + 建议的中文名
-    `核补语言 断点`          把 breakpoint 补成「核断点」
-    `核补语言 --全部`        全补（不建议，会一股脑加一堆）
-    """
-    try:
-        import 补语言
-    except ImportError as e:
-        print("补不了：模块不在（%s）" % e, file=sys.stderr)
-        return 2
-
+def _补语言解析参数(参数):
     清单路径 = None
     全补 = False
     名字们 = []
@@ -607,7 +670,7 @@ def _跑补语言(参数):
         if 项 == "--清单":
             if 索引 + 1 >= len(参数):
                 print("--清单 后面要跟一个未定义清单路径", file=sys.stderr)
-                return 2
+                return None, 2
             清单路径 = 参数[索引 + 1]
             目录 = os.path.dirname(os.path.abspath(清单路径)) or 目录
             索引 += 2
@@ -624,7 +687,7 @@ def _跑补语言(参数):
                 "        已知选项：--清单 <路径> --全部" % 项,
                 file=sys.stderr,
             )
-            return 2
+            return None, 2
         名字们.append(项)
         索引 += 1
     if len(名字们) > 2:
@@ -633,9 +696,146 @@ def _跑补语言(参数):
             "或 核 补语言 --全部 / --清单 <路径>。" % " ".join(名字们[2:]),
             file=sys.stderr,
         )
-        return 2
+        return None, 2
     if not 清单路径:
         清单路径 = os.path.join(目录, "未定义.txt")
+    return {"清单路径": 清单路径, "全补": 全补, "名字们": 名字们}, None
+
+
+def _补语言自检判定(补语言, 刷好了):
+    通过, 输出 = 补语言.跑自检()
+    if not 通过 and not 刷好了:
+        # 对照表没刷新时，「对照表.md 没收新名字」是刷表失败的连带
+        # 假失败，不算代码冲突；其他真实失败仍要照常回滚。
+        失败行 = [行 for 行 in 输出.splitlines() if "FAIL" in 行]
+        if 失败行 and all("对照表.md" in 行 for 行 in 失败行):
+            通过 = True
+    return 通过, 输出
+
+
+def _补语言单条(补语言, 名字们, 待补):
+    目标 = 名字们[0]
+    选中 = [x for x in 待补 if x[0] == 目标]
+    if not 选中:
+        print("清单里没有「%s」这个写法。" % 目标, file=sys.stderr)
+        print("待补的有：%s" % "、".join(x[0] for x in 待补), file=sys.stderr)
+        return 1
+    英文, 类别, 次数, 表名, 建议 = 选中[0][:5]
+    中文 = 建议
+    # 用户可以自己指定中文名：`核补语言 breakpoint 核断点`
+    if len(名字们) >= 2:
+        中文 = 名字们[1]
+    if not 中文:
+        print("「%s」我起不出中文名（自动译名表里没有它）。" % 英文)
+        print("你给一个：核补语言 %s 核你的名字" % 英文)
+        return 1
+    好, 说明 = 补语言.补一个(英文, 中文)
+    print(说明)
+    if not 好:
+        return 1
+    # 写进 核对照表.py 之后必须**自检 + 刷新对照表** ——
+    # 自检没过（跟已有的重名）就把 核对照表.py 还原，
+    # 不能留一条坏映射在那儿（下次启动就带着它）。
+    # **先刷新对照表，再自检** —— 自检查的就是对照表.md，
+    # 顺序反了它永远看到旧表，必然说「漏掉了刚补的那条」。
+    刷好了, 刷说明 = 补语言.刷新对照表()
+    通过, 输出 = _补语言自检判定(补语言, 刷好了)
+    if not 通过:
+        print()
+        还原好, 还原说明 = 补语言.还原上次()
+        if 还原好:
+            print("自检没过 —— 刚补的这条和已有的重名了，已把 核对照表.py 还原：")
+        else:
+            # 还原失败不能撒谎说「已还原」：磁盘只读/被占用时
+            # 坏映射还在 核对照表.py 里，用户必须知道要手动处理。
+            print("自检没过，而且还原失败：%s" % 还原说明)
+        print(输出[-500:])
+        # **回滚之后要再刷新一次对照表** —— 刚才那次刷新是对着
+        # 「已改坏的 核对照表.py」做的，表里多了一条 核对照表.py 里已经没有的名字。
+        # 不刷回去，下次自检就会说「对照表收录了核.py 里没有的东西」。
+        补语言.刷新对照表()
+        return 1
+    if 刷好了:
+        print("自检通过。%s" % 刷说明)
+    else:
+        print("自检通过（代码冲突检查通过），但对照表没刷新：%s" % 刷说明)
+    return 0
+
+
+def _补语言全补(补语言, 待补):
+    补了 = 0
+    失败们 = []
+    # 整批的还原点只取一次：`补一个` 每成功一次都会覆盖 `_上次原文`，
+    # 不先存一份的话，最后一条把还原点改成「只差最后一条」，
+    # 自检失败只能回退一条，前面补进去的坏映射还在。
+    try:
+        批原文 = 补语言.原文快照()
+    except OSError as e:
+        print("读不了 核对照表.py：%s" % e, file=sys.stderr)
+        return 2
+    for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
+        if not 建议:
+            失败们.append("%s（起不出中文名）" % 英文)
+            continue
+        好, 说明 = 补语言.补一个(英文, 建议, 原文=批原文)
+        if 好:
+            补了 += 1
+        else:
+            失败们.append("%s（%s）" % (英文, 说明))
+    刷好了, 刷说明 = 补语言.刷新对照表()
+    通过, 输出 = _补语言自检判定(补语言, 刷好了)
+    if not 通过:
+        还原好, 还原说明 = 补语言.还原上次()
+        if 还原好:
+            print("补了 %d 条，但自检没过 —— 已把 核对照表.py 整批还原：" % 补了)
+        else:
+            print("补了 %d 条，自检没过，而且整批还原失败：%s"
+                  % (补了, 还原说明))
+        print(输出[-500:])
+        补语言.刷新对照表()
+        return 1
+    if 刷好了:
+        print("补了 %d 条。%s" % (补了, 刷说明))
+    else:
+        print("补了 %d 条，代码冲突检查通过；但对照表没刷新：%s" % (补了, 刷说明))
+    if 失败们:
+        print("没补成的：%s" % "、".join(失败们))
+    return 0
+
+
+def _补语言列出待补(清单路径, 待补):
+    print("未定义清单：%s" % 清单路径)
+    print("待补 %d 条：" % len(待补))
+    print()
+    print("  %-22s %-8s %-8s %-12s %-8s %s"
+          % ("英文", "类别", "次数", "进哪张表", "属于", "建议中文名"))
+    for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
+        print("  %-22s %-8s %-8s %-12s %-8s %s"
+              % (英文, 类别, 次数, 表名, 模块 or "-",
+                 建议 or "（起不出来，请自己起）"))
+    print()
+    print("补一条：核补语言 英文 [中文名]")
+    print("全补：  核补语言 --全部")
+
+
+def _跑补语言(参数):
+    """`核补语言`：把未定义清单里的英文写法补进语言。
+
+    `核补语言`              列出待补的写法 + 建议的中文名
+    `核补语言 断点`          把 breakpoint 补成「核断点」
+    `核补语言 --全部`        全补（不建议，会一股脑加一堆）
+    """
+    try:
+        import 补语言
+    except ImportError as e:
+        print("补不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+
+    选项, 码 = _补语言解析参数(参数)
+    if 选项 is None:
+        return 码
+    清单路径 = 选项["清单路径"]
+    名字们 = 选项["名字们"]
 
     try:
         待补 = 补语言.待补清单(清单路径)
@@ -652,192 +852,83 @@ def _跑补语言(参数):
 
     # 明确要补哪一个？
     if 名字们:
-        目标 = 名字们[0]
-        选中 = [x for x in 待补 if x[0] == 目标]
-        if not 选中:
-            print("清单里没有「%s」这个写法。" % 目标, file=sys.stderr)
-            print("待补的有：%s" % "、".join(x[0] for x in 待补), file=sys.stderr)
-            return 1
-        英文, 类别, 次数, 表名, 建议 = 选中[0][:5]
-        中文 = 建议
-        # 用户可以自己指定中文名：`核补语言 breakpoint 核断点`
-        if len(名字们) >= 2:
-            中文 = 名字们[1]
-        if not 中文:
-            print("「%s」我起不出中文名（自动译名表里没有它）。" % 英文)
-            print("你给一个：核补语言 %s 核你的名字" % 英文)
-            return 1
-        好, 说明 = 补语言.补一个(英文, 中文)
-        print(说明)
-        if not 好:
-            return 1
-        # 写进 核对照表.py 之后必须**自检 + 刷新对照表** ——
-        # 自检没过（跟已有的重名）就把 核对照表.py 还原，
-        # 不能留一条坏映射在那儿（下次启动就带着它）。
-        # **先刷新对照表，再自检** —— 自检查的就是对照表.md，
-        # 顺序反了它永远看到旧表，必然说「漏掉了刚补的那条」。
-        刷好了, 刷说明 = 补语言.刷新对照表()
-        通过, 输出 = 补语言.跑自检()
-        if not 通过 and not 刷好了:
-            # 对照表没刷新时，「对照表.md 没收新名字」是刷表失败的连带
-            # 假失败，不算代码冲突；其他真实失败仍要照常回滚。
-            失败行 = [行 for 行 in 输出.splitlines() if "FAIL" in 行]
-            if 失败行 and all("对照表.md" in 行 for 行 in 失败行):
-                通过 = True
-        if not 通过:
-            print()
-            还原好, 还原说明 = 补语言.还原上次()
-            if 还原好:
-                print("自检没过 —— 刚补的这条和已有的重名了，已把 核对照表.py 还原：")
-            else:
-                # 还原失败不能撒谎说「已还原」：磁盘只读/被占用时
-                # 坏映射还在 核对照表.py 里，用户必须知道要手动处理。
-                print("自检没过，而且还原失败：%s" % 还原说明)
-            print(输出[-500:])
-            # **回滚之后要再刷新一次对照表** —— 刚才那次刷新是对着
-            # 「已改坏的 核对照表.py」做的，表里多了一条 核对照表.py 里已经没有的名字。
-            # 不刷回去，下次自检就会说「对照表收录了核.py 里没有的东西」。
-            补语言.刷新对照表()
-            return 1
-        if 刷好了:
-            print("自检通过。%s" % 刷说明)
-        else:
-            print("自检通过（代码冲突检查通过），但对照表没刷新：%s" % 刷说明)
-        return 0
+        return _补语言单条(补语言, 名字们, 待补)
 
     # 全补？
-    if 全补:
-        补了 = 0
-        失败们 = []
-        # 整批的还原点只取一次：`补一个` 每成功一次都会覆盖 `_上次原文`，
-        # 不先存一份的话，最后一条把还原点改成「只差最后一条」，
-        # 自检失败只能回退一条，前面补进去的坏映射还在。
-        try:
-            批原文 = 补语言.原文快照()
-        except OSError as e:
-            print("读不了 核对照表.py：%s" % e, file=sys.stderr)
-            return 2
-        for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
-            if not 建议:
-                失败们.append("%s（起不出中文名）" % 英文)
-                continue
-            好, 说明 = 补语言.补一个(英文, 建议, 原文=批原文)
-            if 好:
-                补了 += 1
-            else:
-                失败们.append("%s（%s）" % (英文, 说明))
-        刷好了, 刷说明 = 补语言.刷新对照表()
-        通过, 输出 = 补语言.跑自检()
-        if not 通过 and not 刷好了:
-            失败行 = [行 for 行 in 输出.splitlines() if "FAIL" in 行]
-            if 失败行 and all("对照表.md" in 行 for 行 in 失败行):
-                通过 = True
-        if not 通过:
-            还原好, 还原说明 = 补语言.还原上次()
-            if 还原好:
-                print("补了 %d 条，但自检没过 —— 已把 核对照表.py 整批还原：" % 补了)
-            else:
-                print("补了 %d 条，自检没过，而且整批还原失败：%s"
-                      % (补了, 还原说明))
-            print(输出[-500:])
-            补语言.刷新对照表()
-            return 1
-        if 刷好了:
-            print("补了 %d 条。%s" % (补了, 刷说明))
-        else:
-            print("补了 %d 条，代码冲突检查通过；但对照表没刷新：%s" % (补了, 刷说明))
-        if 失败们:
-            print("没补成的：%s" % "、".join(失败们))
-        return 0
+    if 选项["全补"]:
+        return _补语言全补(补语言, 待补)
 
     # 默认：只列出来，让人确认
-    print("未定义清单：%s" % 清单路径)
-    print("待补 %d 条：" % len(待补))
-    print()
-    print("  %-22s %-8s %-8s %-12s %-8s %s"
-          % ("英文", "类别", "次数", "进哪张表", "属于", "建议中文名"))
-    for 英文, 类别, 次数, 表名, 建议, 模块 in 待补:
-        print("  %-22s %-8s %-8s %-12s %-8s %s"
-              % (英文, 类别, 次数, 表名, 模块 or "-",
-                 建议 or "（起不出来，请自己起）"))
-    print()
-    print("补一条：核补语言 英文 [中文名]")
-    print("全补：  核补语言 --全部")
+    _补语言列出待补(清单路径, 待补)
     return 0
 
 
-def _跑查错(参数):
-    """`核查错`：静态检查（不用运行就能发现写错的地方）。
-
-    `核 检查` 是**语法**检查（能不能编译过）；
-    `核查错` 是**语义**检查（有没有用错名字）。
-
-    现在只查**未定义的名字** —— 误报率必须低，宁可漏报：
-    「未使用 / 重名遮蔽」两条试过，假警报太多（函数参数、循环变量
-    都可能是有意不用的），用户看两屏假警报就不看了，于是删掉了。
-    """
-    try:
-        import 静态检查
-    except ImportError as e:
-        print("查不了：模块不在（%s）" % e, file=sys.stderr)
-        return 2
-
+def _查错解析参数(参数):
     路径们 = []
     for 项 in 参数:
         if 项 in ("--帮助", "-h"):
             print("用法：核查错 <文件%s> [...]" % _核().扩展名)
             print("  静态检查：未定义的名字 / 未使用的变量 / 重名")
-            return 0
+            return None, 0
         if 项.startswith("-"):
             print(
                 "不认识的选项：「%s」。\n"
                 "        用法：核查错 <文件%s> [...]" % (项, _核().扩展名),
                 file=sys.stderr,
             )
-            return 2
+            return None, 2
         路径们.append(项)
     if not 路径们:
         print("用法：核查错 <文件%s> [...]" % _核().扩展名, file=sys.stderr)
-        return 2
+        return None, 2
+    return 路径们, None
 
+
+def _查错单个文件(路径, 静态检查):
+    if not os.path.isfile(路径):
+        print("找不到文件：%s" % 路径, file=sys.stderr)
+        return 0, 0, 1
+    try:
+        源码 = _核().读源码(路径)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了 %s：%s" % (路径, e), file=sys.stderr)
+        return 0, 0, 1
+    问题们 = 静态检查.检查(源码, os.path.basename(路径))
+    print(静态检查.报告(问题们, os.path.basename(路径)))
+    print()
+    错误数 = sum(1 for p in 问题们 if p.级别 == "错误")
+    return len(问题们), 错误数, 0
+
+
+def _跑查错(参数):
+    """`核查错`：静态检查（不用运行就能发现写错的地方）。"""
+    try:
+        import 静态检查
+    except ImportError as e:
+        print("查不了：模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    路径们, 码 = _查错解析参数(参数)
+    if 路径们 is None:
+        return 码
     总数 = 0
     错误数 = 0
-    # 「文件读不到」和「代码有问题」要分开数（本轮修）。
-    # 以前两者都往 错误数 里加，于是：
-    #   ① `核 查错 不存在.xht` → 总数 0，直接 return 0 —— **明明失败了却报成功**，
-    #      脚本/CI 里 `核 查错 xx || 报警` 永远不会触发；
-    #   ② `核 查错 好文件.xht 不存在.xht` → 汇总里把「找不到文件」也算成
-    #      「其中 N 个错误」，用户会以为好文件里真有那么多错误。
     读不到 = 0
     for 路径 in 路径们:
-        if not os.path.isfile(路径):
-            print("找不到文件：%s" % 路径, file=sys.stderr)
-            读不到 += 1
-            continue
-        try:
-            源码 = _核().读源码(路径)
-        except (OSError, UnicodeDecodeError) as e:
-            print("读不了 %s：%s" % (路径, e), file=sys.stderr)
-            读不到 += 1
-            continue
-        问题们 = 静态检查.检查(源码, os.path.basename(路径))
-        print(静态检查.报告(问题们, os.path.basename(路径)))
-        print()
-        总数 += len(问题们)
-        错误数 += sum(1 for p in 问题们 if p.级别 == "错误")
+        本数, 本错, 本读 = _查错单个文件(路径, 静态检查)
+        总数 += 本数
+        错误数 += 本错
+        读不到 += 本读
     if 总数:
         print("共 %d 个问题（其中 %d 个错误）" % (总数, 错误数))
         if 读不到:
             print("另有 %d 个文件读不到（见上面的提示）" % 读不到, file=sys.stderr)
         if 错误数:
             return 1
-        # 只有提示、但还有文件读不到时不能报成功：命令没把活干完，
-        # 和「一个文件都没查成」一样返回 2。
         return 2 if 读不到 else 0
     if 读不到:
-        # 一个文件都没查成 —— 这是「工具用错了」，和「检查通过」必须能区分开
         return 2
     return 0
+
 
 
 def _跑编译(参数):
@@ -919,14 +1010,7 @@ def _跑编译(参数):
     return 0
 
 
-def _跑格式化(参数):
-    """`核 格式化 文件 [--检查]`：只做安全变换的格式化（任务 D）。"""
-    try:
-        import 格式化
-    except ImportError as e:
-        print("格式化模块不在（%s）" % e, file=sys.stderr)
-        return 2
-
+def _格式化解析参数(参数):
     只检查 = False
     路径们 = []
     for 项 in 参数:
@@ -938,10 +1022,9 @@ def _跑格式化(参数):
                 "        用法：核 格式化 <文件> [--检查]" % 项,
                 file=sys.stderr,
             )
-            return 2
+            return None, None, 2
         else:
             路径们.append(项)
-
     if not 路径们:
         print("用法：核 格式化 <文件%s> [--检查]" % _核().扩展名)
         print("  --检查   只报告不改写（有差异时退出码 1）")
@@ -949,68 +1032,69 @@ def _跑格式化(参数):
         print("只做安全变换：行尾空白、行首 Tab→4 空格、")
         print("运算符两侧空格、文件末尾补换行、行尾统一成 LF。")
         print("不动：字符串、注释、多行字符串的内容。")
-        return 0
+        return None, None, 0
+    return 只检查, 路径们, None
 
+
+def _格式化单文件(路径, 只检查, 格式化):
+    if not os.path.isfile(路径):
+        print("找不到文件：%s" % 路径, file=sys.stderr)
+        return 0, 1
+    if not 路径.lower().endswith(_核().扩展名):
+        print("跳过（不是 %s 文件）：%s" % (_核().扩展名, 路径), file=sys.stderr)
+        return 0, 0
+    try:
+        源, 编码 = _核().读源码(路径, 返回编码=True, 严格=True)
+    except (OSError, UnicodeDecodeError) as e:
+        print("读不了 %s：%s" % (路径, _核().读失败说明(e, 路径)), file=sys.stderr)
+        return 0, 1
+    if _核()._像二进制(源):
+        print("%s：不是文本文件（含 NUL 字节），不格式化" % 路径,
+              file=sys.stderr)
+        return 0, 1
+    得 = 格式化.格式化(源)
+    if not 得.有改动:
+        if not 只检查:
+            print("%s：已经是格式化过的样子。" % 路径)
+        return 0, 0
+    if 只检查:
+        print("%s：%d 处需要格式化" % (路径, len(得.改动们)))
+        for 行号, 说明 in 得.改动们[:10]:
+            print("  第 %d 行：%s" % (行号, 说明))
+        if len(得.改动们) > 10:
+            print("  …（还有 %d 处）" % (len(得.改动们) - 10))
+        return 1, 0
+    好, 实编码, 换编码, 错误 = _核().写源码文件(
+        路径, 得.新文, 编码=编码, 行尾="\n")
+    if 好:
+        print("%s：改了 %d 处。" % (路径, len(得.改动们)))
+        return 1, 0
+    print("写不进去 %s：%s" % (路径, 错误), file=sys.stderr)
+    return 0, 1
+
+
+def _跑格式化(参数):
+    """`核 格式化 文件 [--检查]`：只做安全变换的格式化（任务 D）。"""
+    try:
+        import 格式化
+    except ImportError as e:
+        print("格式化模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    只检查, 路径们, 码 = _格式化解析参数(参数)
+    if 码 is not None:
+        return 码
     有差异 = 0
     出错 = 0
     for 路径 in 路径们:
-        if not os.path.isfile(路径):
-            print("找不到文件：%s" % 路径, file=sys.stderr)
-            出错 += 1
-            continue
-        if not 路径.lower().endswith(_核().扩展名):
-            # 只格式化 .xht —— 不去动别人的文件
-            print("跳过（不是 %s 文件）：%s" % (_核().扩展名, 路径), file=sys.stderr)
-            continue
-        try:
-            # 格式化会**写回原文件**，不能像打开文件那样用 U+FFFD 兜底：
-            # 一段既不是 UTF-8 也不是 GBK 的字节会被替换符吃掉，再存回去
-            # 就把用户文件改坏了。严格读，认不出编码就整份跳过。
-            源, 编码 = _核().读源码(路径, 返回编码=True, 严格=True)
-        except (OSError, UnicodeDecodeError) as e:
-            print("读不了 %s：%s" % (路径, _核().读失败说明(e, 路径)), file=sys.stderr)
-            出错 += 1
-            continue
-        # 二进制守卫（与 运行/检查/转译 同一套判断）：
-        # 纯 ASCII 控制字节的 exe/png 能在 UTF-8 下解码，若放过去，
-        # 格式化会把 NUL/控制字节换成替换符再**写回原文件** ——
-        # 一次格式化就把别人的二进制文件毁了。只读检查同样拒绝，
-        # 因为报告一串「第 N 行」的乱码没有意义。
-        if _核()._像二进制(源):
-            print("%s：不是文本文件（含 NUL 字节），不格式化" % 路径,
-                  file=sys.stderr)
-            出错 += 1
-            continue
-
-        得 = 格式化.格式化(源)
-        if not 得.有改动:
-            if not 只检查:
-                print("%s：已经是格式化过的样子。" % 路径)
-            continue
-
-        有差异 += 1
-        if 只检查:
-            print("%s：%d 处需要格式化" % (路径, len(得.改动们)))
-            for 行号, 说明 in 得.改动们[:10]:
-                print("  第 %d 行：%s" % (行号, 说明))
-            if len(得.改动们) > 10:
-                print("  …（还有 %d 处）" % (len(得.改动们) - 10))
-        else:
-            # 就地写回：走 写源码文件（原子替换 + 编码处理）。
-            # **行尾统一成 LF** —— 格式化就是把行尾规整掉，这是它的职责。
-            好, 实编码, 换编码, 错误 = _核().写源码文件(
-                路径, 得.新文, 编码=编码, 行尾="\n")
-            if 好:
-                print("%s：改了 %d 处。" % (路径, len(得.改动们)))
-            else:
-                print("写不进去 %s：%s" % (路径, 错误), file=sys.stderr)
-                出错 += 1
-
+        本差, 本错 = _格式化单文件(路径, 只检查, 格式化)
+        有差异 += 本差
+        出错 += 本错
     if 出错:
         return 2
     if 只检查 and 有差异:
         return 1
     return 0
+
 
 
 def _跑卸载(参数):
@@ -1061,13 +1145,7 @@ def _跑卸载(参数):
     return 0 if 全部成功 else 1
 
 
-def _跑包列表(参数):
-    """`核 包列表`：看装了什么。"""
-    try:
-        import 包管理器
-    except ImportError as e:
-        print("列不了：包管理器模块不在（%s）" % e, file=sys.stderr)
-        return 2
+def _包列表解析索引(参数):
     索引 = None
     下标 = 0
     while 下标 < len(参数):
@@ -1075,41 +1153,64 @@ def _跑包列表(参数):
         if 项 == "--索引":
             if 下标 + 1 >= len(参数):
                 print("--索引 后面要跟一个索引路径", file=sys.stderr)
-                return 2
+                return None, 2
             索引 = 参数[下标 + 1]
             下标 += 2
             continue
-        print("不认识的参数：「%s」。用法：核 包列表 [--索引 路径]" % 项, file=sys.stderr)
-        return 2
-    目录 = 包管理器.库目录()
-    装了的 = 包管理器.列()
-    print("库目录：%s" % 目录)
+        print("不认识的参数：「%s」。用法：核 包列表 [--索引 路径]" % 项,
+              file=sys.stderr)
+        return None, 2
+    return 索引, None
+
+
+def _包列表打印已装(装了的, 包管理器):
     if not 装了的:
         print("还没装任何包。")
         print("提示：核 安装 <包名>（索引在 %s）" % 包管理器.默认索引路径())
-    else:
-        for 名, 版本, 简介 in 装了的:
-            print("  %-20s %-10s %s" % (名, 版本, 简介))
-    # 目录里有但记录里没有的 —— 提一句，不当错误
-    记录里 = {x[0] for x in 装了的}
-    孤儿 = [x for x in 包管理器.库目录里的包() if x not in 记录里]
-    if 孤儿:
-        print("（目录里有但没记录：%s —— 可能被手工拷进去的）" % "、".join(孤儿))
+        return
+    for 名, 版本, 简介 in 装了的:
+        print("  %-20s %-10s %s" % (名, 版本, 简介))
+
+
+def _包列表打印索引(索引, 记录里, 包管理器):
     try:
         索引包们 = 包管理器.读索引(索引)
     except 可恢复异常 as e:
         索引包们 = {}
         print("（索引读不出来：%s）" % e)
-    if 索引包们:
-        print()
-        print("索引里有 %d 个包（%s）：" % (len(索引包们), 包管理器.索引路径(索引)))
-        for 名, 条目 in sorted(索引包们.items()):
-            if not isinstance(条目, dict):
-                continue
-            标记 = "（已装）" if 名 in 记录里 else ""
-            print("  %-20s %-10s %s%s"
-                  % (名, str(条目.get("版本", "")), 条目.get("简介", ""), 标记))
+    if not 索引包们:
+        return
+    print()
+    print("索引里有 %d 个包（%s）：" % (len(索引包们), 包管理器.索引路径(索引)))
+    for 名, 条目 in sorted(索引包们.items()):
+        if not isinstance(条目, dict):
+            continue
+        标记 = "（已装）" if 名 in 记录里 else ""
+        print("  %-20s %-10s %s%s"
+              % (名, str(条目.get("版本", "")), 条目.get("简介", ""), 标记))
+
+
+def _跑包列表(参数):
+    """`核 包列表`：看装了什么。"""
+    try:
+        import 包管理器
+    except ImportError as e:
+        print("列不了：包管理器模块不在（%s）" % e, file=sys.stderr)
+        return 2
+    索引, 码 = _包列表解析索引(参数)
+    if 索引 is None and 码 is not None:
+        return 码
+    目录 = 包管理器.库目录()
+    装了的 = 包管理器.列()
+    print("库目录：%s" % 目录)
+    _包列表打印已装(装了的, 包管理器)
+    记录里 = {x[0] for x in 装了的}
+    孤儿 = [x for x in 包管理器.库目录里的包() if x not in 记录里]
+    if 孤儿:
+        print("（目录里有但没记录：%s —— 可能被手工拷进去的）" % "、".join(孤儿))
+    _包列表打印索引(索引, 记录里, 包管理器)
     return 0
+
 
 
 def _开旧工坊(参数, 原因):

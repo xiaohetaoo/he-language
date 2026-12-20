@@ -21,121 +21,58 @@ class 文档助手:
     """工坊文档与标签页操作助手：打开、保存、另存为、导出、重命名、查找、标签切换与磁盘冲突处理。"""
 
     @staticmethod
-    def _合法文件名(新名, 扩展名=".xht", 补后缀=True):
-        """把用户输入的文件名清洗成一个**纯文件名**，不合法就返回 (None, 原因)。
-
-        F2 重命名以前直接把输入拼进目录（P1-9）：
-
-            ..\\逃逸.xht   → 文件被移出项目目录，标签路径变成 ...\\子\\..\\逃逸.xht
-            C:\\绝对.xht   → 文件被搬到别的盘
-            子/目录.xht    → os.rename 直接失败，提示「重命名失败」看不出原因
-            空名           → 同上
-            无后缀.xht     → 存成没有后缀的文件，项目树再也显示不出来
-
-        规则：只接受纯文件名 —— 不含路径分隔符、不是 . / ..、不是绝对路径。
-        没写后缀的自动补上（这样重命名之后项目树仍然认得它）。
-
-        `补后缀=False` 供重命名使用：打开的是 .md/.py/.txt 时不能被
-        强行改成 .xht；调用方会按原文件后缀补默认值。
-        """
-        名 = (新名 or "").strip('"')
+    def _文件名基础错误(名):
         if not 名.strip():
-            return None, "文件名不能为空"
-        # 开头/结尾的空格要**拒绝**，不能悄悄 strip 掉（P3-2）：
-        # 用户输入 `带空格 `，被静默改成 `带空格`，重命名"成功"了，
-        # 但名字和他输入的不一样；结尾空格在 Windows 上更会被系统吃掉。
+            return "文件名不能为空"
         if 名 != 名.strip():
-            return None, "开头或结尾不能有空格"
-        # 任何路径成分都拒绝：正反斜杠、盘符、以点开头的相对路径
+            return "开头或结尾不能有空格"
         if any(切 in 名 for 切 in ("/", "\\")):
-            return None, "文件名里不能带路径分隔符（/ 或 \\）"
+            return "文件名里不能带路径分隔符（/ 或 \\）"
         if 名 in (".", ".."):
-            return None, "这不是一个文件名"
+            return "这不是一个文件名"
         if os.path.isabs(名) or (len(名) > 1 and 名[1] == ":"):
-            return None, "不能填绝对路径"
-        # 尾随的点和空格（P3-2）。
-        # Windows 会在创建文件时**静默去掉**结尾的点和空格：用户输入
-        # `a.`，实际得到 `a`；输入 `a ` 得到 `a`。于是「重命名成功了」，
-        # 但标签上显示的名字和磁盘上的实际名字不一致，再打开就找不到原文件。
+            return "不能填绝对路径"
         if 名 != 名.rstrip(" ."):
-            return None, "结尾不能是点或空格（Windows 会把它悄悄吃掉）"
-        # Windows 设备保留名（P3-2）：CON / PRN / AUX / NUL / COM1-9 / LPT1-9。
-        # 它们在**任何扩展名下**都不合法：`CON.xht` 在资源管理器里创建会失败，
-        # 在部分接口下还会被当成控制台设备。os.rename 到这类名字可能报
-        # 「文件名、目录名或卷标语法不正确」，提示完全看不出原因。
+            return "结尾不能是点或空格（Windows 会把它悄悄吃掉）"
+        return None
+
+    @staticmethod
+    def _文件名保留或字符错误(名):
         主干 = 名.split(".")[0].strip().upper()
         if 主干 in ("CON", "PRN", "AUX", "NUL", "CLOCK$") or (
             len(主干) == 4 and 主干[:3] in ("COM", "LPT") and 主干[3] in "123456789"
         ):
-            return None, "「%s」是 Windows 的设备保留名，不能当文件名" % 主干
-        # `..foo.xht` 这种开头带点的**是**合法文件名（不是相对路径），
-        # 上面已经把真正的 `.` / `..` 拦掉了，这里放行。
-        # Windows 非法字符
+            return "「%s」是 Windows 的设备保留名，不能当文件名" % 主干
         if any(字 in 名 for 字 in '<>:"|?*'):
-            return None, "文件名里不能出现 < > : \" | ? * 这些字符"
-        # 控制字符（换行、制表、NUL…）在 Windows 上一律非法。
-        # 粘贴文件名时很容易带进来，不拦的话 os.rename 报的是
-        # 「文件名、目录名或卷标语法不正确」，看不出到底哪儿错了。
+            return "文件名里不能出现 < > : \" | ? * 这些字符"
         if any(ord(字) < 32 for 字 in 名):
-            return None, "文件名里不能有换行、制表符这类控制字符"
+            return "文件名里不能有换行、制表符这类控制字符"
+        return None
+
+    @staticmethod
+    def _合法文件名(新名, 扩展名=".xht", 补后缀=True):
+        """把用户输入的文件名清洗成一个**纯文件名**，不合法就返回 (None, 原因)。"""
+        名 = (新名 or "").strip('"')
+        原因 = (文档助手._文件名基础错误(名)
+              or 文档助手._文件名保留或字符错误(名))
+        if 原因:
+            return None, 原因
         if 补后缀 and not 名.lower().endswith(扩展名.lower()):
             名 += 扩展名
-        # 单个文件名上限 255 个字符（NTFS 组件长度）。超了同样是系统报错，
-        # 这里提前说清楚。要放在补后缀**之后**量，否则 255 个字的名字
-        # 补上 .xht 就超了。
         if len(名) > 255:
             return None, "文件名太长（连后缀最多 255 个字符）"
         return 名, None
 
 
-    def 导出为Python(self):
-        """把当前文档导出成 .py 文件（Ctrl+Alt+E）。
 
-        导的是**编辑器里的内容**，不是磁盘上的文件 —— 用户改了没保存，
-        导出的就该是改过的版本。这才符合「导出」的直觉。
-
-        几个防呆：
-        · 默认文件名是源文件名换后缀，放在源文件旁边；
-        · 用户在对话框里选了 .xht 也当成没选 —— 把源码覆盖成 Python
-          是不可逆的灾难，不能让一个手滑就能做到；
-        · 导出的是 Python 源码，跑起来不需要核语言 —— 但没定义的英文名字
-          照样会报 NameError，所以顺带把「未定义清单」也更新了。
-        """
-        from PySide6.QtWidgets import QFileDialog
-
-        编 = self.当前
-        if 编 is None:
-            self.状态("没有可导出的文档")
-            return False
-
-        try:
-            import 导出 as 导出模块
-        except ImportError as e:
-            self.状态("导出不了：导出模块不在（%s）" % e)
-            return False
-
-        源路径 = 编.文件路径 or ""
-        默认 = 导出模块.默认导出路径(源路径, self.内核.扩展名)
-        目录 = os.path.dirname(默认) or os.getcwd()
-        if not os.path.isdir(目录):
-            目录 = os.getcwd()
-
-        目标, _ = QFileDialog.getSaveFileName(
-            self, "导出为 Python", 默认,
-            "Python 源码 (*.py);;所有文件 (*.*)",
-        )
-        if not 目标:
-            return False
-        目标 = os.path.abspath(目标)
-        # 目录检查必须在补 .py **之前**：选中的 `D:\导出` 若先被补成
-        # `D:\导出.py`，isdir 为假，文件会写到文件夹旁边。
+    def _导出规范化目标(self, 目标):
         if os.path.isdir(目标):
             self.状态("导出失败：目标是文件夹")
             QMessageBox.warning(
                 self, "导出失败",
                 "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 目标,
             )
-            return False
+            return None
         if 目标.endswith((".", " ")):
             self.状态("导出失败：文件名结尾是点或空格")
             QMessageBox.warning(
@@ -143,12 +80,7 @@ class 文档助手:
                 "文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。\n"
                 "请换一个名字。",
             )
-            return False
-        # **先判 .xht，再补 .py**（本轮修顺序）。
-        #
-        # 以前顺序反了：先把「不以 .py 结尾」的一律补成 .py，于是用户
-        # 真选了 `甲.xht` 会得到 `甲.xht.py` —— 下面那条「输出不能是 .xht」
-        # 的防线永远不触发，等于形同虚设，还额外生出一个名字很迷惑的文件。
+            return None
         if 目标.lower().endswith(".xht"):
             self.状态("导出失败：输出文件不能是 .xht")
             QMessageBox.warning(
@@ -156,22 +88,19 @@ class 文档助手:
                 "导出的是 Python 源码，文件名不能以 .xht 结尾。\n\n"
                 "请换一个 .py 的文件名。",
             )
-            return False
-        # 后缀补齐
+            return None
         if not 目标.lower().endswith(".py"):
             目标 += ".py"
-        # 保留一次复查：补后缀/规范化后仍可能指向目录。
         if os.path.isdir(目标):
             self.状态("导出失败：目标是文件夹")
             QMessageBox.warning(
                 self, "导出失败",
                 "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 目标,
             )
-            return False
+            return None
+        return 目标
 
-        # **绝不能覆盖 .xht 源码**。用户手滑把源文件选成输出目标，
-        # 结果就是源码被 Python 代码覆盖掉 —— 不可逆。
-        # 用真实路径 + samefile 判断，符号链接/硬链接绕不过去。
+    def _导出目标确认(self, 编, 目标, 源路径, 导出模块):
         if 源路径 and 导出模块.是同一文件(目标, 源路径):
             self.状态("导出失败：不能把 Python 导出到源文件上（源码会没了）")
             QMessageBox.warning(
@@ -180,9 +109,6 @@ class 文档助手:
                 "请换一个文件名。" % os.path.basename(源路径),
             )
             return False
-        # 目标若是另一个还开着的标签（比如一个 .py 文件），覆盖后那个标签
-        # 仍留着旧内容，之后一保存又把导出结果盖回去 —— 与「另存为覆盖
-        # 另一个已打开文档」同一类数据脱节，直接拒绝。
         if self._另一个标签占了这路径(目标, 排除=编) is not None:
             self.状态("导出失败：目标文件正被另一个标签打开")
             QMessageBox.warning(
@@ -191,23 +117,19 @@ class 文档助手:
                 "请先关闭那个标签，或换一个文件名。" % os.path.basename(目标),
             )
             return False
-
-        # 目标已经存在时确认一次。系统的保存对话框多数会自己问，
-        # 但 Qt 的非原生实现不一定问 —— 覆盖别人的 .py 是破坏性的，
-        # 不该只靠对话框的实现细节（另存为那条路也是这么兜的）。
         if os.path.exists(目标):
             答 = QMessageBox.question(
                 self, "确认覆盖",
                 "「%s」已经存在，要覆盖吗？" % os.path.basename(目标),
                 QMessageBox.Yes | QMessageBox.No,
-                # 默认必须落在「否」：不传 defaultButton 时 Qt 会自动挑一个
-                # （通常是第一个 Yes），用户随手一回车就把别人的 .py 盖了。
                 QMessageBox.No,
             )
             if 答 != QMessageBox.Yes:
                 self.状态("已取消导出")
                 return False
+        return True
 
+    def _导出源码并写出(self, 编, 导出模块, 源路径, 目标):
         源码 = 编.取文本()
         报告 = self.内核.取报告(
             self.内核.默认报告路径(源路径) if 源路径
@@ -216,8 +138,6 @@ class 文档助手:
         try:
             好, 说明, 译 = 导出模块.导出(源码, 源路径, 报告)
         except 可恢复异常 as e:  # noqa: BLE001
-            # 导出器自己抛异常时不能让它冒到 Qt 槽里（界面无反应），
-            # 也不能把「导出失败」说成「源码有问题」——错因要原样说出来。
             记错误("导出 Python", e)
             self.状态("导出出错：%s" % e)
             QMessageBox.warning(
@@ -225,110 +145,110 @@ class 文档助手:
                 "导出时出错（这不是你源码的语法错误）：\n%s: %s"
                 % (type(e).__name__, e),
             )
-            return False
+            return False, ""
         finally:
             报告.保存()
         if not 好:
             self.状态(说明)
             QMessageBox.warning(self, "导出失败", 说明)
-            return False
-
+            return False, ""
         好, 说明 = 导出模块.写出(译, 目标)
         if not 好:
             self.状态(说明)
             QMessageBox.warning(self, "导出失败", 说明)
-            return False
+            return False, ""
+        return True, 说明
 
+    def 导出为Python(self):
+        """把当前文档导出成 .py 文件（Ctrl+Alt+E）。"""
+        from PySide6.QtWidgets import QFileDialog
+
+        编 = self.当前
+        if 编 is None:
+            self.状态("没有可导出的文档")
+            return False
+        try:
+            import 导出 as 导出模块
+        except ImportError as e:
+            self.状态("导出不了：导出模块不在（%s）" % e)
+            return False
+        源路径 = 编.文件路径 or ""
+        默认 = 导出模块.默认导出路径(源路径, self.内核.扩展名)
+        目录 = os.path.dirname(默认) or os.getcwd()
+        if not os.path.isdir(目录):
+            目录 = os.getcwd()
+        目标, _ = QFileDialog.getSaveFileName(
+            self, "导出为 Python", 默认,
+            "Python 源码 (*.py);;所有文件 (*.*)",
+        )
+        if not 目标:
+            return False
+        目标 = os.path.abspath(目标)
+        目标 = self._导出规范化目标(目标)
+        if 目标 is None:
+            return False
+        if not self._导出目标确认(编, 目标, 源路径, 导出模块):
+            return False
+        成功, 说明 = self._导出源码并写出(编, 导出模块, 源路径, 目标)
+        if not 成功:
+            return False
         self.状态(说明)
-        # 给个能点的提示：导出的 Python 直接能跑吗？
         self.导出提示 = 说明
         return True
 
 
-    def 重命名当前(self):
-        """F2 重命名当前文件（改名后同步标签、项目树与最近打开）。"""
-        if self.当前 is None or not self.当前.文件路径:
-            self.状态("先保存文件再重命名")
-            return
-        from PySide6.QtWidgets import QInputDialog
 
-        旧名 = os.path.basename(self.当前.文件路径)
+    def _询问重命名(self, 旧名):
+        from PySide6.QtWidgets import QInputDialog
         输入, 确定 = QInputDialog.getText(self, "重命名", "新文件名：", text=旧名)
         if not 确定 or not 输入:
-            return
-        旧后缀 = os.path.splitext(旧名)[1] or self.内核.扩展名
-        # 打开的是 .md / .py / .txt 时，F2 不能把名字强行改成 .xht：
-        # 先按「纯文件名」校验，用户没写后缀时再补回原后缀。
+            return None
+        return 输入
+
+    def _改名候选名(self, 输入, 旧后缀):
         新名, 原因 = self._合法文件名(输入, 补后缀=False)
         if 新名 is not None and not os.path.splitext(新名)[1]:
             新名 += 旧后缀
         if 新名 is not None and len(新名) > 255:
-            新名, 原因 = None, "文件名太长（连后缀最多 255 个字符）"
-        if 新名 is None:
-            # 说清楚为什么不行，不要走到 os.rename 再报「重命名失败」
-            self.状态("重命名失败：%s" % 原因)
+            return None, "文件名太长（连后缀最多 255 个字符）"
+        return 新名, 原因
+
+    def _重命名目标冲突(self, 编, 旧路径, 新路径, 新名):
+        if os.path.normcase(新路径) == os.path.normcase(旧路径):
+            return None
+        if os.path.lexists(新路径):
+            return "重命名失败：%s 已经存在" % 新名
+        if self._另一个标签占了这路径(新路径, 排除=编) is not None:
+            return "重命名失败：%s 已经在另一个标签里打开" % 新名
+        return None
+
+    def _执行重命名(self, 旧路径, 新路径, 仅改大小写):
+        if not 仅改大小写:
+            os.rename(旧路径, 新路径)
             return
-        if 新名 == 旧名:
-            return
-        旧路径 = self.当前.文件路径
-        新路径 = os.path.join(os.path.dirname(旧路径), 新名)
-        # **仅大小写不同**的重命名要放行（P3-2）。
-        # Windows 文件系统不区分大小写：`a.xht → A.xht` 时
-        # os.path.exists(新路径) 为真（它就是原文件自己），
-        # 老代码于是报「A.xht 已经存在」，用户永远改不了大小写。
-        # 判据是 normcase 之后是不是同一个路径。
-        仅改大小写 = (os.path.normcase(新路径) == os.path.normcase(旧路径))
-        if not 仅改大小写 and os.path.lexists(新路径):
-            self.状态("重命名失败：%s 已经存在" % 新名)
-            return
-        编 = self.当前
-        # 另一个标签的路径即使磁盘上暂时没了（被外部删掉/移走），也不能
-        # 把当前文件改名成那个路径：否则两个标签会指向同一个文件，谁保存
-        # 谁覆盖对方。
-        if not 仅改大小写 and self._另一个标签占了这路径(新路径, 排除=编) is not None:
-            self.状态("重命名失败：%s 已经在另一个标签里打开" % 新名)
-            return
+        临时 = 旧路径 + ".renaming"
+        序 = 1
+        while os.path.lexists(临时):
+            临时 = 旧路径 + ".renaming.%d" % 序
+            序 += 1
+        os.rename(旧路径, 临时)
         try:
-            if 仅改大小写:
-                # 直接 rename 到同名不同大小写在 Windows 上是 no-op，
-                # 必须绕一圈：先改成一个临时名，再改成目标名。
-                # 第二步失败时必须改回去 —— 否则文件停在 `<旧名>.renaming`，
-                # 项目树里看不到它，用户会以为文件丢了。
-                # 固定 `.renaming` 也可能撞上用户自己的文件；撞了就换唯一后缀，
-                # 不能让 os.rename 把它覆盖掉。
-                临时 = 旧路径 + ".renaming"
-                序 = 1
-                while os.path.lexists(临时):
-                    临时 = 旧路径 + ".renaming.%d" % 序
-                    序 += 1
-                os.rename(旧路径, 临时)
-                try:
-                    os.rename(临时, 新路径)
-                except OSError:
-                    try:
-                        os.rename(临时, 旧路径)
-                    except OSError:
-                        pass
-                    raise
-            else:
-                os.rename(旧路径, 新路径)
-        except OSError as e:
-            self.状态("重命名失败：%s" % e)
-            return
-        编.文件路径 = 新路径
-        # 改了名字，磁盘签名要重新取 —— 旧签名对应的是旧路径，
-        # 留着它下次保存会误报「磁盘已被外部修改」。
+            os.rename(临时, 新路径)
+        except OSError:
+            try:
+                os.rename(临时, 旧路径)
+            except OSError:
+                pass
+            raise
+
+    def _重命名后同步(self, 编, 旧路径, 新路径):
         编._磁盘签名 = self._取磁盘签名(新路径)
         self.刷新标签(编)
         self._刷新标题()
-        # 项目树与最近打开都要同步：只改标签的话，树里还是旧名字、
-        # 「最近打开」点开指向旧路径（P1-9）。
         try:
             self.装载项目树(self.项目目录, 记住=False)
         except 可恢复异常 as e:  # noqa: BLE001
             记错误("重命名后刷新项目树", e)
-        # 最近打开里旧路径要先摘掉：点开会提示「文件不存在」，而且
-        # 不清理的话重命名前那一条会一直占着位置。
         旧规范 = os.path.normcase(os.path.abspath(旧路径))
         self.最近 = [
             x for x in self.最近
@@ -336,7 +256,40 @@ class 文档助手:
                     and os.path.normcase(os.path.abspath(x)) == 旧规范)
         ]
         self.加最近(新路径)
+
+    def 重命名当前(self):
+        """F2 重命名当前文件（改名后同步标签、项目树与最近打开）。"""
+        if self.当前 is None or not self.当前.文件路径:
+            self.状态("先保存文件再重命名")
+            return
+        旧名 = os.path.basename(self.当前.文件路径)
+        输入 = self._询问重命名(旧名)
+        if 输入 is None:
+            return
+        旧后缀 = os.path.splitext(旧名)[1] or self.内核.扩展名
+        新名, 原因 = self._改名候选名(输入, 旧后缀)
+        if 新名 is None:
+            self.状态("重命名失败：%s" % 原因)
+            return
+        if 新名 == 旧名:
+            return
+        旧路径 = self.当前.文件路径
+        新路径 = os.path.join(os.path.dirname(旧路径), 新名)
+        仅改大小写 = (os.path.normcase(新路径) == os.path.normcase(旧路径))
+        编 = self.当前
+        冲突 = self._重命名目标冲突(编, 旧路径, 新路径, 新名)
+        if 冲突:
+            self.状态(冲突)
+            return
+        try:
+            self._执行重命名(旧路径, 新路径, 仅改大小写)
+        except OSError as e:
+            self.状态("重命名失败：%s" % e)
+            return
+        编.文件路径 = 新路径
+        self._重命名后同步(编, 旧路径, 新路径)
         self.状态("已重命名为 %s" % 新名)
+
 
 
     def 在项目中查找(self):
@@ -912,30 +865,60 @@ class 文档助手:
         return True
 
 
-    def 打开(self, 路径, 记最近=True, 延迟=False):
-        # 去重要在 abspath 之后比（P1-27）：相对路径与绝对路径指向
-        # 同一个文件时必须只开一个标签。
-        规范 = self._规范路径(路径)
+    def _查找已开标签(self, 规范):
+        if 规范 is None:
+            return None
         for d in self.文档集:
-            if d.文件路径 and 规范 is not None and self._规范路径(d.文件路径) == 规范:
-                self._显示文档(d)
-                # **命中同路径标签时不能直接 return 旧对象**（P2-1）：
-                # 磁盘可能已经被外部改过，直接返回等于「打开成功」但内容
-                # 是旧的，用户会以为磁盘没变。先比一次磁盘签名。
-                记录 = getattr(d, "_磁盘签名", None)
-                现在 = self._取磁盘签名(d.文件路径)
-                if 记录 is not None and 现在 is not None and 现在 != 记录:
-                    答 = self._问磁盘已变(d)
-                    if 答 == "reload":
-                        self._重新加载(d, d.文件路径)
-                    elif 答 == "cancel":
-                        self.状态("保持原样（磁盘上的文件已修改）")
-                    # "keep" → 保持编辑器里的内容不动
-                elif 记录 is not None and 现在 is None:
-                    # 文件已经被删/改名了，标签还挂着旧路径
-                    self.状态("文件已不存在：%s（标签里仍是打开时的内容）"
-                            % os.path.basename(d.文件路径))
+            if d.文件路径 and self._规范路径(d.文件路径) == 规范:
                 return d
+        return None
+
+    def _核对已开标签磁盘(self, d):
+        self._显示文档(d)
+        记录 = getattr(d, "_磁盘签名", None)
+        现在 = self._取磁盘签名(d.文件路径)
+        if 记录 is not None and 现在 is not None and 现在 != 记录:
+            答 = self._问磁盘已变(d)
+            if 答 == "reload":
+                self._重新加载(d, d.文件路径)
+            elif 答 == "cancel":
+                self.状态("保持原样（磁盘上的文件已修改）")
+        elif 记录 is not None and 现在 is None:
+            self.状态("文件已不存在：%s（标签里仍是打开时的内容）"
+                    % os.path.basename(d.文件路径))
+        return d
+
+    def _挂延迟占位(self, 编):
+        编._延迟载入路径 = 编.文件路径
+        编.行尾 = "\n"
+        编.hide()
+        self.文档集.append(编)
+        self.标签栏.addTab(self._文件名(编))
+
+    def _丢弃编辑器(self, 编):
+        try:
+            编.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _读新文档内容(self, 编, 路径):
+        try:
+            内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
+        except (OSError, UnicodeDecodeError) as e:
+            self.状态(self.内核.读失败说明(e, 路径))
+            self._丢弃编辑器(编)
+            return None
+        if "\x00" in 内容:
+            self.状态("这不是文本文件：%s" % os.path.basename(路径))
+            self._丢弃编辑器(编)
+            return None
+        return 内容, 编码
+
+    def 打开(self, 路径, 记最近=True, 延迟=False):
+        规范 = self._规范路径(路径)
+        已开 = self._查找已开标签(规范)
+        if 已开 is not None:
+            return self._核对已开标签磁盘(已开)
         if not os.path.isfile(路径):
             self.状态("文件不存在：%s" % 路径)
             return None
@@ -944,30 +927,12 @@ class 文档助手:
         编.textChanged.connect(self._大纲_排队刷新)
         编._磁盘签名 = self._取磁盘签名(编.文件路径)
         if 延迟:
-            # 会话恢复：只建空编辑器占位，读取/解码/高亮推迟到切到该标签之后。
-            编._延迟载入路径 = 编.文件路径
-            编.行尾 = "\n"
-            编.hide()
-            self.文档集.append(编)
-            self.标签栏.addTab(self._文件名(编))
+            self._挂延迟占位(编)
             return 编
-        try:
-            内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
-        except (OSError, UnicodeDecodeError) as e:
-            self.状态(self.内核.读失败说明(e, 路径))
-            try:
-                编.deleteLater()
-            except RuntimeError:
-                pass
+        读 = self._读新文档内容(编, 路径)
+        if 读 is None:
             return None
-        if "\x00" in 内容:
-            self.状态("这不是文本文件：%s" % os.path.basename(路径))
-            try:
-                编.deleteLater()
-            except RuntimeError:
-                pass
-            return None
-        # 记住这个文件原本是什么编码，保存时按它写回（见 编辑器.编码）。
+        内容, 编码 = 读
         编.编码 = 编码
         编.行尾 = self._认行尾(内容)
         编.置文本(内容.replace("\r\n", "\n").replace("\r", "\n"))
@@ -981,48 +946,61 @@ class 文档助手:
         return 编
 
 
+
+    def _保存前确认(self, 编, 现在签名, 磁盘记录, 弹窗):
+        if not (弹窗 and 磁盘记录 is not None):
+            return "ok"
+        if 现在签名 is None:
+            答 = self._问文件已消失(编)
+            if 答 == "cancel":
+                self.状态("保存已取消（原文件已不存在）")
+                return "cancel"
+            if 答 == "saveas":
+                return "saveas"
+            return "ok"
+        if 现在签名 != 磁盘记录:
+            答 = self._问覆盖外部修改(编)
+            if 答 == "cancel":
+                self.状态("保存已取消（磁盘上的文件已被外部修改）")
+                return "cancel"
+            if 答 == "saveas":
+                return "saveas"
+        return "ok"
+
+    def _保存后收尾(self, 编, 换编码, 实编码, 弹窗):
+        if 换编码:
+            编.编码 = 实编码
+        编.已改 = False
+        try:
+            编.document().setModified(False)
+        except (AttributeError, RuntimeError):
+            pass
+        编._磁盘签名 = self._取磁盘签名(编.文件路径)
+        self.刷新标签(编)
+        self._刷新标题()
+        if 换编码:
+            self.状态(
+                "已保存 %s（原编码 %s 存不下这些字符，已改写为 UTF-8）"
+                % (os.path.basename(编.文件路径), 换编码)
+            )
+        else:
+            self.状态("已保存 %s" % os.path.basename(编.文件路径))
+        if 弹窗:
+            self.刷新版本状态()
+
     def 保存(self, 编=None, 弹窗=True):
         编 = 编 or self.当前
         if 编 is None:
             return False
         if not 编.文件路径:
             return self.另存为(编)
-        # **保存前先看磁盘有没有被别人改过**（P1-5）。
-        #
-        # 以前这里直接开写：用户在别的编辑器里改过同一个文件，
-        # 回来在核工坊里敲一个字再保存，磁盘上的那份就没了 ——
-        # 没有任何提示，也没有任何痕迹。
-        # 打开/上次保存时记过 (mtime_ns, 大小)，这里比一次。
-        #
-        # `弹窗=False` 的那几条路（关机保存、批量收尾）问不了用户，
-        # 但更不能丢用户的改动，所以照写；交互保存一律先问。
         磁盘记录 = getattr(编, "_磁盘签名", None)
         现在签名 = self._取磁盘签名(编.文件路径)
-        if 弹窗 and 磁盘记录 is not None:
-            if 现在签名 is None:
-                # 文件被**删掉或改名**了（P1-4）。
-                #
-                # 以前这里只比「两边签名都非 None」的情况，文件消失时
-                # 现在签名=None 直接把整段比较跳过 → Ctrl+S 一声不响地
-                # 在原路径上重新建出这个文件。用户以为自己保存了原本那份，
-                # 其实是在给一个「已被删掉的文件」凭空复活。
-                答 = self._问文件已消失(编)
-                if 答 == "cancel":
-                    self.状态("保存已取消（原文件已不存在）")
-                    return False
-                if 答 == "saveas":
-                    return self.另存为(编)
-                # "recreate" → 继续往下写（会在原路径重新创建）
-            elif 现在签名 != 磁盘记录:
-                答 = self._问覆盖外部修改(编)
-                if 答 == "cancel":
-                    self.状态("保存已取消（磁盘上的文件已被外部修改）")
-                    return False
-                if 答 == "saveas":
-                    return self.另存为(编)
-                # "overwrite" → 继续往下写
-        # 写盘统一走 内核.写源码文件：原子写、原编码、原行尾、UTF-16/32
-        # 的字节序与 BOM 全在那一处（以前两版界面各抄一遍，改一处漏一处）。
+        确认 = self._保存前确认(编, 现在签名, 磁盘记录, 弹窗)
+        if 确认 == "cancel":
+            return False
+        if 确认 == "saveas":
+            return self.另存为(编)
         路径 = 编.文件路径
         编码 = getattr(编, "编码", "utf-8") or "utf-8"
         行尾 = getattr(编, "行尾", "\n") or "\n"
@@ -1034,81 +1012,35 @@ class 文档助手:
             if 弹窗:
                 QMessageBox.warning(self, "保存失败", 错误 or "写入失败")
             return False
-        if 换编码:
-            # 原编码写不下新内容（比如往 GBK 文件里贴了生僻字/emoji）。
-            # 这不能默默发生：记下新编码，并在下面的「已保存」里说出来。
-            # 只在**写成功之后**才改 编.编码 —— 写失败时磁盘还是老编码，
-            # 提前改掉会让下一次重试静默按 UTF-8 写，用户看不到任何提示。
-            编.编码 = 实编码
-        编.已改 = False
-        # 同步清掉文档的 modified 位：不清的话，下一次自动高亮/重排
-        # 会让 _文本变化 以为「内容又变了」，把刚存好的文档重新标成已改。
-        try:
-            编.document().setModified(False)
-        except (AttributeError, RuntimeError):
-            pass
-        # 保存完把磁盘签名刷新成「刚写下去的这一份」——
-        # 不刷新的话下一次保存会把这次自己的写入误判成「外部修改」。
-        编._磁盘签名 = self._取磁盘签名(编.文件路径)
-        self.刷新标签(编)
-        self._刷新标题()
-        if 换编码:
-            # 「已保存」这句话会盖掉前面那句编码提示（两句话落同一个状态栏，
-            # 后者立刻覆盖前者，用户根本看不到）—— 合成一句说出来。
-            self.状态(
-                "已保存 %s（原编码 %s 存不下这些字符，已改写为 UTF-8）"
-                % (os.path.basename(编.文件路径), 换编码)
-            )
-        else:
-            self.状态("已保存 %s" % os.path.basename(编.文件路径))
-        # 存盘是改动的天然分界点，顺手刷一下版本状态。
-        # 但**关机存盘**（弹窗=False）时不刷：这里每条 git 命令超时 6 秒，
-        # 四五条跑下来远超会话管理器给的几秒窗口期，会把「尽快写盘」拖成
-        # 「来不及写完就被强杀」。
-        if 弹窗:
-            self.刷新版本状态()
+        self._保存后收尾(编, 换编码, 实编码, 弹窗)
         return True
+
 
 
     def 保存当前(self):
         return self.保存(self.当前, 弹窗=True)
 
 
-    def 另存为(self, 编=None):
-        编 = 编 or self.当前
-        if 编 is None:
-            return False
-        # 默认落到项目目录里，而不是只给一个裸文件名（那样文件选择框
-        # 会停在进程当前目录，可能是 exe 所在处，用户找不到自己的项目）。
-        # 项目目录已经被删掉/改名时不能还拿它当默认路径：对话框会停在一个
-        # 不存在的目录上，用户点「保存」直接写失败。退回文档原目录，再退回用户主目录。
+    def _另存默认路径(self, 编):
         默认目录 = self.项目目录
         if not os.path.isdir(默认目录 or ""):
             原目录 = os.path.dirname(编.文件路径) if 编.文件路径 else ""
-            默认目录 = 原目录 if 原目录 and os.path.isdir(原目录) else os.path.expanduser("~")
+            默认目录 = (原目录 if 原目录 and os.path.isdir(原目录)
+                        else os.path.expanduser("~"))
         建议 = os.path.join(默认目录, self._文件名(编))
-        # 打开的是 .md/.py/.txt 时，另存为不能强行变成 .md.xht：
-        # 用户没写后缀就沿用原文件后缀；已经写了别的后缀则尊重用户输入。
         原后缀 = os.path.splitext(编.文件路径 or "")[1] or self.内核.扩展名
         if not os.path.splitext(建议)[1]:
             建议 += 原后缀
-        路径, _ = QFileDialog.getSaveFileName(
-            self, "保存核语言文件", 建议,
-            "核语言源文件 (*%s);;可编辑的文本 (*.py *.md *.txt *.json);;所有文件 (*.*)"
-            % self.内核.扩展名,
-        )
-        if not 路径:
-            return False
-        # 目录检查必须在补后缀**之前**：用户选中一个已存在的文件夹
-        # `D:\资料` 时，先补后缀会变成 `D:\资料.xht`，isdir 为假，
-        # 于是「目标是文件夹」的拦截被绕过，文件被写到文件夹旁边。
+        return 建议, 原后缀
+
+    def _另存校验收尾(self, 路径, 原后缀):
         if os.path.isdir(路径):
             QMessageBox.warning(
                 self, "保存失败",
                 "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 路径,
             )
             self.状态("保存失败：目标是文件夹")
-            return False
+            return None
         if 路径.endswith((".", " ")):
             QMessageBox.warning(
                 self, "保存失败",
@@ -1116,27 +1048,20 @@ class 文档助手:
                 "请换一个名字。",
             )
             self.状态("保存失败：文件名结尾是点或空格")
-            return False
-        # 用户没写后缀就自动补上 —— 否则存成无后缀的文件，
-        # 项目树里不显示、双击也不会被关联打开。
+            return None
         if not os.path.splitext(路径)[1]:
             路径 += 原后缀
         路径 = os.path.abspath(路径)
-        # 保留一次复查：路径在补后缀/规范化后仍可能指向目录。
         if os.path.isdir(路径):
             QMessageBox.warning(
                 self, "保存失败",
                 "「%s」是一个文件夹，不能当文件名用。\n请换一个名字。" % 路径,
             )
             self.状态("保存失败：目标是文件夹")
-            return False
-        # **目标是另一个已经打开的标签 → 直接拒绝**（P1-4）。
-        #
-        # 甲、乙两个文件都开着，把甲「另存为」到乙的路径并确认覆盖之后：
-        # 磁盘上乙变成了甲的内容，可乙的标签里还显示着**旧内容**、已改=False。
-        # 用户接着在那个标签里编辑保存，就把甲刚写进去的又盖掉了 ——
-        # 磁盘和标签从这一刻起各说各话，谁也不知道最终内容是哪份。
-        # 覆盖是破坏性的，这里不静默处理，也不自作主张切换标签。
+            return None
+        return 路径
+
+    def _另存目标确认(self, 编, 路径):
         占了 = self._另一个标签占了这路径(路径, 排除=编)
         if 占了 is not None:
             QMessageBox.warning(
@@ -1146,14 +1071,7 @@ class 文档助手:
                 "请先关掉那个标签，或换一个文件名。" % os.path.basename(路径),
             )
             self.状态("保存失败：目标文件已在另一个标签打开")
-            return False
-        # 目标已经存在时，再确认一次。
-        # 系统的「另存为」对话框一般会自己问「要不要覆盖」，但那依赖原生对话框
-        # 的行为（Qt 用非原生实现时不问）。这里自己兜住底 ——
-        # 覆盖是破坏性的，不该只靠对话框的实现细节。
-        #
-        # 比较走 abspath + normcase：Windows 不区分大小写，"a.XHT" 与 "a.xht"
-        # 是同一个文件；相对路径与绝对路径也必须判成同一个。
+            return False, False
         同一文件 = bool(编.文件路径) and (
             self._规范路径(路径) == self._规范路径(编.文件路径)
         )
@@ -1161,63 +1079,69 @@ class 文档助手:
             答 = QMessageBox.question(
                 self, "确认覆盖", "「%s」已经存在，要覆盖吗？" % os.path.basename(路径),
                 QMessageBox.Yes | QMessageBox.No,
-                # 默认「否」：另存为覆盖是破坏性的，回车不该等于确认覆盖。
                 QMessageBox.No,
             )
             if 答 != QMessageBox.Yes:
-                return False
-        # 先把原来的归属记下来：**写失败要还原**。
-        # 以前是先改 文件路径 再写，写不进去（没权限、目标被占用、盘满）
-        # 时文档已经指向新路径了 —— 原文件还在磁盘上好好的，
-        # 可标签、下一次 Ctrl+S、「在文件管理器中显示」全指向那个
-        # 根本没写成功的新名字。一次失败的另存为不该改变文档的归属。
+                return False, 同一文件
+        return True, 同一文件
+
+    def _另存还原归属(self, 编, 旧路径, 旧签名, 旧编码, 旧已改):
+        编.文件路径 = 旧路径
+        编._磁盘签名 = 旧签名
+        编.编码 = 旧编码
+        编.已改 = 旧已改
+        self.刷新标签(编)
+        self._刷新标题()
+
+    def _另存后刷新项目树(self, 路径):
+        try:
+            项 = self.项目目录 or ""
+            规范项 = self._规范路径(项) if 项 else None
+            规范路径 = self._规范路径(路径)
+            if 项 and 规范项 and 规范路径 and os.path.isdir(项) and (
+                os.path.commonpath([规范路径, 规范项]) == 规范项
+            ):
+                self.装载项目树(项, 记住=False)
+        except (ValueError, OSError, AttributeError):
+            pass
+
+    def 另存为(self, 编=None):
+        编 = 编 or self.当前
+        if 编 is None:
+            return False
+        建议, 原后缀 = self._另存默认路径(编)
+        路径, _ = QFileDialog.getSaveFileName(
+            self, "保存核语言文件", 建议,
+            "核语言源文件 (*%s);;可编辑的文本 (*.py *.md *.txt *.json);;所有文件 (*.*)"
+            % self.内核.扩展名,
+        )
+        if not 路径:
+            return False
+        路径 = self._另存校验收尾(路径, 原后缀)
+        if 路径 is None:
+            return False
+        继续, 同一文件 = self._另存目标确认(编, 路径)
+        if not 继续:
+            return False
         旧路径 = 编.文件路径
         旧签名 = getattr(编, "_磁盘签名", None)
         旧编码 = getattr(编, "编码", "utf-8")
         旧已改 = 编.已改
         编.文件路径 = 路径
-        # 换了目标路径，旧的磁盘签名不再对应任何文件；
-        # 清掉它，免得下一次保存拿它去比新路径、误报「外部已修改」。
-        # 但如果「另存为」选的就是原路径（只是大小写/写法不同），签名仍然
-        # 有效：保留它，保存前的「磁盘被外部改过」询问才不会被绕过。
         编._磁盘签名 = 旧签名 if 同一文件 else None
         try:
             ok = self.保存(编)
         except 可恢复异常:
-            # 保存过程抛出未预期异常时，文档归属也必须还原：
-            # 否则标签和下一次 Ctrl+S 会指向一个根本没写成功的新路径。
-            编.文件路径 = 旧路径
-            编._磁盘签名 = 旧签名
-            编.编码 = 旧编码
-            编.已改 = 旧已改
-            self.刷新标签(编)
-            self._刷新标题()
+            self._另存还原归属(编, 旧路径, 旧签名, 旧编码, 旧已改)
             raise
-        if ok:
-            self.刷新标签(编)
-            self.加最近(路径)
-            # 新文件落在项目目录里时，项目树要当场长出来（P3-9）：
-            # 以前「另存为」一个新文件之后树里看不到它，用户以为没存上，
-            # 得手动右键「刷新」才出现。
-            try:
-                项 = self.项目目录 or ""
-                规范项 = self._规范路径(项) if 项 else None
-                规范路径 = self._规范路径(路径)
-                if 项 and 规范项 and 规范路径 and os.path.isdir(项) and (
-                    os.path.commonpath([规范路径, 规范项]) == 规范项
-                ):
-                    self.装载项目树(项, 记住=False)
-            except (ValueError, OSError, AttributeError):
-                # 不同盘符时 commonpath 会抛 ValueError —— 那本来就不在项目里
-                pass
-        else:
-            编.文件路径 = 旧路径
-            编._磁盘签名 = 旧签名
-            编.编码 = 旧编码
-            编.已改 = 旧已改
-            self.刷新标签(编)
-            self._刷新标题()
-        return ok
+        if not ok:
+            self._另存还原归属(编, 旧路径, 旧签名, 旧编码, 旧已改)
+            return False
+        self.刷新标签(编)
+        self.加最近(路径)
+        self._另存后刷新项目树(路径)
+        return True
+
 
 
     def _关掉初始空白(self):

@@ -97,28 +97,13 @@ def _疑似关键字(原文):
     return ""
 
 
-def _语法线索(原因, 原文=""):
-    """把 Python 的英文语法错误原文，翻译成一句「下一步该改哪儿」。
-
-    只认最常撞上的几条。没命中就返回空串，不硬凑。
-    """
-    原因 = 原因 or ""
-    粘 = _关键词黏连(原文)
-    if 粘:
-        return 粘
-    疑似 = _疑似关键字(原文)
-    if 疑似:
-        return 疑似
+def _线索字符串(原因, 原文):
     if "null bytes" in 原因:
         return (
             "文件里混进了 NUL（\\x00）字节，通常不是编码选错就是拿错了文件：\n"
             "        记事本另存为时选「UTF-8」，不要选「Unicode」；"
             "也别把 .exe / 图片这类二进制文件当源码打开。"
         )
-    # `核情况` 是 3.5 新加的块引导词，最常见的两种错法：
-    #   ① 没写在 核匹配 下面（Python 只报一句 invalid syntax）
-    #   ② 冒号前写了表达式/比较（模式里不能这么写）
-    # 两种都让人看不出「是 case 的问题」，这里直接点名。
     if 原文.lstrip().startswith("核情况") and "invalid syntax" in 原因:
         return (
             "`核情况` 这一行没能当成 case 模式解析。两种常见原因：\n"
@@ -127,18 +112,9 @@ def _语法线索(原因, 原文=""):
             "多个模式用 | 连接；\n"
             "           不能写 甲 == 1 这种比较（要加条件请用 `核情况 甲 核若 甲 > 0:`）。"
         )
-    # 未闭合引号的几种英文说法：普通串 / f 串 / 三引号串。
-    # 以前只认 "unterminated string"，而 Python 对 f 串报的是
-    # `unterminated f-string literal`、对三引号报的是
-    # `unterminated triple-quoted string literal` —— 都漏了，
-    # 用户只看到空泛的「语法错误」，不知道是自己少打了右引号。
-    if (
-        "EOL while scanning string" in 原因
-        or (
-            "unterminated" in 原因
-            and ("string" in 原因 or "f-string" in 原因)
-        )
-    ):
+    if ("EOL while scanning string" in 原因
+            or ("unterminated" in 原因
+                and ("string" in 原因 or "f-string" in 原因))):
         return (
             "这一行的引号没有配上对。字符串要用成对的引号包起来"
             "（\"…\"  '…'  「…」  或 核\"…\"）；\n"
@@ -151,12 +127,11 @@ def _语法线索(原因, 原文=""):
             "想输出 { 或 } 之外的内容\n"
             "        也要确认每个 { 都有配对的 }。"
         )
+    return ""
+
+
+def _线索字符(原因):
     if "invalid character" in 原因:
-        # 中文输入法下的「全角标点」大部分核语言都会自动折成半角
-        # （NFKC + 括号/引号别名表），但有几个折不了：顿号「、」、
-        # 省略号「…」、破折号「—」。用户看到的只是
-        #   invalid character '、' (U+3001)
-        # 完全不知道「顿号不是逗号」。这里把它翻译成「该换成什么」。
         m_字 = re.search(r"invalid character '(.)'", 原因)
         坏 = m_字.group(1) if m_字 else ""
         建议 = {
@@ -172,18 +147,11 @@ def _语法线索(原因, 原文=""):
             "        照着报错行下面那个 ^ 指的位置改掉即可。" % (坏 or "?", 建议)
         )
     if "non-printable character" in 原因:
-        # Python 的原文是英文 + 一个码位，例如
-        #   invalid non-printable character U+200B
-        # 用户完全不知道那是什么、在哪儿。这里把码位翻成人话：
-        # **注意别拿全角空格当例子**——全角空格（U+3000）在路上就被
-        # 规范化源码 折成半角了，走到这一步的多半是零宽字符
-        # （复制网页/微信内容时最常见）。
         码 = ""
         m_码 = re.findall(r"U\+([0-9A-Fa-f]{4,6})", 原因)
         if m_码:
             try:
                 import unicodedata as _ud
-
                 码 = " %s（U+%s）" % (_ud.name(chr(int(m_码[0], 16))), m_码[0].upper())
             except (ValueError, KeyError, OverflowError):
                 码 = " U+%s" % m_码[0].upper()
@@ -193,6 +161,12 @@ def _语法线索(原因, 原文=""):
             "        照着报错行下面那个 ^ 指的位置，把它删掉重打一遍即可。\n"
             "        （全角空格不算：核语言会自动把它折成半角。）" % 码
         )
+    if "unicode error" in 原因.lower():
+        return "转义写法（形如 \\x41）有问题，检查反斜杠后面的字符。"
+    return ""
+
+
+def _线索缩进语法(原因):
     if "unexpected indent" in 原因 or "unindent does not match" in 原因:
         return (
             "这一行开头的缩进和上下对不上。\n"
@@ -201,28 +175,20 @@ def _语法线索(原因, 原文=""):
             "        多了或少了几列；从别处粘来的代码常用 8 列的 Tab，换成空格即可。"
         )
     if "inconsistent use of tabs" in 原因:
-        # 只有「粘贴进来的代码按 8 列用 Tab、本文件按空格缩进」才会撞上 ——
-        # 核语言自己把行首 Tab 折成 4 个空格，编辑器也按 4 列显示，
-        # 两边是一致的。这里把原因说清楚，别让人以为编辑器显示的缩进是假的。
         return (
             "同一段缩进里混用了制表符（Tab）和空格 —— Python 不允许。\n"
             "        把这一行（和相邻几行）开头的 Tab 全换成空格再试。\n"
             "        （核语言按「行首 Tab = 4 个空格」算，从别处粘来的代码\n"
             "        若按 8 列用 Tab，两边就对不上了。）"
         )
-    if "unicode error" in 原因.lower():
-        return "转义写法（形如 \\x41）有问题，检查反斜杠后面的字符。"
-    # —— 下面几条是本轮补的高频报错 ——
-    # 以前这些一律落到 异常说明["SyntaxError"] 的「语法不对」，
-    # 对初学者等于没说：既不知道错在哪，也不知道要改哪个字符。
     if "was never closed" in 原因:
-        # 形如：'(' was never closed / '[' was never closed / ''' was never closed
         return (
             "这一行（或它下面几行）有括号/引号没有收尾。\n"
             "        括号要成对：（ ） [ ] 【 】 大括号；"
             "跨行写的话，收尾那个括号别忘了。"
         )
-    if "unmatched ')'" in 原因 or "unmatched ']'" in 原因 or "unmatched '}'" in 原因:
+    if ("unmatched ')'" in 原因 or "unmatched ']'" in 原因
+            or "unmatched '}'" in 原因):
         return (
             "多了一个右括号 —— 右括号比左括号多。\n"
             "        从这一行往前找，看看是不是多打了一个 ） ] 或右大括号。"
@@ -232,6 +198,10 @@ def _语法线索(原因, 原文=""):
             "少了冒号。核若 / 核用 / 核定义 / 核类 / 核异常 这些\n"
             "        带块的语句，行尾都要有「：」（半角 : 也行）。"
         )
+    return ""
+
+
+def _线索赋值与其他(原因):
     if "cannot assign to" in 原因:
         return (
             "等号左边必须是一个名字（或 名字.属性 / 名字[下标]），\n"
@@ -268,6 +238,28 @@ def _语法线索(原因, 原文=""):
             "看看是不是拼错，或者用了没进对照表的写法。"
         )
     return ""
+
+
+def _语法线索(原因, 原文=""):
+    """把 Python 的英文语法错误原文，翻译成一句「下一步该改哪儿」。"""
+    原因 = 原因 or ""
+    粘 = _关键词黏连(原文)
+    if 粘:
+        return 粘
+    疑似 = _疑似关键字(原文)
+    if 疑似:
+        return 疑似
+    for 查找 in (
+        lambda: _线索字符串(原因, 原文),
+        lambda: _线索字符(原因),
+        lambda: _线索缩进语法(原因),
+        lambda: _线索赋值与其他(原因),
+    ):
+        结果 = 查找()
+        if 结果:
+            return 结果
+    return ""
+
 
 
 def 显示语法错误(源码, 译, e, 文件名, 流=None):

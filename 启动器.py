@@ -88,26 +88,8 @@ def _不覆盖的名字(目录, 名):
         序 += 1
 
 
-def _自检界面(参数):
-    """让打包后的 exe 自己截自己的图并写出自检报告。
-
-    用法：核工坊.exe --自检界面 [输出目录]
-
-    为什么要这么做：外部截图工具要么抓不到 DWM 绘制的标题栏
-    （PrintWindow），要么会被别的窗口盖住（屏幕抓取），
-    反复造成「图标/主题没生效」的误判。窗口自己截图则所见即所得。
-    """
-    import json
+def _等欢迎图(根, 窗口):
     import time
-
-    import 核工坊
-
-    输出目录 = 参数[0] if 参数 else os.path.dirname(os.path.abspath(sys.executable))
-    os.makedirs(输出目录, exist_ok=True)
-
-    窗口 = 核工坊.主窗口()
-    根 = 窗口.根
-    # 等到欢迎页图标确实加载出来（打包版冷启动较慢），否则报告会误报「无图标」
     截止 = time.time() + 10
     while time.time() < 截止:
         根.update()
@@ -118,41 +100,71 @@ def _自检界面(参数):
         根.update()
         time.sleep(0.02)
 
-    # --截图 模式：打开示例文件并运行，好让文档配图里有真实内容。
-    # 窗口自己截图，不受其它窗口遮挡影响。
+
+def _自检跑示例(根, 窗口):
+    import time
+    import 核工坊
+    样例 = os.path.join(核工坊.这里, "例子", "03_容器与函数.xht")
+    if not os.path.exists(样例):
+        return
+    窗口.对照变量.set(True)
+    窗口._显示对照表()
+    窗口.打开(样例)
+    for _ in range(30):
+        根.update()
+        time.sleep(0.02)
+    窗口.运行()
+    截止 = time.time() + 12
+    while time.time() < 截止:
+        根.update()
+        time.sleep(0.02)
+        if 窗口.进程 is None:
+            break
+    for _ in range(20):
+        根.update()
+        time.sleep(0.03)
+
+
+def _欢迎失败原因(窗口, 根):
+    if getattr(窗口, "欢迎图", None) is not None:
+        return ""
+    try:
+        import traceback
+        import tkinter as tk
+        import 核工坊
+        tk.PhotoImage(file=核工坊.图标PNG, master=根)
+        return "PhotoImage 能加载，但窗口里没有欢迎图"
+    except 可恢复异常:
+        return "加载图标失败：" + traceback.format_exc().splitlines()[-1]
+
+
+def _拍主题截图(窗口, 根, 输出目录):
+    import time
+    图集 = {}
+    for 主题名 in ("深色", "浅色"):
+        窗口.换主题(主题名)
+        for _ in range(60):
+            根.update()
+            time.sleep(0.03)
+        time.sleep(0.4)
+        路径 = _不覆盖的名字(输出目录, "自检_%s.png" % 主题名)
+        图集[主题名] = _截自己(窗口, 路径)
+    return 图集
+
+
+def _自检界面(参数):
+    """让打包后的 exe 自己截自己的图并写出自检报告。"""
+    import json
+    import 核工坊
+
+    输出目录 = 参数[0] if 参数 else os.path.dirname(os.path.abspath(sys.executable))
+    os.makedirs(输出目录, exist_ok=True)
+    窗口 = 核工坊.主窗口()
+    根 = 窗口.根
+    _等欢迎图(根, 窗口)
     if "--截图" in 参数:
-        样例 = os.path.join(核工坊.这里, "例子", "03_容器与函数.xht")
-        if os.path.exists(样例):
-            窗口.对照变量.set(True)
-            窗口._显示对照表()
-            窗口.打开(样例)
-            for _ in range(30):
-                根.update()
-                time.sleep(0.02)
-            窗口.运行()
-            截止 = time.time() + 12
-            while time.time() < 截止:
-                根.update()
-                time.sleep(0.02)
-                if 窗口.进程 is None:
-                    break
-            for _ in range(20):
-                根.update()
-                time.sleep(0.03)
-
-    # 若欢迎图缺失，直接把失败原因记进报告，便于定位（打包后没有控制台可看）
-    欢迎失败 = ""
-    if getattr(窗口, "欢迎图", None) is None:
-        try:
-            import traceback
-
-            import tkinter as tk
-
-            tk.PhotoImage(file=核工坊.图标PNG, master=根)
-            欢迎失败 = "PhotoImage 能加载，但窗口里没有欢迎图"
-        except 可恢复异常:
-            欢迎失败 = "加载图标失败：" + traceback.format_exc().splitlines()[-1]
-
+        _自检跑示例(根, 窗口)
+    欢迎失败 = _欢迎失败原因(窗口, 根)
     报告 = {
         "运行方式": "打包 exe" if getattr(sys, "frozen", False) else "源码",
         "界面版本": _内核版本(),
@@ -167,28 +179,15 @@ def _自检界面(参数):
         "欢迎失败原因": 欢迎失败,
         "主题": 窗口.主题["名"],
     }
-
-    # 逐个主题截图：窗口自己抓自己，不受其它窗口影响
-    图集 = {}
-    for 主题名 in ("深色", "浅色"):
-        窗口.换主题(主题名)
-        # 换主题会重建控件，先充分刷新到布局稳定，再交给 _截自己
-        for _ in range(60):
-            根.update()
-            time.sleep(0.03)
-        time.sleep(0.4)
-        路径 = _不覆盖的名字(输出目录, "自检_%s.png" % 主题名)
-        图集[主题名] = _截自己(窗口, 路径)
-
-    报告["截图"] = 图集
+    报告["截图"] = _拍主题截图(窗口, 根, 输出目录)
     报告路径 = _不覆盖的名字(输出目录, "自检报告.json")
     with open(报告路径, "w", encoding="utf-8") as f:
         json.dump(报告, f, ensure_ascii=False, indent=2)
-
     print("自检报告已写入：%s" % 报告路径)
     print(json.dumps(报告, ensure_ascii=False, indent=2))
     窗口.销毁()
     return 0
+
 
 
 def _截自己接口():
@@ -362,16 +361,42 @@ def _造拖放临时文件():
         return None
 
 
-def _自检拖放():
-    """在进程内模拟一次文件拖入，验证拖放链路是否打通（打包后也可用）。
-
-    用法：核工坊.exe --自检 <某个.xht 路径>
-    """
-    import ctypes
+def _等帧(根, 次数, 间隔):
     import time
-    from ctypes import wintypes
+    for _ in range(次数):
+        根.update()
+        time.sleep(间隔)
 
-    import 核工坊
+
+def _拖放就绪(根, 窗口):
+    import time
+    import 拖放 as _拖放
+    for _ in range(150):
+        根.update()
+        if getattr(窗口, "_拖放就绪", False) or _拖放._已启用:
+            break
+        time.sleep(0.02)
+    根.update()
+    return _拖放._已启用
+
+
+def _拖放目标文件(窗口):
+    目标 = sys.argv[2] if len(sys.argv) > 2 else os.path.join(基目录(), "例子", "02_条件与循环.xht")
+    已打开路径 = {
+        os.path.normcase(os.path.abspath(d.文件路径))
+        for d in 窗口.文档集 if d.文件路径
+    }
+    自造文件 = None
+    if os.path.normcase(os.path.abspath(目标)) in 已打开路径:
+        自造文件 = _造拖放临时文件()
+        if 自造文件:
+            目标 = 自造文件
+    return 目标, 自造文件
+
+
+def _发拖放消息(根, 目标):
+    import ctypes
+    from ctypes import wintypes
 
     class DROPFILES(ctypes.Structure):
         _fields_ = [
@@ -381,32 +406,8 @@ def _自检拖放():
             ("fWide", wintypes.BOOL),
         ]
 
-    窗口 = 核工坊.主窗口()
-    根 = 窗口.根
-    for _ in range(40):
-        根.update()
-        time.sleep(0.02)
-
-    # 拖放是延迟注册的（窗口句柄要等布局稳定）；这里等到确实注册上再发消息，
-    # 否则会误判成「拖放失效」。
-    import 拖放 as _拖放
-
-    for _ in range(150):
-        根.update()
-        if getattr(窗口, "_拖放就绪", False) or _拖放._已启用:
-            break
-        time.sleep(0.02)
-    根.update()
-    if not _拖放._已启用:
-        print("拖放自检：失败（窗口过程未注册）")
-        根.destroy()
-        return 1
-
-    目标 = sys.argv[2] if len(sys.argv) > 2 else os.path.join(基目录(), "例子", "02_条件与循环.xht")
-
     u = ctypes.WinDLL("user32")
     k = ctypes.WinDLL("kernel32")
-    # 同 _截自己：HWND 在 64 位下不能按默认 c_int 返回。
     u.GetParent.argtypes = [wintypes.HWND]
     u.GetParent.restype = wintypes.HWND
     u.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -421,42 +422,50 @@ def _自检拖放():
     尺寸 = ctypes.sizeof(DROPFILES)
     头 = ctypes.create_string_buffer(尺寸)
     ctypes.memmove(头, ctypes.byref(DROPFILES(pFiles=尺寸, fWide=1)), 尺寸)
-
-    # 用一个「尚未打开」的文件来验证：若拿已打开的文件发拖放消息，
-    # 打开逻辑会复用现有标签、文档数不变，看起来像拖放失败。
-    前 = len(窗口.文档集)
-    已打开路径 = {os.path.normcase(os.path.abspath(d.文件路径)) for d in 窗口.文档集 if d.文件路径}
-    自造文件 = None
-    if os.path.normcase(os.path.abspath(目标)) in 已打开路径:
-        自造文件 = _造拖放临时文件()
-        if 自造文件:
-            目标 = 自造文件
-    # **只分配一块**：以前先把 目标 打包装箱，万一上面改成了自造文件，
-    # 又打一次包 —— 前一个 GlobalAlloc 句柄既没人用也没人 GlobalFree，
-    # 每次自检就漏一块系统内存。现在目标定下来之后才分配。
     块 = 头.raw + 目标.encode("utf-16-le") + b"\x00\x00"
     句柄 = k.GlobalAlloc(0x0042, len(块))
     指针 = k.GlobalLock(句柄)
     ctypes.memmove(指针, 块, len(块))
-    k.GlobalUnlock(句柄)  # 解锁后再发消息；DragFinish（接收方）负责释放句柄
+    k.GlobalUnlock(句柄)
     u.SendMessageW(u.GetParent(根.winfo_id()), 0x0233, wintypes.WPARAM(句柄), 0)
+
+
+def _等拖放完成(根, 窗口, 前):
+    import time
     for _ in range(200):
         根.update()
         time.sleep(0.02)
         if len(窗口.文档集) > 前:
             break
+
+
+def _自检拖放():
+    """在进程内模拟一次文件拖入，验证拖放链路是否打通（打包后也可用）。"""
+    import 核工坊
+
+    窗口 = 核工坊.主窗口()
+    根 = 窗口.根
+    _等帧(根, 40, 0.02)
+    if not _拖放就绪(根, 窗口):
+        print("拖放自检：失败（窗口过程未注册）")
+        根.destroy()
+        return 1
+    目标, 自造文件 = _拖放目标文件(窗口)
+    前 = len(窗口.文档集)
+    _发拖放消息(根, 目标)
+    _等拖放完成(根, 窗口, 前)
     成功 = len(窗口.文档集) > 前
     print("拖放自检：%s" % ("通过" if 成功 else "失败"))
     print("  目标：%s" % 目标)
     print("  打开后文档数：%d" % len(窗口.文档集))
     根.destroy()
     if 自造文件:
-        # 文档里已经读进内存了，磁盘上这份临时文件可以删
         try:
             os.remove(自造文件)
         except OSError:
             pass
     return 0 if 成功 else 1
+
 
 
 def _内核版本():

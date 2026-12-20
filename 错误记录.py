@@ -23,6 +23,8 @@ import threading
 import time
 import traceback
 
+from 异常边界 import 可恢复异常
+
 上限 = 200
 _锁 = threading.Lock()
 _内存 = []
@@ -33,10 +35,10 @@ def _记录文件路径():
         import 配置
         os.makedirs(配置.配置目录(), exist_ok=True)
         return os.path.join(配置.配置目录(), "错误记录.jsonl")
-    except Exception:  # noqa: BLE001 - 配置模块不可用时退回临时目录旁
+    except 可恢复异常:  # 配置模块不可用或目录不可写时退回用户目录
         try:
             return os.path.join(os.path.expanduser("~"), ".核工坊_错误记录.jsonl")
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:
             return None
 
 
@@ -51,7 +53,7 @@ def _异常信息(异常):
         if 帧们:
             帧 = 帧们[-1]
             位置 = "%s:%s:%s" % (帧.filename, 帧.lineno, 帧.name)
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:
         pass
     return 类型, 消息[:500], 位置
 

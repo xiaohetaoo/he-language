@@ -9,6 +9,7 @@
 """
 
 import ast
+import configparser
 import json
 import os
 import subprocess
@@ -24,6 +25,7 @@ import 文件清单  # noqa: E402
 import 异常边界  # noqa: E402
 from 质量配置 import (  # noqa: E402
     文件行数上限, 函数行数上限, 圈复杂度上限, 冻结旧版,
+    类型检查模块, 界面类型豁免, 纯逻辑模块,
 )
 
 基线路径 = os.path.join(这里, "复杂度基线.json")
@@ -112,7 +114,7 @@ def _检查结构():
 
 def _检查宽异常():
     问题 = []
-    允许 = {"错误记录.py": 4, "核运行.py": 1, "核命令行.py": 2}
+    允许 = {"错误记录.py": 1, "核运行.py": 1, "核命令行.py": 1}
     白名单 = getattr(异常边界, "宽异常白名单", {})
     if set(白名单) != set(允许):
         问题.append("异常边界.宽异常白名单=%r 与基线 %r 不一致（改动需同步审批）"
@@ -160,6 +162,51 @@ def _跑命令(命令, 环境=None):
     return 完成.returncode, 完成.stdout or ""
 
 
+def _检查mypy配置(配置路径):
+    """mypy.ini 的检查清单与按模块豁免必须与质量配置逐项一致。"""
+    问题 = []
+    解析 = configparser.ConfigParser()
+    try:
+        解析.read(配置路径, encoding="utf-8")
+    except (OSError, configparser.Error) as e:
+        return ["读取 mypy.ini 失败：%s" % e]
+    if "mypy" not in 解析:
+        return ["mypy.ini 缺少 [mypy] 主节"]
+    主节 = 解析["mypy"]
+    配置清单 = tuple(
+        项.strip() for 项 in 主节.get("files", "").replace(",", "\n").splitlines()
+        if 项.strip()
+    )
+    期望清单 = tuple(类型检查模块)
+    if set(配置清单) != set(期望清单) or len(配置清单) != len(期望清单):
+        缺 = sorted(set(期望清单) - set(配置清单))
+        多 = sorted(set(配置清单) - set(期望清单))
+        问题.append("mypy.ini 的 files 与质量配置.类型检查模块 不一致（缺 %r，多 %r）"
+                    % (缺, 多))
+    实际豁免 = {}
+    for 节名 in 解析.sections():
+        if not 节名.startswith("mypy-"):
+            continue
+        模块 = 节名[len("mypy-"):]
+        错误码 = tuple(
+            x.strip() for x in 解析[节名].get("disable_error_code", "").split(",")
+            if x.strip()
+        )
+        if 错误码:
+            实际豁免[模块 + ".py"] = 错误码
+    期望豁免 = {k: tuple(v) for k, v in 界面类型豁免.items()}
+    if 实际豁免 != 期望豁免:
+        问题.append("mypy.ini 的按模块错误码豁免与 质量配置.界面类型豁免 不一致")
+    for 名 in 期望豁免:
+        if 名 not in 类型检查模块:
+            问题.append("mypy 豁免表包含非检查目标：%s" % 名)
+        elif 名 in 冻结旧版:
+            问题.append("mypy 豁免表包含已冻结旧版模块：%s" % 名)
+        elif 名 in 纯逻辑模块:
+            问题.append("纯逻辑模块不得加入 mypy 豁免：%s" % 名)
+    return 问题
+
+
 def _检查工具():
     问题 = []
     pyflakes = [sys.executable, "-m", "pyflakes"] + 核心文件
@@ -171,6 +218,7 @@ def _检查工具():
     if not os.path.isfile(mypy_配置):
         问题.append("缺少 mypy.ini（纯逻辑模块类型检查配置）")
     else:
+        问题.extend(_检查mypy配置(mypy_配置))
         码, 出 = _跑命令([sys.executable, "-m", "mypy", "--config-file", mypy_配置])
         if 码 != 0:
             问题.append("mypy 未通过：\n" + 出.strip()[-2000:])

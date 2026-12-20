@@ -166,18 +166,27 @@ class 高亮器(QSyntaxHighlighter):
                     self.setFormat(起, 止 - 起, self.异常名格式)
 
     @staticmethod
-    def _异常名区间(文本, 位置, 在串里, 在注释里):
-        """从引导词之后取出该染色的名字区间。
+    def _异常标识(c):
+        return c == "_" or c.isalnum() or c.isidentifier()
 
-            `核异常 值错误：`             -> [值错误]
-            `核异常 值错误 核作为 错误：`  -> [值错误]（核作为之后是变量名）
-            `核异常 (值错误, 类型错误)：`  -> [值错误, 类型错误]
-            `核抛出 权限错误()`            -> [权限错误]
-            `核异常 值错误, 类型错误：`    -> [值错误, 类型错误]（无括号并列也染）
-        """
+    @staticmethod
+    def _读异常词尾(文本, i):
+        j = i
+        n = len(文本)
+        while j < n and 高亮器._异常标识(文本[j]):
+            j += 1
+        return j
+
+    @staticmethod
+    def _后面还有并列名(文本, i, 停):
+        后面 = 文本[i:停].lstrip(" \t")
+        return 后面.startswith(",") or 后面.startswith("，")
+
+    @staticmethod
+    def _异常名区间(文本, 位置, 在串里, 在注释里):
+        """从引导词之后取出该染色的名字区间。"""
         区间 = []
         i = 位置
-        # 「核作为」之后一律是变量名，扫到它就停
         停 = 文本.find("核作为", i)
         if 停 < 0:
             停 = len(文本)
@@ -185,35 +194,38 @@ class 高亮器(QSyntaxHighlighter):
             c = 文本[i]
             if c in " \t":
                 i += 1
-            # 括号用 规范化单字 归一后判断，半角 `(` 与全角 `（` 都认 ——
-            # 与 _括号方向 同一套口径。以前只认 ASCII，于是合法代码
-            # `核异常（值错误）：` 染不上异常名色，而全角逗号却已认，
-            # 半全角口径不对称。
             elif 核.规范化单字(c) == "(":
                 i += 1
             elif c in ",，":
-                # 逗号后面还有名字：有括号时是并列，无括号时也是并列
-                # （`核异常 A, B：` 翻译器会自动补括号，高亮跟着染，两边口径一致）
                 i += 1
             elif 核.规范化单字(c) == ")":
                 i += 1
                 break
-            elif c == "_" or c.isalnum() or c.isidentifier():
-                j = i
-                while j < len(文本) and (
-                    文本[j] == "_" or 文本[j].isalnum() or 文本[j].isidentifier()
-                ):
-                    j += 1
+            elif 高亮器._异常标识(c):
+                j = 高亮器._读异常词尾(文本, i)
                 if not (在串里(i) or 在注释里(i)):
                     区间.append((i, j))
                 i = j
-                # 后面不是逗号就收工（是逗号说明还有并列的名字）
-                后面 = 文本[i:停].lstrip(" \t")
-                if not (后面.startswith(",") or 后面.startswith("，")):
+                if not 高亮器._后面还有并列名(文本, i, 停):
                     break
             else:
                 break
         return 区间
+
+
+    @staticmethod
+    def _异常引导括号起点(文本, i, n):
+        for 引导 in ("核异常", "except"):
+            if (文本.startswith(引导, i)
+                    and 核.词左界(文本, i)
+                    and 核.词右界(文本, i + len(引导))):
+                k = i + len(引导)
+                while k < n and 文本[k] in " \t":
+                    k += 1
+                if k < n and 核.规范化单字(文本[k]) == "(":
+                    return k + 1
+                return None
+        return None
 
     def _异常括号后续状态(self, 文本, 在串里, 在注释里, 续):
         """返回行末异常元组括号深度：>0 表示下一行仍在 `except (` 里。"""
@@ -228,22 +240,12 @@ class 高亮器(QSyntaxHighlighter):
             if not 已寻:
                 if 在注释里(i):
                     break
-                命中 = None
-                for 引导 in ("核异常", "except"):
-                    if (文本.startswith(引导, i)
-                            and 核.词左界(文本, i)
-                            and 核.词右界(文本, i + len(引导))):
-                        命中 = i + len(引导)
-                        break
-                if 命中 is not None:
-                    k = 命中
-                    while k < n and 文本[k] in " \t":
-                        k += 1
-                    if k < n and 核.规范化单字(文本[k]) == "(":
-                        已寻 = True
-                        深 = 1
-                        i = k + 1
-                        continue
+                起点 = self._异常引导括号起点(文本, i, n)
+                if 起点 is not None:
+                    已寻 = True
+                    深 = 1
+                    i = 起点
+                    continue
                 i += 1
                 continue
             if 在注释里(i):
@@ -257,6 +259,7 @@ class 高亮器(QSyntaxHighlighter):
                     return 0
             i += 1
         return 深 if 已寻 else 0
+
 
     def _标异常续行(self, 文本, 在串里, 在注释里):
         """给跨行 `except (` 续行里的异常类型名染色（到右括号为止）。"""
@@ -301,38 +304,56 @@ class 高亮器(QSyntaxHighlighter):
         if 注释起 is not None and 注释起 >= 0:
             self.setFormat(注释起, len(文本) - 注释起, 格式)
 
+    @staticmethod
+    def _续引号(上态):
+        if 上态 == 1:
+            return "'''"
+        if 上态 == 2:
+            return '"""'
+        if 上态 == 3:
+            return "‘‘‘"
+        if 上态 == 4:
+            return "“““"
+        return None
+
+    @staticmethod
+    def _引号串状态(未闭合):
+        if not (未闭合 and len(未闭合) == 3):
+            return 0
+        基 = 核.规范化单字(未闭合[0])
+        中文 = 未闭合[0] in 核.引号别名
+        if 基 == "'":
+            return 3 if 中文 else 1
+        return 4 if 中文 else 2
+
+    def _染规则(self, 文本, 在串里, 在注释里):
+        for 模式, 格式 in self.规则:
+            for m in re.finditer(模式, 文本):
+                起 = m.start()
+                if 在串里(起) or 在注释里(起):
+                    continue
+                self.setFormat(起, m.end() - 起, 格式)
+
+    def _记块状态(self, 文本, 串状态, 在串里, 在注释里, 异常续):
+        异常深 = self._异常括号后续状态(文本, 在串里, 在注释里, 异常续)
+        if 串状态:
+            状态 = 串状态
+        elif 异常深 > 0:
+            状态 = 5
+        else:
+            状态 = 0
+        self.setCurrentBlockState(状态)
+
     def highlightBlock(self, 文本):
         if not self.开 or getattr(self, "挂起", False):
-            # 关闭或挂起时也要把块状态归零，否则下次恢复会读到陈旧状态，
-            # 把一整块凭空当成三引号串的续行。
             self.setCurrentBlockState(0)
             return
         核 = self.主窗.内核
-        # 块状态：0 = 正常，1 = 在 ''' 里，2 = 在 """ 里，
-        # 3 = 在中文单引号三引号（‘‘‘）里，4 = 在中文双引号三引号（“““）里。
-        # 中文三引号不能和 ASCII 合并成同一状态：续行要让扫描器知道
-        # 开引号是中文（反斜杠按字面处理、收尾三连按连续引号尾部对齐）。
         上态 = self.previousBlockState()
-        起始引号 = None
+        起始引号 = self._续引号(上态)
         异常续 = (上态 == 5)
-        if 上态 == 1:
-            起始引号 = "'''"
-        elif 上态 == 2:
-            起始引号 = '"""'
-        elif 上态 == 3:
-            起始引号 = "‘‘‘"
-        elif 上态 == 4:
-            起始引号 = "“““"
-
         串区, 注释起, 未闭合 = 核.扫描行(文本, 起始引号)
-        串状态 = 0
-        if 未闭合 and len(未闭合) == 3:
-            基 = 核.规范化单字(未闭合[0])
-            中文 = 未闭合[0] in 核.引号别名
-            if 基 == "'":
-                串状态 = 3 if 中文 else 1
-            else:
-                串状态 = 4 if 中文 else 2
+        串状态 = self._引号串状态(未闭合)
         if 注释起 is not None and 注释起 < 0:
             注释起 = None
 
@@ -342,32 +363,14 @@ class 高亮器(QSyntaxHighlighter):
         def 在注释里(位置):
             return 注释起 is not None and 位置 >= 注释起
 
-        for 模式, 格式 in self.规则:
-            for m in re.finditer(模式, 文本):
-                起 = m.start()
-                # 字符串和注释里的内容不属于代码，任何规则都不该染上去。
-                # 注释这一条以前漏了：核核 核说(1) 核若 123 里的
-                # 「核说」「核若」「123」会被染成内置色/关键字色/数字色，
-                # 一条注释看起来花花绿绿像代码 —— 和字符串那条是同一个毛病。
-                if 在串里(起) or 在注释里(起):
-                    continue
-                self.setFormat(起, m.end() - 起, 格式)
+        self._染规则(文本, 在串里, 在注释里)
         self._标定义名(文本, 在串里, 在注释里)
-        # 异常名单独扫一遍（不走正则）—— 口径必须与翻译器对齐，见 _标异常名。
         self._标异常名(文本, 在串里, 在注释里)
         if 异常续:
             self._标异常续行(文本, 在串里, 在注释里)
-        # 注释与字符串最后染：它们是最高优先级，任何规则都不该盖到头上。
         self._标注释(文本, self.注释格式, 注释起 if 注释起 is not None else -1)
         for 起, 止 in 串区:
             self.setFormat(起, 止 - 起, self.字符串格式)
+        self._记块状态(文本, 串状态, 在串里, 在注释里, 异常续)
 
-        # 块状态：字符串状态优先；否则记住是否还在跨行异常元组括号里。
-        异常深 = self._异常括号后续状态(文本, 在串里, 在注释里, 异常续)
-        if 串状态:
-            self.setCurrentBlockState(串状态)
-        elif 异常深 > 0:
-            self.setCurrentBlockState(5)
-        else:
-            self.setCurrentBlockState(0)
 

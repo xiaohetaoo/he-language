@@ -35,57 +35,48 @@ class 界面助手:
             pass
 
 
-    def _还原窗口尺寸(self):
-        """按上次保存的尺寸和位置还原；越界或异常就回默认值。
+    def _解析窗口尺寸(self, 尺寸):
+        if not isinstance(尺寸, str) or "x" not in 尺寸:
+            return None, None
+        try:
+            部分 = 尺寸.split("x")
+            return int(部分[0]), int(部分[1])
+        except (ValueError, IndexError):
+            return None, None
 
-        `窗口尺寸` / `窗口位置` 必须先是字符串再谈内容（P1-7）：
-        以前直接 `"x" in 尺寸`，配置里若写成数字，`in` 会抛
-        `TypeError: argument of type 'int' is not iterable` ——
-        窗口还没建完程序就退了。配置.py 已经挡过一层，这里再挡一次。
-        """
-        尺寸 = self.配置.get("窗口尺寸", "")
-        if not isinstance(尺寸, str):
-            尺寸 = ""
-        宽 = 高 = None
-        if "x" in 尺寸:
-            try:
-                部分 = 尺寸.split("x")
-                宽, 高 = int(部分[0]), int(部分[1])
-            except (ValueError, IndexError):
-                宽 = 高 = None
-        应用 = QApplication.instance()
-        屏 = 应用.primaryScreen().availableGeometry() if 应用 else None
+    def _夹窗口尺寸(self, 宽, 高, 屏):
         if 宽 is None or 宽 < 900 or 高 < 600:
             宽, 高 = 1400, 880
-        if 屏 is not None:
-            宽 = max(min(宽, 屏.width() - 60), 900)
-            高 = max(min(高, 屏.height() - 60), 620)
-            # 下限不能反过来把窗口撑得比屏幕还大：小屏（1024x600 上网本、
-            # 或缩放 150% 后的 1280x720）上 900/620 这两个下限会顶穿可用区，
-            # 窗口底边（状态栏、运行窗输入行）落到屏幕外，点都点不到。
-            宽 = min(宽, 屏.width())
-            高 = min(高, 屏.height())
-        self.resize(宽, 高)
+        if 屏 is None:
+            return 宽, 高
+        宽 = max(min(宽, 屏.width() - 60), 900)
+        高 = max(min(高, 屏.height() - 60), 620)
+        return min(宽, 屏.width()), min(高, 屏.height())
 
-        位置 = self.配置.get("窗口位置", "")
-        if not isinstance(位置, str):
-            位置 = ""
-        if "," in 位置:
-            try:
-                x, y = (int(v) for v in 位置.split(","))
-                # 要看**所有**显示器，不能只看主屏：副屏在主屏左边/上边时
-                # 坐标是负数，主屏 contains 必然为假 —— 用户上次把窗口
-                # 放在副屏，这次启动就被拽回主屏，位置记忆等于没有。
-                可见 = False
-                if 应用 is not None:
-                    for 屏 in 应用.screens():
-                        if 屏.availableGeometry().contains(x + 50, y + 30):
-                            可见 = True
-                            break
-                if 可见:
-                    self.move(x, y)
-            except (ValueError, IndexError):
-                pass
+    def _还原窗口位置(self, 位置, 应用):
+        if not isinstance(位置, str) or "," not in 位置:
+            return
+        try:
+            x, y = (int(v) for v in 位置.split(","))
+        except (ValueError, IndexError):
+            return
+        if 应用 is None:
+            return
+        for 屏 in 应用.screens():
+            if 屏.availableGeometry().contains(x + 50, y + 30):
+                self.move(x, y)
+                return
+
+    def _还原窗口尺寸(self):
+        """按上次保存的尺寸和位置还原；越界或异常就回默认值。"""
+        尺寸 = self.配置.get("窗口尺寸", "")
+        宽, 高 = self._解析窗口尺寸(尺寸)
+        应用 = QApplication.instance()
+        屏 = 应用.primaryScreen().availableGeometry() if 应用 else None
+        宽, 高 = self._夹窗口尺寸(宽, 高, 屏)
+        self.resize(宽, 高)
+        self._还原窗口位置(self.配置.get("窗口位置", ""), 应用)
+
 
 
     def _建界面(self):

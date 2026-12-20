@@ -93,16 +93,60 @@ class 补全助手:
             return False
 
 
-    def 显示补全(self, 强制=False):
-        """按光标前的前缀刷新候选列表；没有候选就收起。
+    def _取补全定义(self):
+        定义 = getattr(self, "_符号缓存", None)
+        版本 = getattr(self, "_内容版本", 0)
+        if getattr(self, "_符号缓存版本", -1) == 版本 and 定义 is not None:
+            return 定义
+        try:
+            return self.符号名们()
+        except 可恢复异常 as e:  # noqa: BLE001
+            try:
+                import 错误记录
+                错误记录.记录("编辑器符号补全", e)
+            except 可恢复异常:  # noqa: BLE001
+                pass
+            return None
 
-        `强制=True`（Ctrl+Space）时前缀为空也列出词表前几十个，
-        并且不受「在字符串/注释里不弹」的限制。自动弹出开关关闭时，
-        手动强制呼出仍然可用（设置项文案就是「输入时弹出…Ctrl+Space 手动呼出」）。
-        """
-        # 手动呼出（或别的路径直接调进来）时，之前排队的自动刷新已经过时：
-        # 不取消的话，它 180ms 后会在新光标位置重新判定，例如空前缀的手动
-        # 弹层会被那次非强制刷新当成「无前缀」立刻收掉。
+    def _摆补全列表(self, 候选, 前缀, 游):
+        列表 = self._建补全层()
+        列表.clear()
+        列表.addItems(候选)
+        列表.ensurePolished()
+        度量 = 列表.fontMetrics()
+        行高 = max(22, 度量.height() + 8)
+        for 序 in range(列表.count()):
+            列表.item(序).setSizeHint(QSize(0, 行高))
+        列表.setCurrentRow(0)
+        self._补全前缀 = 前缀
+        self._补全起点 = 游.position() - self._UTF16宽(前缀)
+        宽 = 0
+        for 词 in 候选[:20]:
+            宽 = max(宽, 度量.horizontalAdvance(词) + sum(
+                1 for 字 in 词 if ord(字) > 127
+            ) * 度量.horizontalAdvance(" "))
+        视 = self.viewport().rect()
+        滚动余量 = 14 if len(候选) > 8 else 0
+        宽 = max(140, min(360, 宽 + 32 + 滚动余量))
+        高 = min(8, len(候选)) * 行高 + 10
+        if 视.width() > 0:
+            宽 = min(宽, max(60, 视.width() - 2))
+        if 视.height() > 0:
+            高 = min(高, max(22, 视.height() - 2))
+        列表.setFixedWidth(宽)
+        列表.setFixedHeight(高)
+        基 = self.cursorRect()
+        x = max(0, min(基.left(), max(0, 视.width() - 宽)))
+        y = 基.bottom() + 2
+        if y + 高 > 视.height():
+            y = 基.top() - 高 - 2
+        y = max(0, min(y, max(0, 视.height() - 高)))
+        列表.move(x, y)
+        列表.show()
+        列表.raise_()
+
+    def 显示补全(self, 强制=False):
+        """按光标前的前缀刷新候选列表；没有候选就收起。"""
         定时 = getattr(self, "_补全定时器", None)
         if 定时 is not None:
             定时.stop()
@@ -124,18 +168,7 @@ class 补全助手:
         if not 前缀 and not 强制:
             self.隐藏补全()
             return
-        定义 = getattr(self, "_符号缓存", None)
-        版本 = getattr(self, "_内容版本", 0)
-        if getattr(self, "_符号缓存版本", -1) != 版本 or 定义 is None:
-            try:
-                定义 = self.符号名们()
-            except 可恢复异常 as e:  # noqa: BLE001 - 缓存计算出错时回退旧路径，不能拖垮补全
-                try:
-                    import 错误记录
-                    错误记录.记录("编辑器符号补全", e)
-                except 可恢复异常:  # noqa: BLE001
-                    pass
-                定义 = None
+        定义 = self._取补全定义()
         if 定义 is not None:
             候选 = 补全.候选("", 前缀, getattr(self.主窗, "内核", None), 定义=定义)
         else:
@@ -143,47 +176,8 @@ class 补全助手:
         if not 候选:
             self.隐藏补全()
             return
-        列表 = self._建补全层()
-        列表.clear()
-        列表.addItems(候选)
-        # 用列表自己的字体度量和显式行高：高分屏下列表默认项高会被样式撑到
-        # 30+ px，按编辑器单行高度算出来的弹层只能露出 4–5 项并出现滚动条。
-        列表.ensurePolished()
-        度量 = 列表.fontMetrics()
-        行高 = max(22, 度量.height() + 8)
-        for 序 in range(列表.count()):
-            列表.item(序).setSizeHint(QSize(0, 行高))
-        列表.setCurrentRow(0)
-        self._补全前缀 = 前缀
-        self._补全起点 = 游.position() - self._UTF16宽(前缀)
-        # 宽度按最长候选估算（中文按一个汉字 ≈ 2 个拉丁字符宽），夹在 140–360
-        宽 = 0
-        for 词 in 候选[:20]:
-            宽 = max(宽, 度量.horizontalAdvance(词) + sum(
-                1 for 字 in 词 if ord(字) > 127
-            ) * 度量.horizontalAdvance(" "))
-        视 = self.viewport().rect()
-        # 超过 8 项还要给右侧滚动条留位置，不然最长的词会被滚动条压住
-        滚动余量 = 14 if len(候选) > 8 else 0
-        宽 = max(140, min(360, 宽 + 32 + 滚动余量))
-        高 = min(8, len(候选)) * 行高 + 10
-        if 视.width() > 0:
-            宽 = min(宽, max(60, 视.width() - 2))
-        if 视.height() > 0:
-            高 = min(高, max(22, 视.height() - 2))
-        列表.setFixedWidth(宽)
-        列表.setFixedHeight(高)
-        # 子控件坐标就是 viewport 坐标；下方放不下时翻到光标上方，
-        # 再夹进视口范围，免得弹层被裁掉或盖出编辑区。
-        基 = self.cursorRect()
-        x = max(0, min(基.left(), max(0, 视.width() - 宽)))
-        y = 基.bottom() + 2
-        if y + 高 > 视.height():
-            y = 基.top() - 高 - 2
-        y = max(0, min(y, max(0, 视.height() - 高)))
-        列表.move(x, y)
-        列表.show()
-        列表.raise_()
+        self._摆补全列表(候选, 前缀, 游)
+
 
 
     def 接受补全(self, 词=None):

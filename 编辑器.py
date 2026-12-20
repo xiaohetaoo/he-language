@@ -726,113 +726,104 @@ class 编辑器(QPlainTextEdit):
         游.insertText(" " * 补)
         self.setTextCursor(游)
 
-    def keyPressEvent(self, 事件: QKeyEvent):
-        键 = 事件.key()
-        文本 = 事件.text()
-
-        # 补全列表开着时先让补全处理上下选/回车/Tab/Esc（列表是编辑器
-        # 视口内的子控件，键盘事件本就走这里；事件过滤器只作兜底）
-        if self._补全_处理按键(事件):
-            事件.accept()
-            return
-        # Ctrl+Space 手动弹出补全：前缀为空也能列（词表前 40 个）
-        if 键 == Qt.Key_Space and (
-            int(事件.modifiers().value) & int(Qt.ControlModifier.value)
-        ):
-            self.显示补全(强制=True)
-            事件.accept()
-            return
-
+    def _处理导航键(self, 事件, 键):
         if 键 in (Qt.Key_Return, Qt.Key_Enter):
             self.隐藏补全()
             self._自动缩进(事件)
-            return
+            return True
         if 键 == Qt.Key_Tab:
-            # 有选区 → 整块缩进（原来的行为）；行首 → 整行缩进；
-            # 行中且无选区 → 只在光标处补空格。
             self.隐藏补全()
             游 = self.textCursor()
             if 游.hasSelection() or 游.positionInBlock() == 0:
                 self._缩进选中行(1)
             else:
                 self._插入行中缩进()
-            return
+            return True
         if 键 == Qt.Key_Backtab:
             self.隐藏补全()
             self._缩进选中行(-1)
-            return
-        # 自动配对括号与引号。
-        # 中文输入法正在组字时一律让路：IME 用 ' 和 " 触发中文标点，
-        # 若这里抢先生成一对英文引号并 return，输入法就收不到这次按键，
-        # 用户会觉得「标点被吞了、打不出来」。
-        组字中 = self._输入法组字中()
-        # 在字符串 / 注释里不做**插入配对**：插进去的那一半只是多出来的字符，
-        # 还会把本来正确的引号结构改成三引号串（P1-12）。
-        #
-        # 注意只禁「插入」，不禁「跳过已有的右半边」—— 后者只是移光标、
-        # 不产生任何字符，禁掉的话正常打 `核说("你好")` 收尾时会多插一个引号。
-        在串里 = (not 组字中) and self._在串或注释里()
-        # 「右邻已经是配对的另一半」时直接跳过，不再插一对。
-        #
-        # 这一步必须排在自动配对**之前**，而且对引号同样适用。
-        # 以前引号不在这里处理：引号既是配对表的键又是值，
-        # 所以按 '"' 时先命中上面的自动配对分支、插出一对 ""，
-        # 用户再按 '"' 收尾时又插一对 —— 打 核说("中文") 出来是
-        # 核说("中文")"")，凭空多三个字符。
-        if 文本 and 文本 in self.配对表 and not 组字中 and self._无配对外修饰(事件):
-            游 = self.textCursor()
-            if not 游.hasSelection():
-                行文 = 游.block().text()
-                位 = self._码点列(行文, 游.positionInBlock())
-                if 行文[位:位 + 1] == self.配对表[文本]:
-                    # 右边就是配对的那一半 —— 光标移过去即可
-                    self.隐藏补全()
-                    游.movePosition(QTextCursor.Right)
-                    self.setTextCursor(游)
-                    return
-        # 输入右括号时，若紧邻的正是它，直接跳过（不重复插入）
-        if 文本 and 文本 in self.配对表.values() and not 组字中 and self._无配对外修饰(事件):
-            游 = self.textCursor()
-            if not 游.hasSelection():
-                行文 = 游.block().text()
-                位 = self._码点列(行文, 游.positionInBlock())
-                if 行文[位:位 + 1] == 文本:
-                    self.隐藏补全()
-                    游.movePosition(QTextCursor.Right)
-                    self.setTextCursor(游)
-                    return
-        if 文本 in self.配对表 and self._无配对外修饰(事件) and not 组字中 and not 在串里:
+            return True
+        return False
+
+    def _配对跳过后移(self, 事件, 文本, 组字中):
+        if (not 文本 or 组字中 or not self._无配对外修饰(事件)
+                or not (文本 in self.配对表 or 文本 in self.配对表.values())):
+            return False
+        游 = self.textCursor()
+        if 游.hasSelection():
+            return False
+        行文 = 游.block().text()
+        位 = self._码点列(行文, 游.positionInBlock())
+        邻字 = 行文[位:位 + 1]
+        命中 = (文本 in self.配对表 and 邻字 == self.配对表[文本]) or (
+            文本 in self.配对表.values() and 邻字 == 文本
+        )
+        if not 命中:
+            return False
+        self.隐藏补全()
+        游.movePosition(QTextCursor.Right)
+        self.setTextCursor(游)
+        return True
+
+    def _尝试自动配对(self, 事件, 文本, 组字中, 在串里):
+        if (文本 in self.配对表 and not 组字中 and not 在串里
+                and self._无配对外修饰(事件)):
             self.隐藏补全()
             self._自动配对(文本, self.配对表[文本])
-            return
+            return True
         if 组字中 and 文本 in self.配对表:
-            # 组字期间这类按键交给输入法决定（它会把 ' 变成 ’ 之类），
-            # 自己不能再插一个字符，否则上屏后多出个引号。
+            事件.accept()
+            return True
+        return False
+
+    def _尝试退格删对(self, 键):
+        if 键 != Qt.Key_Backspace or self._在串或注释里():
+            return False
+        游 = self.textCursor()
+        if 游.hasSelection():
+            return False
+        行 = 游.block().text()
+        列 = self._码点列(行, 游.positionInBlock())
+        if not (0 < 列 < len(行)):
+            return False
+        左 = 行[列 - 1]
+        右 = 行[列]
+        if not (self.配对表.get(左) == 右 and self._右字符是自动配对的(游)):
+            return False
+        self.隐藏补全()
+        起 = 游.position() - 1
+        止 = 游.position() + 1
+        删 = QTextCursor(self.document())
+        删.setPosition(起)
+        删.setPosition(止, QTextCursor.KeepAnchor)
+        删.removeSelectedText()
+        return True
+
+    def keyPressEvent(self, 事件: QKeyEvent):
+        键 = 事件.key()
+        文本 = 事件.text()
+        if self._补全_处理按键(事件):
             事件.accept()
             return
-        # 按退格删除成对符号时，把另一半也删掉 —— 但**只限编辑器自己插的**
-        # 那一半（P1-12），否则会把用户自己写的两个相邻字符串吃掉一半。
-        if 键 == Qt.Key_Backspace and not self._在串或注释里():
-            游 = self.textCursor()
-            if not 游.hasSelection():
-                行 = 游.block().text()
-                列 = self._码点列(行, 游.positionInBlock())
-                if 列 > 0 and 列 < len(行):
-                    左 = 行[列 - 1]
-                    右 = 行[列]
-                    if self.配对表.get(左) == 右 and self._右字符是自动配对的(游):
-                        # 用文档游标删掉这两个字符，位置从「列-1」到「列+1」
-                        self.隐藏补全()
-                        起 = 游.position() - 1
-                        止 = 游.position() + 1
-                        删 = QTextCursor(self.document())
-                        删.setPosition(起)
-                        删.setPosition(止, QTextCursor.KeepAnchor)
-                        删.removeSelectedText()
-                        return
+        if 键 == Qt.Key_Space and (
+            int(事件.modifiers().value) & int(Qt.ControlModifier.value)
+        ):
+            self.显示补全(强制=True)
+            事件.accept()
+            return
+        if self._处理导航键(事件, 键):
+            return
+        组字中 = self._输入法组字中()
+        在串里 = (not 组字中) and self._在串或注释里()
+        if self._配对跳过后移(事件, 文本, 组字中):
+            return
+        if self._尝试自动配对(事件, 文本, 组字中, 在串里):
+            return
+        if self._尝试退格删对(键):
+            return
         super().keyPressEvent(事件)
-        # 普通字符/退格敲完，按新前缀刷新或收起候选列表
         self._补全_按键后刷新(事件)
+
 
     def wheelEvent(self, 事件):
         """Ctrl+滚轮 缩放字号（编辑器通用操作）。"""
@@ -929,6 +920,8 @@ _挂载编辑方法(编辑器, 补全助手, [
     "设自动补全",
     "隐藏补全",
     "_补全可见",
+    "_取补全定义",
+    "_摆补全列表",
     "显示补全",
     "接受补全",
     "_补全_处理按键",
@@ -1002,6 +995,9 @@ _挂载编辑方法(编辑器, 绘制助手, [
 
 _挂载编辑方法(编辑器, 编辑助手, [
     "_取注释前缀",
+    "_分析注释选区",
+    "_去注释前缀",
+    "_改注释块",
     "切换注释",
     "查找下一个",
     "替换当前",

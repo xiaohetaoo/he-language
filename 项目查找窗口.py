@@ -43,31 +43,55 @@ def _该停(取消):
         return False
 
 
-def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=默认上限,
-             内核=None, 取消=None):
-    """在项目目录的可编辑文本里找 `词`。
-
-    返回 `(命中列表, 跳过列表, 总数, 截断)`：
-      · 命中列表：[(绝对路径, 相对路径, 行号, 行文本)]，按遍历顺序；
-      · 跳过列表：读不了 / 含 NUL 的相对路径（与旧实现同口径）；
-      · 总数：完整匹配条数（超过上限也照常统计）；
-      · 截断：是否因为超过上限而只收集了前 上限 条。
-
-    正则写错时抛 re.error，由界面层显示给用户。
-    `取消` 是可选的零参回调；返回真时抛 `扫描已取消`，让被新查找或
-    已关闭面板淘汰的旧任务尽快让出单线程后台池。
-    """
-    词 = 词 or ""
+def _造匹配器(词, 区分大小写, 正则):
     if 正则:
         旗 = 0 if 区分大小写 else re.IGNORECASE
         模式 = re.compile(词, 旗)
-        找 = lambda 行: 模式.search(行) is not None
-    elif 区分大小写:
-        找 = lambda 行: 词 in 行
-    else:
-        低 = 词.lower()
-        找 = lambda 行: 低 in 行.lower()
+        return lambda 行: 模式.search(行) is not None
+    if 区分大小写:
+        return lambda 行: 词 in 行
+    低 = 词.lower()
+    return lambda 行: 低 in 行.lower()
 
+
+def _可进目录(目录, 名):
+    if 界面核心.是项目隐藏目录(名, 扫描=True):
+        return False
+    return not 界面核心.是链接或目录联接(os.path.join(目录, 名))
+
+
+def _可扫文件(目录, 名):
+    if 界面核心.是隐藏文件(名):
+        return None
+    if not 名.lower().endswith(界面核心.可打开后缀):
+        return None
+    全 = os.path.join(目录, 名)
+    if 界面核心.是链接或目录联接(全):
+        return None
+    return 全
+
+
+def _扫文件行(全, 相对, 内容, 找, 取消, 上限, 基数):
+    命中 = []
+    总数 = 0
+    截了 = False
+    for 号, 行 in enumerate(内容.splitlines(), 1):
+        if 号 % 256 == 0 and _该停(取消):
+            raise 扫描已取消()
+        if 找(行):
+            总数 += 1
+            if 基数 + 总数 <= 上限:
+                命中.append((全, 相对, 号, 行.rstrip()))
+            else:
+                截了 = True
+    return 命中, 总数, 截了
+
+
+def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=默认上限,
+             内核=None, 取消=None):
+    """在项目目录的可编辑文本里找 `词`。"""
+    词 = 词 or ""
+    找 = _造匹配器(词, 区分大小写, 正则)
     内核 = 内核 if 内核 is not None else 核
     命中 = []
     跳过 = []
@@ -76,21 +100,12 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
     for 目录, 子目录, 文件 in os.walk(项目目录):
         if _该停(取消):
             raise 扫描已取消()
-        # 与项目树共用同一份隐藏/构建目录清单；目录联接、符号链接不进
-        子目录[:] = [
-            d for d in 子目录
-            if not 界面核心.是项目隐藏目录(d, 扫描=True)
-            and not 界面核心.是链接或目录联接(os.path.join(目录, d))
-        ]
+        子目录[:] = [d for d in 子目录 if _可进目录(目录, d)]
         for 名 in 文件:
             if _该停(取消):
                 raise 扫描已取消()
-            if 界面核心.是隐藏文件(名):
-                continue
-            if not 名.lower().endswith(界面核心.可打开后缀):
-                continue
-            全 = os.path.join(目录, 名)
-            if 界面核心.是链接或目录联接(全):
+            全 = _可扫文件(目录, 名)
+            if 全 is None:
                 continue
             try:
                 内容 = 内核.读源码(全, 严格=True)
@@ -103,16 +118,12 @@ def 扫描项目(项目目录, 词, 区分大小写=False, 正则=False, 上限=
             if _该停(取消):
                 raise 扫描已取消()
             相对 = os.path.relpath(全, 项目目录)
-            for 号, 行 in enumerate(内容.splitlines(), 1):
-                if 号 % 256 == 0 and _该停(取消):
-                    raise 扫描已取消()
-                if 找(行):
-                    总数 += 1
-                    if 总数 <= 上限:
-                        命中.append((全, 相对, 号, 行.rstrip()))
-                    else:
-                        截了 = True
+            新, 本数, 本截 = _扫文件行(全, 相对, 内容, 找, 取消, 上限, 总数)
+            命中.extend(新)
+            总数 += 本数
+            截了 = 截了 or 本截
     return 命中, 跳过, 总数, 截了
+
 
 
 class 项目查找对话框(QDialog):

@@ -95,11 +95,15 @@ def _汇总(索引, 名们):
     return 统计, 语句率, 分支率, 缺, 未满
 
 
-def 主程序():
+def 主程序(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     文件数据 = _收集覆盖率()
     索引 = {}
+    明细表 = {}
     for 路径, 内容 in 文件数据.items():
-        索引[os.path.basename(路径.replace("\\", "/"))] = 内容.get("summary", {})
+        名 = os.path.basename(路径.replace("\\", "/"))
+        索引[名] = 内容.get("summary", {})
+        明细表[名] = 内容
 
     纯名 = list(质量配置.纯逻辑模块)
     核心名 = [名 for 名 in 文件清单.核心代码
@@ -115,6 +119,20 @@ def 主程序():
     print("整体有效代码（%d 个）：语句 %.1f%%（%d/%d）"
           % (len(核心名), 总语句, 总统计["covered_lines"],
              总统计["num_statements"]))
+
+    if "--明细" in argv:
+        print("\n== 覆盖率明细（未覆盖行号；分支缺口只列行号）==")
+        for 名 in 纯名 + [n for n in 核心名 if n not in 纯名]:
+            内容 = 明细表.get(名)
+            if not 内容:
+                print("  %-24s 无数据" % 名)
+                continue
+            摘要 = 内容.get("summary", {})
+            缺行 = 内容.get("missing_lines", [])
+            print("  %-24s 语句 %5.1f%%  分支 %5.1f%%  缺行 %d %s"
+                  % (名, 摘要.get("percent_covered", 0.0),
+                     摘要.get("percent_covered_branches", 0.0),
+                     len(缺行), 缺行[:80]))
 
     问题 = []
     if 纯缺:

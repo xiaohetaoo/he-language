@@ -101,114 +101,122 @@ class 转译器:
         self.扫描(s)
         return "".join(self.输出)
 
+    def _扫空白与注释(self, s, i, n):
+        c = s[i]
+        if c == "\n":
+            self.写("\n")
+            self.前进("\n")
+            self.上一个是点 = False
+            return i + 1
+        if c == "\\" and i + 1 < n and s[i + 1] == "\n":
+            self.写("\\\n")
+            self.前进("\\\n")
+            return i + 2
+        if c in " \t\r":
+            self.写(c)
+            self.前进(c)
+            return i + 1
+        if c == "#":
+            j = s.find("\n", i)
+            j = n if j < 0 else j
+            self.写(s[i:j])
+            self.前进(s[i:j])
+            return j
+        if s.startswith("核核", i) and 是核核注释(s, i):
+            j = s.find("\n", i)
+            j = n if j < 0 else j
+            内容 = s[i + 2:j]
+            if not 内容:
+                self.写("#")
+            elif 内容[:1].isspace():
+                self.写("# " + 内容.lstrip())
+            else:
+                self.写("#" + 内容)
+            self.前进(s[i:j])
+            return j
+        return None
+
+    def _扫标识符(self, s, i, n):
+        c = s[i]
+        if not (c.isidentifier() or c == "_"):
+            return None
+        j = i
+        buf = []
+        while j < n:
+            cj = s[j]
+            if cj == "_" or cj.isalnum() or cj.isidentifier():
+                buf.append(cj)
+                j += 1
+            else:
+                break
+        if not buf:
+            self.写(c)
+            self.前进(c)
+            return i + 1
+        名字 = "".join(buf)
+        是参数 = (
+            bool(self.括号)
+            and 词左界(s, i)
+            and self._前一个有效字符(s, i) in "(,"
+            and self._后面是等号(s, j)
+        )
+        译 = self.翻译标识符(名字, self.行, self.列, 是参数, s, i, j)
+        self.写(译)
+        self.前进(s[i:j])
+        self.上一个是点 = False
+        return j
+
+    def _扫数字(self, s, i, n):
+        c = s[i]
+        if not (c.isdigit() or (
+            c == "." and not self.上一个是点 and i + 1 < n
+            and s[i + 1].isdigit()
+        )):
+            return None
+        m = _数字.match(s, i)
+        if not m:
+            return None
+        self.写(m.group(0))
+        self.前进(m.group(0))
+        self.上一个是点 = False
+        return m.end()
+
     def 扫描(self, s):
         i, n = 0, len(s)
         while i < n:
             c = s[i]
-
-            if c == "\n":
-                self.写("\n")
-                self.前进("\n")
-                self.上一个是点 = False
-                i += 1
+            i2 = self._扫空白与注释(s, i, n)
+            if i2 is not None:
+                i = i2
                 continue
-
-            if c == "\\" and i + 1 < n and s[i + 1] == "\n":
-                self.写("\\\n")
-                self.前进("\\\n")
-                i += 2
-                continue
-
-            if c in " \t\r":
-                self.写(c)
-                self.前进(c)
-                i += 1
-                continue
-
-            if c == "#":
-                j = s.find("\n", i)
-                j = n if j < 0 else j
-                self.写(s[i:j])
-                self.前进(s[i:j])
-                i = j
-                continue
-
-            if s.startswith("核核", i) and 是核核注释(s, i):
-                j = s.find("\n", i)
-                j = n if j < 0 else j
-                内容 = s[i + 2:j]
-                if not 内容:
-                    self.写("#")
-                elif 内容[:1].isspace():
-                    self.写("# " + 内容.lstrip())
-                else:
-                    self.写("#" + 内容)
-                self.前进(s[i:j])
-                i = j
-                continue
-
             if c == '"' or c == "'" or c in "核rRbBuUfF":
                 if self.尝试字符串(s, i):
                     i = self._新位置
                     continue
-
-            if c.isidentifier() or c == "_":
-                j = i
-                buf = []
-                while j < n:
-                    cj = s[j]
-                    if cj == "_" or cj.isalnum() or cj.isidentifier():
-                        buf.append(cj)
-                        j += 1
-                    else:
-                        break
-                if not buf:
-                    self.写(c)
-                    self.前进(c)
-                    i += 1
-                    continue
-                名字 = "".join(buf)
-                是参数 = (
-                    bool(self.括号)
-                    and 词左界(s, i)
-                    and self._前一个有效字符(s, i) in "(,"
-                    and self._后面是等号(s, j)
-                )
-                译 = self.翻译标识符(名字, self.行, self.列, 是参数, s, i, j)
-                self.写(译)
-                self.前进(s[i:j])
-                self.上一个是点 = False
-                i = j
+            i2 = self._扫标识符(s, i, n)
+            if i2 is not None:
+                i = i2
                 continue
-
-            if c.isdigit() or (
-                c == "." and not self.上一个是点 and i + 1 < n and s[i + 1].isdigit()
-            ):
-                m = _数字.match(s, i)
-                if m:
-                    self.写(m.group(0))
-                    self.前进(m.group(0))
-                    i = m.end()
-                    self.上一个是点 = False
-                    continue
-
+            i2 = self._扫数字(s, i, n)
+            if i2 is not None:
+                i = i2
+                continue
             if c == ".":
                 self.写(".")
                 self.前进(".")
                 self.上一个是点 = True
                 i += 1
                 continue
-
             if c in "([{":
                 self.括号.append(c)
             elif c in ")]}":
                 if self.括号:
                     self.括号.pop()
-
             self.写(c)
             self.前进(c)
             self.上一个是点 = False
             i += 1
+
 
     # —— 上下文小工具 ——
 
@@ -643,165 +651,71 @@ class 转译器:
 
     # —— 标识符 ——
 
-    def 翻译标识符(self, 名字, 行, 列, 是参数, s, i, j):
-        # 参数名是**绑定**：`核定义 取值(核正弦):` 定义的名字就是 核正弦。
-        # 定义侧与调用侧（`取值(核正弦=5)` 的关键字实参）必须用同一个名字，
-        # 否则定义译成 sin、调用还是 核正弦=，Python 直接报
-        # "got an unexpected keyword argument"。扫绑定名 已经把参数名收进
-        # 绑定集（见 扫绑定名 对 核定义/核类 的处理），这里靠那个集合兜住；
-        # 但「是参数」路径在其之前，得先把这层豁免挡住。
-        # 参数名**不译**（P1-2 补）。
-        #
-        # 以前这里是「参数名在绑定集里就保留中文」——
-        # 靠**全文件**绑定集保证定义侧与引用侧口径一致。
-        # 有了作用域栈之后改成「本作用域链上有绑定就保留中文」，
-        # 但定义侧这条（走 参数表 → sin）和函数体那条（保留中文）
-        # 就对不上了：
-        #
-        #     核定义 取值(核正弦):   →  def 取值(sin)
-        #         核返回 核正弦 * 2  →  return 核正弦 * 2     ← 对不上
-        #
-        # Python 报 unexpected keyword argument。
-        #
-        # 修法：参数名**一律不译**。参数名是用户自己起的，
-        # 译不译该由用户决定；而且以前核语言的行为就是保留中文
-        # （参数名进了全文件绑定集，两边都中文）。
-        if 是参数 and 名字 in 库成员表 and (
-            名字 in self.绑定名
-            or self._函数参数名(s, i, j)
-        ):
-            return 名字
+    def _参数名应保留(self, 名字, 是参数, s, i, j):
+        return (是参数 and 名字 in 库成员表
+                and (名字 in self.绑定名 or self._函数参数名(s, i, j)))
 
-        # import 行里的名字必须译成英文，**不受**「文件里绑过它」影响 ——
-        # `核从 核数学库 核导入 核正弦` 若因为后面有 `核正弦 = 5` 就译成
-        # `from math import 核正弦`，import 语句本身就坏了（直接 ImportError）。
-        # 这个不对称是有意的：import 行有自己的语法，不该被用户变量影响；
-        # 裸名引用那边仍然按变量算（见下面的绑定名判断）。
-        if not self.上一个是点 and self._在导入位置(s, i):
-            if 名字 in 模块表:
-                return 模块表[名字]
-            if 名字 in 库成员表:
-                return 库成员表[名字]
-            # **PyPI 中文名**（`核导入 核数值库` → `import numpy`）。
-            #
-            # 只在 import 位置上生效 —— 因为这张表映射的是**模块**，
-            # 模块里的成员仍写英文（`核数值库.array([1,2])`）。
-            #
-            # 放在 模块表/库成员表 之后：那两张表里的名字有更老的约定，
-            # 不该被这张新表抢走。
-            英文 = _pypi英文(名字)
-            if 英文:
-                return 英文
-
-        # 被绑过的名字一律不当作模块名 / 库成员名。
-        # 「数学库」「随机库」是常见中文词，教学场景里当变量名的概率很高；
-        # 0.1.9 时这里没有判断，`数学库 = 5` 被译成 `math = 5`，标准库被顶掉。
-        # 0.2.0 只补了「这一处是不是赋值左边」，于是同名引用处照译：
-        #     `核正弦 = 5` / `核说(核正弦)` -> `核正弦 = 5` / `print(sin)`
-        # 报 NameError 'sin'，而线索还让人去写 `核导入 核数学库` ——
-        # 照做也没用，`import math` 并不会绑定 `sin`。
-        # 现在看的是**全文件**的绑定名集合（扫绑定名 预先算好），
-        # 所以同一个名字一旦被绑过，处处都按普通变量算。
-        # `_在赋值左边` 留作兜底：预扫描万一漏了哪种写法，这一处也不会译错。
-        # 关键词与异常表不在此列：它们本来就禁止当变量名，行为保持不变。
-        #
-        # **但点号后面的属性段不算**（P1-2）：`核数学库.核正弦` 里那个
-        # `核正弦` 是 math 的属性，不可能是本文件的变量 —— 哪怕函数参数、
-        # 类方法或类体变量也叫这个名字。绑定集是全文件集合，没有作用域信息，
-        # 拿它去拦属性段就是让一个局部名字污染整个模块：
-        #     `核定义 取(核正弦): 核返回 核正弦`
-        #     `核说(核数学库.核正弦(0))`   →  print(math.核正弦(0))  AttributeError
-        # 绑定名只保护**裸名**；属性段一律按 模块表/库成员表 正常翻译。
-        if (名字 in 模块表 or 名字 in 库成员表) and (
-            not self.上一个是点
-            and (self._是本作用域的绑定(名字, 行) or self._在赋值左边(s, i, j))
-        ):
-            return 名字
-
-        # 标准库模块名只在其合法位置翻译：import 行里的模块段，
-        # 或 `核数学库.核正弦` 里点号前那一段。
-        #
-        # `上一个是点` 这个条件是必须的 —— 点号前那一段有两种身份：
-        #
-        #     模块段   核数学库.核正弦     （该译成 math.sin）
-        #     属性段   甲.数学库.核正弦     （甲 的属性，绝不能动）
-        #
-        # 只看「后面跟不跟点」分不出来，于是 `甲.数学库.核正弦(1)` 被译成
-        # `甲.math.sin(1)`；而单独写 `甲.数学库` 又保留原样 —— 同一个写法
-        # 因为后面跟不跟点而行为不同，自相矛盾。
-        # 转译器本来就有 上一个是点 状态能区分这两种身份，接上即可。
-        if (
-            名字 in 模块表
-            and not self.上一个是点
-            and self._在模块位置(s, i, j)
-        ):
+    def _译导入名(self, 名字, s, i):
+        if self.上一个是点 or not self._在导入位置(s, i):
+            return None
+        if 名字 in 模块表:
             return 模块表[名字]
+        if 名字 in 库成员表:
+            return 库成员表[名字]
+        英文 = _pypi英文(名字)
+        return 英文 or None
 
-        # PyPI 中文名的模块段：`核数值库.array(...)` → `numpy.array(...)`
-        #
-        # 必须在「绑定名保护」**之后** —— 用户写了 `核数值库 = 5` 时，
-        # 那个名字是变量，不能译成 numpy。
-        if not self.上一个是点 and self._在模块位置(s, i, j):
-            英文 = _pypi英文(名字)
-            if 英文 and not (名字 in self.绑定名 or self._在赋值左边(s, i, j)):
-                return 英文
+    def _在绑定保护中(self, 名字, 行, s, i, j):
+        return ((名字 in 模块表 or 名字 in 库成员表)
+                and not self.上一个是点
+                and (self._是本作用域的绑定(名字, 行)
+                     or self._在赋值左边(s, i, j)))
 
+    def _译模块段(self, 名字, s, i, j):
         if self.上一个是点:
-            # 用户自己 def/class 出来的名字：定义侧保留中文，属性段也得保留，
-            # 否则 `核定义 核取(self)` + `甲().核取()` 会变成
-            # `def 核取` + `.get()`，运行必炸（见 扫定义名）。
-            # 但点号左边是**模块**时不算：`核数学库.核正弦` 里的 核正弦
-            # 是 math 的成员，哪怕文件里正好有个同名函数也要照译。
-            if 名字 in self.定义名 and not self._点前是模块(s, i):
-                return 名字
-            # **点号左边是本作用域绑定的名字时，右边是「我自己的成员」**，
-            # 不能再当库成员译（P1-2 补）：
-            #     核类 甲:
-            #         核正弦 = 1
-            #         核定义 取(自己):
-            #             核返回 自己.核正弦      ← 之前被译成 自己.sin
-            # 点号左边是模块时不适用（`核数学库.核正弦` 右边是 math 的成员）。
-            if (
-                not self._点前是模块(s, i)
-                and self._点左是绑定(s, i)
-                and self._右边是自己的成员(s, i, 名字)
-            ):
-                return 名字
-            if 名字 in 库成员表:
-                return 库成员表[名字]
-            if 名字 in 方法表:
-                return 方法表[名字]
-            if 名字 in 英文方法 and 名字 not in 已定义英文方法:
-                self.记录(名字, "方法", 行, 列)
-            return 名字
+            return None
+        if 名字 in 模块表 and self._在模块位置(s, i, j):
+            return 模块表[名字]
+        if not self._在模块位置(s, i, j):
+            return None
+        英文 = _pypi英文(名字)
+        if 英文 and not (名字 in self.绑定名 or self._在赋值左边(s, i, j)):
+            return 英文
+        return None
 
-        if 是参数:
-            if 名字 in 参数表:
-                return 参数表[名字]
-            if 名字 in 英文参数 and 名字 not in 已定义英文参数:
-                self.记录(名字, "参数名", 行, 列)
-            return 名字
+    def _点段应保留(self, 名字, s, i):
+        if self._点前是模块(s, i):
+            return False
+        if 名字 in self.定义名:
+            return True
+        return (self._点左是绑定(s, i)
+                and self._右边是自己的成员(s, i, 名字))
 
-        # 异常类名：只在本行前面出现过「核异常」或「核抛出」时才算。
-        # 这样 `核异常 除零错误：` 能转成 `except ZeroDivisionError:`，
-        # 而用户在别处写「除零错误」当变量名时不受影响。
+    def _译属性段(self, 名字, 行, 列, s, i):
+        if self._点段应保留(名字, s, i):
+            return 名字
+        if 名字 in 库成员表:
+            return 库成员表[名字]
+        if 名字 in 方法表:
+            return 方法表[名字]
+        if 名字 in 英文方法 and 名字 not in 已定义英文方法:
+            self.记录(名字, "方法", 行, 列)
+        return 名字
+
+    def _译参数分支(self, 名字, 行, 列):
+        if 名字 in 参数表:
+            return 参数表[名字]
+        if 名字 in 英文参数 and 名字 not in 已定义英文参数:
+            self.记录(名字, "参数名", 行, 列)
+        return 名字
+
+    def _译普通名(self, 名字, 行, 列, s, i, j):
         if 名字 in 异常表 and self._在异常位置(s, i):
             return 异常表[名字]
-
         if 名字 in 关键词表:
             return 关键词表[名字]
         if 名字 in 函数表:
             return 函数表[名字]
-        # **定义侧的参数名不走 库成员表**（P1-2 补）。
-        #
-        # `核定义 取值(核正弦):` 译成 `def 取值(sin)`，
-        # 而函数体里的 `核正弦` 保留中文（作用域栈说它是参数）——
-        # 两边对不上，Python 报 unexpected keyword argument。
-        #
-        # 参数名是**用户自己起的**：`核正弦` 出现在参数位上时，
-        # 它的身份是「这个函数的第 1 个参数」，不是 math.sin。
-        # 保留中文（定义侧 + 函数体 + 调用侧）三处一致 ——
-        # 这也正是以前核语言的行为（参数名进了全文件绑定集）。
         if 名字 in 库成员表 and not (
             self._函数参数名(s, i, j) and self._是定义侧参数(s, i, j)
         ):
@@ -814,6 +728,25 @@ class 转译器:
             self.记录(名字, "内置函数", 行, 列)
             return 名字
         return 名字
+
+    def 翻译标识符(self, 名字, 行, 列, 是参数, s, i, j):
+        if self._参数名应保留(名字, 是参数, s, i, j):
+            return 名字
+        if not self.上一个是点 and self._在导入位置(s, i):
+            导入译 = self._译导入名(名字, s, i)
+            if 导入译 is not None:
+                return 导入译
+        if self._在绑定保护中(名字, 行, s, i, j):
+            return 名字
+        if self.上一个是点:
+            return self._译属性段(名字, 行, 列, s, i)
+        模块译 = self._译模块段(名字, s, i, j)
+        if 模块译 is not None:
+            return 模块译
+        if 是参数:
+            return self._译参数分支(名字, 行, 列)
+        return self._译普通名(名字, 行, 列, s, i, j)
+
 
     # —— 字符串 ——
 

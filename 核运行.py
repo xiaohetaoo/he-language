@@ -349,6 +349,51 @@ def 检查文件(路径):
     return 0
 
 
+def _同文件路径(路径, 输出路径):
+    try:
+        return os.path.exists(输出路径) and os.path.samefile(路径, 输出路径)
+    except OSError:
+        return os.path.normcase(os.path.abspath(路径)) == os.path.normcase(
+            os.path.abspath(输出路径)
+        )
+
+
+def _检查输出路径(路径, 输出路径):
+    if os.path.isdir(输出路径):
+        print(
+            "输出路径是文件夹，不能当文件名用：%s\n"
+            "        请换一个以 .py 结尾的文件名。" % 输出路径,
+            file=sys.stderr,
+        )
+        return 2
+    if 输出路径.endswith((".", " ")):
+        print(
+            "输出文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）：%s"
+            % 输出路径,
+            file=sys.stderr,
+        )
+        return 2
+    if _同文件路径(路径, 输出路径) and "--覆盖" not in (sys.argv[1:] or []):
+        print(
+            "输出路径就是源文件本身：这会把 %s 的源码覆盖成转译后的 Python。\n"
+            "        确实要这么做，请加 --覆盖。" % 路径,
+            file=sys.stderr,
+        )
+        return 2
+    输出目录 = os.path.dirname(os.path.abspath(输出路径))
+    if 输出目录 and not os.path.isdir(输出目录):
+        print("写不出文件：输出目录不存在：%s" % 输出目录, file=sys.stderr)
+        return 2
+    if 输出路径.lower().endswith(".xht") and "--覆盖" not in (sys.argv[1:] or []):
+        print(
+            "输出文件不能以 .xht 结尾：那会把核语言源码变成 Python。\n"
+            "        请换一个 .py 文件名；确实要这么写请加 --覆盖。",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
 def 转译文件(路径, 输出路径=None):
     问题 = 路径问题(路径)
     if 问题:
@@ -371,72 +416,22 @@ def 转译文件(路径, 输出路径=None):
             return 1
     finally:
         报告.保存()
-    if 输出路径:
-        # 目标是文件夹时先拦住：继续走会写一个 `目录.tmp`，再
-        # os.replace 到目录上抛 IsADirectoryError，只得到一句含糊的
-        # 「写不出文件」。这里明确说是文件夹。
-        if os.path.isdir(输出路径):
-            print(
-                "输出路径是文件夹，不能当文件名用：%s\n"
-                "        请换一个以 .py 结尾的文件名。" % 输出路径,
-                file=sys.stderr,
-            )
-            return 2
-        # 尾随的点/空格在 Windows 上会被系统悄悄吃掉：用户拿到的是
-        # 一个名字对不上的文件，临时文件 `foo..tmp` 也可能留下。
-        if 输出路径.endswith((".", " ")):
-            print(
-                "输出文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）：%s"
-                % 输出路径,
-                file=sys.stderr,
-            )
-            return 2
-        # 防呆：输出路径和源文件是同一个 —— 那会把用户的 .xht 源码
-        # 覆盖成转译后的 Python，源码就没了（实测确实会这样）。
-        # 这种时候要求显式加 --覆盖，表示用户真要这么干。
-        同文件 = False
-        try:
-            同文件 = os.path.exists(输出路径) and os.path.samefile(路径, 输出路径)
-        except OSError:
-            同文件 = os.path.normcase(os.path.abspath(路径)) == os.path.normcase(
-                os.path.abspath(输出路径)
-            )
-        if 同文件 and "--覆盖" not in (sys.argv[1:] or []):
-            print(
-                "输出路径就是源文件本身：这会把 %s 的源码覆盖成转译后的 Python。\n"
-                "        确实要这么做，请加 --覆盖。" % 路径,
-                file=sys.stderr,
-            )
-            return 2
-        # `写源码文件` 会自动创建父目录（保存新文件时很有用），但命令行
-        # `-o 错路径/a.py` 更常见的是路径写错；不要悄悄替用户建一棵目录树。
-        输出目录 = os.path.dirname(os.path.abspath(输出路径))
-        if 输出目录 and not os.path.isdir(输出目录):
-            print("写不出文件：输出目录不存在：%s" % 输出目录, file=sys.stderr)
-            return 2
-        # 转译产物固定是 Python 源码，写到 .xht 上会把源文件/另一个核语言
-        # 文件变成 Python；和界面「导出为 Python」同一口径拦掉。
-        # 确实要这么做（例如自己改名）必须显式 --覆盖。
-        if 输出路径.lower().endswith(".xht") and "--覆盖" not in (sys.argv[1:] or []):
-            print(
-                "输出文件不能以 .xht 结尾：那会把核语言源码变成 Python。\n"
-                "        请换一个 .py 文件名；确实要这么写请加 --覆盖。",
-                file=sys.stderr,
-            )
-            return 2
-        # 原子写统一走内核：目标往往就是用户自己的文件，固定 `输出.tmp`
-        # 会截断同名的用户文件；写源码文件用唯一临时名 + 同盘 replace。
-        成功, _实, _换, 错 = 写源码文件(输出路径, 译, "utf-8", "\n")
-        if not 成功:
-            print("写不出文件：%s（%s）" % (输出路径, 错), file=sys.stderr)
-            return 2
-        print("已写出：%s" % 输出路径)
-    else:
+    if not 输出路径:
         准备输出()
         sys.stdout.write(译)
         if not 译.endswith("\n"):
             sys.stdout.write("\n")
+        return 0
+    错误码 = _检查输出路径(路径, 输出路径)
+    if 错误码 is not None:
+        return 错误码
+    成功, _实, _换, 错 = 写源码文件(输出路径, 译, "utf-8", "\n")
+    if not 成功:
+        print("写不出文件：%s（%s）" % (输出路径, 错), file=sys.stderr)
+        return 2
+    print("已写出：%s" % 输出路径)
     return 0
+
 
 
 def 查看报告(路径=None):

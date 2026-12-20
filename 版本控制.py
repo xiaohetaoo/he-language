@@ -204,30 +204,74 @@ def _改名后路径(路径):
     return _去引号(路径)
 
 
-def 状态(目录):
-    """读一次仓库状态。
+def _读分支(目录, 结果):
+    码, 出 = _跑(目录, ["rev-parse", "--abbrev-ref", "HEAD"])
+    if 码 != 0:
+        码2, 出2 = _跑(目录, ["symbolic-ref", "--short", "HEAD"])
+        名 = 出2.strip() if 码2 == 0 and 出2.strip() else ""
+        结果["分支"] = 名 + ("" if 名 else "(无提交)")
+    else:
+        结果["分支"] = 出.strip() or "(未知)"
+    结果["可用"] = True
 
-    返回 dict：
-        可用      bool   —— git 在、目录是仓库、命令跑通了
-        原因      str    —— 不可用时的原因（给人看的一句话）
-        分支      str
-        改动      [(状态码, 路径), …]  状态码是 'M'/'A'/'??' 这类两字符码
-        领先       int    —— 本地比上游多的提交数
-        落后       int    —— 上游比本地多的提交数
-        有上游    bool
-        改动读失败 bool  —— git status 没跑成，改动列表不可信
-    """
+
+def _读仓库前缀(目录):
+    码前, 出前 = _跑(目录, ["rev-parse", "--show-prefix"])
+    if 码前 != 0:
+        return ""
+    前缀 = 出前.strip()
+    if 前缀 and not 前缀.endswith("/"):
+        前缀 += "/"
+    return 前缀
+
+
+def _解析状态行(行, 前缀):
+    码位 = 行[:2]
+    路径 = 行[3:] if len(行) > 3 else ""
+    if "R" in 码位 or "C" in 码位:
+        路径 = _改名后路径(路径)
+    else:
+        路径 = _去引号(路径)
+    if 前缀 and 路径.startswith(前缀):
+        路径 = 路径[len(前缀):]
+        if not 路径:
+            路径 = "."
+    if 路径.endswith("/"):
+        路径 = 路径.rstrip("/") or "."
+    return (码位, 路径)
+
+
+def _读改动状态(目录, 结果):
+    码, 出 = _跑(目录, ["status", "--porcelain"])
+    if 码 != 0:
+        结果["改动读失败"] = True
+        结果["原因"] = "读不到改动列表（git status 返回 %s）" % 码
+        return
+    行们 = [行 for 行 in 出.splitlines() if 行.strip()]
+    前缀 = _读仓库前缀(目录) if 行们 else ""
+    结果["改动"] = [_解析状态行(行, 前缀) for 行 in 行们]
+
+
+def _读上游差距(目录, 结果):
+    码, 出 = _跑(目录, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
+    if 码 != 0:
+        return
+    部分 = 出.split()
+    if len(部分) != 2:
+        return
+    try:
+        结果["落后"] = int(部分[0])
+        结果["领先"] = int(部分[1])
+        结果["有上游"] = True
+    except ValueError:
+        pass
+
+
+def 状态(目录):
+    """读一次仓库状态。"""
     结果 = {
-        "可用": False,
-        "原因": "",
-        "分支": "",
-        "改动": [],
-        "领先": 0,
-        "落后": 0,
-        "有上游": False,
-        # git status 没跑成（超时/被杀/权限）时不能把「空列表」当成
-        # 「工作区干净」—— 面板会显示 0 个改动，用户以为可以放心提交。
-        "改动读失败": False,
+        "可用": False, "原因": "", "分支": "", "改动": [],
+        "领先": 0, "落后": 0, "有上游": False, "改动读失败": False,
     }
     if not os.path.isdir(目录 or ""):
         结果["原因"] = "目录不存在"
@@ -238,79 +282,11 @@ def 状态(目录):
     if not 是仓库(目录):
         结果["原因"] = "这里不是 git 仓库"
         return 结果
-
-    码, 出 = _跑(目录, ["rev-parse", "--abbrev-ref", "HEAD"])
-    if 码 != 0:
-        # `git init` 之后还没 commit 的仓库是个「未出生分支」：
-        # rev-parse HEAD 直接失败。以前这里判死「读不到当前分支」，
-        # 于是刚建好的仓库在版本面板里整块不可用 —— 用户看不到
-        # 新添的未跟踪文件，也没法提交第一版。
-        # 换 symbolic-ref 能读到分支名（main/master），读不到就标「无提交」。
-        码2, 出2 = _跑(目录, ["symbolic-ref", "--short", "HEAD"])
-        结果["分支"] = (出2.strip() if 码2 == 0 and 出2.strip() else "") + (
-            "" if 码2 == 0 and 出2.strip() else "(无提交)"
-        )
-        结果["可用"] = True
-    else:
-        结果["分支"] = 出.strip() or "(未知)"
-        结果["可用"] = True
-
-    # 不用 `-uall`：未跟踪目录一旦很大（node_modules / 构建产物 / 下载目录），
-    # git 会把里面每个文件都展开塞进 status 输出，版本面板一刷新就卡死。
-    # 默认 porcelain 把整个未跟踪目录折叠成一条 `?? 新目录/`；这里去掉末尾
-    # 斜杠作为目录项展示，双击时面板能识别「这是文件夹」而不误报文件不在了。
-    码, 出 = _跑(目录, ["status", "--porcelain"])
-    if 码 == 0:
-        行们 = [行 for 行 in 出.splitlines() if 行.strip()]
-        前缀 = ""
-        if 行们:
-            # `git -C 子目录 status` 输出的路径是**仓库根相对**的
-            # （例如项目在仓库的 `sub/` 下时是 `sub/甲.xht`），直接拼
-            # 项目目录会变成 `sub/sub/甲.xht`，面板双击找不到、diff 也读错。
-            # 取一次 --show-prefix（项目目录在仓库里的相对前缀）剥掉。
-            码前, 出前 = _跑(目录, ["rev-parse", "--show-prefix"])
-            if 码前 == 0:
-                前缀 = 出前.strip()
-                if 前缀 and not 前缀.endswith("/"):
-                    前缀 += "/"
-        改动 = []
-        for 行 in 行们:
-            # porcelain v1：前两列是状态码，第三列起是路径
-            码位 = 行[:2]
-            路径 = 行[3:] if len(行) > 3 else ""
-            # 重命名/复制写成 `"旧名" -> "新名"`（v1 不带 -z 的固定格式）。
-            # 旧实现先剥整串首尾引号再切箭头，遇到带空格的名字会切出
-            # `"新名`（开头多一个引号），面板显示和双击打开都对不上。
-            if "R" in 码位 or "C" in 码位:
-                路径 = _改名后路径(路径)
-            else:
-                路径 = _去引号(路径)
-            if 前缀 and 路径.startswith(前缀):
-                路径 = 路径[len(前缀):]
-                if not 路径:
-                    # 整个项目目录本身在上级仓库里是未跟踪目录时，
-                    # status 给的是 `sub/`；剥完前缀为空，显示成 `.`
-                    路径 = "."
-            if 路径.endswith("/"):
-                路径 = 路径.rstrip("/") or "."
-            改动.append((码位, 路径))
-        结果["改动"] = 改动
-    else:
-        结果["改动读失败"] = True
-        结果["原因"] = "读不到改动列表（git status 返回 %s）" % 码
-
-    # 和上游的差距。没有上游（比如新建分支、没配 remote）就跳过。
-    码, 出 = _跑(目录, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
-    if 码 == 0:
-        部分 = 出.split()
-        if len(部分) == 2:
-            try:
-                结果["落后"] = int(部分[0])
-                结果["领先"] = int(部分[1])
-                结果["有上游"] = True
-            except ValueError:
-                pass
+    _读分支(目录, 结果)
+    _读改动状态(目录, 结果)
+    _读上游差距(目录, 结果)
     return 结果
+
 
 
 #: porcelain v1 的两列含义不同：
@@ -465,69 +441,26 @@ def 取差异(目录, 相对路径):
         说明 = (说明 + " " if 说明 else "") + "内容过长已截断"
     return 文本, 说明
 
-def _未跟踪内容(目录, 相对路径, 上限=None):
-    """未跟踪文件的「新增」式 diff；不是未跟踪则返回 None。
-
-    只在文件能读、且确实是未跟踪时才返回内容。目录、二进制、
-    读不到一律返回 None，交给调用方给普通提示。
-
-    上限 默认取 diff行数上限，运行时读模块变量 —— 不写作默认参数，
-    因为默认参数在函数定义时就求值，会把值焊死在那个时刻。
-    """
-    if 上限 is None:
-        上限 = diff行数上限
+def _仓库内真实路径(目录, 相对路径):
     全 = os.path.join(目录, 相对路径)
     if os.path.islink(全):
         return None
-    # 状态列表理论上只来自 git，但 取差异() 是公开函数，调用方也可能把
-    # 手写的相对路径传进来。先确认最终文件仍在仓库内，并且不是符号链接：
-    # 否则一个 `../密钥.txt` 或仓库内指向仓库外的 link 就会被当成未跟踪
-    # 文件读进 diff，泄露仓库以外的内容。
-    #
-    # 用 realpath 而不是 abspath：abspath 只压平 `..`，不会解析路径中间
-    # 的符号链接/目录联接。仓库里放一个 `链接 -> C:\Windows` 目录时，
-    # `链接/win.ini` 的 abspath 仍在仓库前缀下，打开却读到仓库外。
-    #
-    # islink 必须在 realpath **之前**查：realpath 已经解析掉最后一节
-    # 符号链接，查 realpath 的结果永远是 False（以前这里是一条死检查）。
     根 = os.path.realpath(目录)
     全绝对 = os.path.realpath(全)
     try:
         if os.path.commonpath(
-                [os.path.normcase(根), os.path.normcase(全绝对)]
+            [os.path.normcase(根), os.path.normcase(全绝对)]
         ) != os.path.normcase(根):
             return None
     except ValueError:
         return None
-    全 = 全绝对
-    if not os.path.isfile(全):
+    if not os.path.isfile(全绝对):
         return None
-    码, _出 = _跑(目录, ["ls-files", "--error-unmatch", "--", 相对路径])
-    if 码 == 0:
-        return None  # 已被 git 跟踪，不是未跟踪文件
-    try:
-        with open(全, "rb") as f:
-            # **不能整份 read()**：未跟踪文件里躺着几百 MB 的日志/数据文件
-            # 是很常见的（.gitignore 还没写），全读进内存再 splitlines，
-            # 界面会直接卡死甚至 MemoryError。面板本来只显示前几千行，
-            # 读够这些就行。
-            原 = f.read(_未跟踪读取上限 + 1)
-    except OSError:
-        return None
-    # 二进制文件不往文本框里塞
-    if b"\x00" in 原[:1024]:
-        return None
-    # 编码：先 UTF-8，再试 GB18030（兼容 GBK/GB2312）。
-    # 以前只认 UTF-8，GBK 编码的文件直接判「读不到」→ 面板显示
-    # 「没有可显示的差异」，用户以为文件真的没改动（实测）。
-    # GB18030 是超集，能覆盖绝大多数中文 Windows 下保存的文本。
-    #
-    # 用**增量解码器**：只读了前 2MB 时，末尾很可能切在半个汉字上，
-    # 直接 decode() 会抛 UnicodeDecodeError，两种编码都失败 →
-    # 大文件反而显示「没有差异」。增量解码在 final=False 时把不完整的
-    # 尾字节留在缓冲里，不报错，也不影响前面已经解出来的内容。
-    import codecs
+    return 全绝对
 
+
+def _解码未跟踪文本(原):
+    import codecs
     截了字节 = len(原) > _未跟踪读取上限
     喂 = 原[:_未跟踪读取上限] if 截了字节 else 原
     文本 = None
@@ -540,15 +473,15 @@ def _未跟踪内容(目录, 相对路径, 上限=None):
             continue
     if 文本 is None:
         return None
-    # 单行超长（几 MB 没有换行）时只按行数截根本截不住：splitlines 只有 1 行，
-    # 会把整段 2 MB 文本塞进 QPlainTextEdit 导致面板长时间卡住。
-    # 再按字符数封顶（正常 4000 行远达不到这个量级）。
     单行截断 = len(文本) > _未跟踪显示字符上限
     if 单行截断:
         文本 = 文本[:_未跟踪显示字符上限]
     if 截了字节 and "\n" in 文本:
-        # 丢掉最后那半行，别把截断处显示成一句完整的话
         文本 = 文本[:文本.rfind("\n") + 1]
+    return 文本, 截了字节, 单行截断
+
+
+def _组装未跟踪差异(文本, 相对路径, 上限, 截了字节, 单行截断):
     行集 = 文本.splitlines()
     头 = ["--- /dev/null", "+++ b/%s" % 相对路径, "@@ 新文件 @@"]
     体 = ["+%s" % 行 for 行 in 行集]
@@ -560,3 +493,28 @@ def _未跟踪内容(目录, 相对路径, 上限=None):
     elif 单行截断:
         体.append("… 单行太长，只显示前 %d 个字符" % _未跟踪显示字符上限)
     return "\n".join(头 + 体)
+
+
+def _未跟踪内容(目录, 相对路径, 上限=None):
+    """未跟踪文件的「新增」式 diff；不是未跟踪则返回 None。"""
+    if 上限 is None:
+        上限 = diff行数上限
+    全 = _仓库内真实路径(目录, 相对路径)
+    if 全 is None:
+        return None
+    码, _出 = _跑(目录, ["ls-files", "--error-unmatch", "--", 相对路径])
+    if 码 == 0:
+        return None
+    try:
+        with open(全, "rb") as f:
+            原 = f.read(_未跟踪读取上限 + 1)
+    except OSError:
+        return None
+    if b"\x00" in 原[:1024]:
+        return None
+    解码 = _解码未跟踪文本(原)
+    if 解码 is None:
+        return None
+    文本, 截了字节, 单行截断 = 解码
+    return _组装未跟踪差异(文本, 相对路径, 上限, 截了字节, 单行截断)
+
