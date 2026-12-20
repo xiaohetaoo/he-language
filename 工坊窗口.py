@@ -159,7 +159,7 @@ class 窗口助手:
             )
         候选.append(os.path.join(self.项目目录, self.内核.未定义文件名))
         for 路径 in 候选:
-            if os.path.exists(路径):
+            if os.path.isfile(路径):
                 self.打开(路径)
                 return
         self.状态("还没有未定义记录")
@@ -461,8 +461,12 @@ class 窗口助手:
             self._快速 = 快速打开.快速打开(self)
             # exec() 是模态的，返回后这个对象就该被回收。
             # 以前只 exec 不 deleteLater，每按一次 Ctrl+P 就漏一个 QDialog。
-            self._快速.exec()
-            self._快速.deleteLater()
+            框 = self._快速
+            try:
+                框.exec()
+            finally:
+                if _还活着(框):
+                    框.deleteLater()
         except 可恢复异常 as e:  # noqa: BLE001
             记错误("快速打开", e)
             self.状态("快速打开失败：%s" % e)
@@ -553,8 +557,11 @@ class 窗口助手:
             # 状态栏就冒出一句英文「打不开跳转框：Internal C++ object
             # (跳转对话框) already deleted」—— 明明关得好好的。
             # 模态框只需要 exec 之后这一句 deleteLater。
-            框.exec()
-            框.deleteLater()
+            try:
+                框.exec()
+            finally:
+                if _还活着(框):
+                    框.deleteLater()
         except 可恢复异常 as e:  # noqa: BLE001
             记错误("打开跳转框", e)
             self.状态("打不开跳转框：%s" % e)
@@ -687,8 +694,11 @@ class 窗口助手:
             框 = 设置窗口Qt.设置对话框(self)
             # 同 跳到行：只留 exec 之后这一句回收，别再叠 WA_DeleteOnClose，
             # 否则关掉设置框时状态栏会冒一句英文的「already deleted」。
-            框.exec()
-            框.deleteLater()
+            try:
+                框.exec()
+            finally:
+                if _还活着(框):
+                    框.deleteLater()
         except 可恢复异常 as e:  # noqa: BLE001
             记错误("打开设置窗口", e)
             self.状态("设置窗口打不开：%s" % e)

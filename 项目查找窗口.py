@@ -76,7 +76,7 @@ def _扫文件行(全, 相对, 内容, 找, 取消, 上限, 基数):
     总数 = 0
     截了 = False
     for 号, 行 in enumerate(内容.splitlines(), 1):
-        if 号 % 256 == 0 and _该停(取消):
+        if 号 % 64 == 0 and _该停(取消):
             raise 扫描已取消()
         if 找(行):
             总数 += 1
@@ -156,6 +156,8 @@ class 项目查找对话框(QDialog):
         self.输入框 = QLineEdit()
         self.输入框.setObjectName("输入框")
         self.输入框.setPlaceholderText("在项目中查找…")
+        self.输入框.setAccessibleName("项目查找关键词")
+        self.输入框.setToolTip("输入关键词，回车在项目中查找")
         self.输入框.setClearButtonEnabled(True)
         self.输入框.returnPressed.connect(self.查找)
         顶.addWidget(self.输入框, 1)
@@ -181,12 +183,15 @@ class 项目查找对话框(QDialog):
         self.状态 = QLabel("输入要查找的文字，回车开始查找")
         self.状态.setObjectName("hintText")
         self.状态.setWordWrap(True)
+        self.状态.setAccessibleName("项目查找状态")
         布局.addWidget(self.状态)
 
         self.结果树 = QTreeWidget()
         self.结果树.setHeaderHidden(True)
         self.结果树.setUniformRowHeights(True)
-        self.结果树.itemDoubleClicked.connect(self._双击)
+        self.结果树.setAccessibleName("项目查找结果")
+        self.结果树.setToolTip("上下键选择结果，回车或双击跳到对应行")
+        self.结果树.itemActivated.connect(self._双击)
         布局.addWidget(self.结果树, 1)
 
         self.输入框.setFocus()

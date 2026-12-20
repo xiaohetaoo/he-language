@@ -241,28 +241,39 @@ def _已取消(取消):
         return False
 
 
+_拼音区域已设 = False
+
+
 def 按拼音排(条目们):
     """把 [(中文, 英文), …] 按第一项的拼音排序。
 
     用 locale.strxfrm —— Windows 默认中文区域就是拼音序，不引入
     pypinyin。设不上 locale 就退回码点序，至少不崩。
+
+    首次成功设置后记住结果：排序会被快速打开的后台扫描线程和界面
+    反复调用，每次都 setlocale 既浪费，也会在后台线程里反复改进程级
+    区域设置。
     """
+    global _拼音区域已设
+    if not _拼音区域已设:
+        try:
+            import locale
+            for 名 in ("Chinese", "zh_CN.UTF-8", "zh_CN"):
+                try:
+                    locale.setlocale(locale.LC_COLLATE, 名)
+                    _拼音区域已设 = True
+                    break
+                except locale.Error:
+                    continue
+        except 可恢复异常:  # noqa: BLE001 - locale 不可用不该让界面崩
+            pass
+    if not _拼音区域已设:
+        return sorted(条目们)
     try:
         import locale
-        for 名 in ("Chinese", "zh_CN.UTF-8", "zh_CN"):
-            try:
-                locale.setlocale(locale.LC_COLLATE, 名)
-                键 = locale.strxfrm
-                break
-            except locale.Error:
-                continue
-        else:
-            键 = None
-    except 可恢复异常:  # noqa: BLE001 - locale 不可用不该让界面崩
-        键 = None
-    if 键 is None:
+        return sorted(条目们, key=lambda kv: locale.strxfrm(kv[0]))
+    except 可恢复异常:  # noqa: BLE001 - 排序失败退到码点序
         return sorted(条目们)
-    return sorted(条目们, key=lambda kv: 键(kv[0]))
 
 
 def 收集项目文件(根, 取消=None):

@@ -343,10 +343,11 @@ class 文档助手:
             规范 = self._规范路径(路径)
         except 可恢复异常:  # noqa: BLE001
             规范 = None
-        for d in self.文档集:
-            if d.文件路径 and self._规范路径(d.文件路径) == 规范:
-                目标 = d
-                break
+        if 规范 is not None:
+            for d in self.文档集:
+                if d.文件路径 and self._规范路径(d.文件路径) == 规范:
+                    目标 = d
+                    break
         if 目标 is None:
             try:
                 目标 = self.打开(路径)
@@ -1072,8 +1073,11 @@ class 文档助手:
             )
             self.状态("保存失败：目标文件已在另一个标签打开")
             return False, False
-        同一文件 = bool(编.文件路径) and (
-            self._规范路径(路径) == self._规范路径(编.文件路径)
+        规范目标 = self._规范路径(路径)
+        规范原 = self._规范路径(编.文件路径) if 编.文件路径 else None
+        同一文件 = (
+            规范目标 is not None and 规范原 is not None
+            and 规范目标 == 规范原
         )
         if os.path.exists(路径) and not 同一文件:
             答 = QMessageBox.question(

@@ -92,6 +92,8 @@ class 快速打开(QDialog):
         self.输入框 = QLineEdit()
         self.输入框.setObjectName("输入框")
         self.输入框.setPlaceholderText("输入文件名过滤，回车打开，Esc 关闭")
+        self.输入框.setAccessibleName("快速打开文件名过滤")
+        self.输入框.setToolTip("输入文件名过滤，回车打开，Esc 关闭")
         self.输入框.textChanged.connect(self._安排过滤)
         self.输入框.returnPressed.connect(self._打开选中)
         # 上下键要能直接在输入框里选列表项（PyCharm 的 Search Everywhere
@@ -101,6 +103,8 @@ class 快速打开(QDialog):
         布局.addWidget(self.输入框)
 
         self.列表 = QListWidget()
+        self.列表.setAccessibleName("项目文件列表")
+        self.列表.setToolTip("上下键选择，回车或双击打开")
         # 行高按当前字体量出来，不能写死 22px（P2-18）：
         # 默认字体下行高约 18px，22px 足够紧凑；但把界面字号调到 24/40 时，
         # 固定 22px 会把文件名裁掉一半，列表和其他对话框的字号表现不一致。
@@ -119,6 +123,7 @@ class 快速打开(QDialog):
         # 其余对话框（版本控制、帮助、设置）的说明行统一是 hintText 的 11px。
         # 同一个角色用两套样式，切主题/调字号时这两处就会差一档（UI 一致性）。
         self.提示.setObjectName("hintText")
+        self.提示.setAccessibleName("快速打开提示")
         # 错误提示里可能带完整项目路径/文件名，窄窗口必须允许换行；
         # 同时按纯文本显示，避免路径里的 < > & 被 QLabel 当成富文本标签。
         self.提示.setWordWrap(True)

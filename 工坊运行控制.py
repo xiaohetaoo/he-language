@@ -864,9 +864,12 @@ class 运行控制助手:
             if 现 is None:
                 return None
             try:
-                if self._规范路径(文件) != self._规范路径(现):
-                    return None
+                规范文件 = self._规范路径(文件)
+                规范现 = self._规范路径(现)
             except 可恢复异常:  # noqa: BLE001
+                return None
+            if (规范文件 is None or 规范现 is None
+                    or 规范文件 != 规范现):
                 return None
             return self.当前
         if getattr(self, "_本轮运行路径", None):

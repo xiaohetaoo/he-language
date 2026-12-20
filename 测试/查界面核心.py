@@ -162,6 +162,41 @@ try:
     检(界面核心.收集项目文件(扫描根, _取消事件) == [], "取消事件已置位时立即返回空")
     检(界面核心.收集项目文件(os.path.join(扫描根, "不存在")) == [],
        "根目录不存在返回空，不抛异常")
+
+    print("== 七、按拼音排只设一次 locale，strxfrm 异常退回码点序 ==")
+    import locale as _locale  # noqa: E402
+    原设区域 = _locale.setlocale
+    原转换 = _locale.strxfrm
+    原缓存 = 界面核心._拼音区域已设
+    调用数 = {"n": 0}
+
+    def 计数设区域(_类别, 名):
+        调用数["n"] += 1
+        return 名
+
+    try:
+        _locale.setlocale = 计数设区域
+        界面核心._拼音区域已设 = False
+        第一次 = 界面核心.按拼音排([("乙", "b"), ("甲", "a")])
+        次数 = 调用数["n"]
+        第二次 = 界面核心.按拼音排([("乙", "b"), ("甲", "a")])
+        检(次数 == 1 and 调用数["n"] == 1,
+           "locale 设置成功一次后不再重复调用（次数=%d/%d）"
+           % (次数, 调用数["n"]))
+        检(第一次 == 第二次, "重复排序结果稳定")
+        界面核心._拼音区域已设 = True
+
+        def 坏转换(_文):
+            raise ValueError("模拟 strxfrm 不可用")
+
+        _locale.strxfrm = 坏转换
+        检(界面核心.按拼音排([("乙", "b"), ("甲", "a")])
+           == sorted([("乙", "b"), ("甲", "a")]),
+           "strxfrm 异常时退回码点序")
+    finally:
+        _locale.setlocale = 原设区域
+        _locale.strxfrm = 原转换
+        界面核心._拼音区域已设 = 原缓存
 finally:
     os.chdir(旧目录)
     清理目录(目录)

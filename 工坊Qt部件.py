@@ -274,6 +274,7 @@ class 窗口钮(QLabel):
         super().__init__(字, 父)
         self.setObjectName("关闭钮" if 关闭类 else "窗口钮")
         self.setToolTip(提示)
+        self.setAccessibleName(提示)
         self.setAlignment(Qt.AlignCenter)
         self.setFixedSize(self.宽, self.高)
         self.setCursor(Qt.PointingHandCursor)
@@ -336,6 +337,7 @@ class 顶行(QWidget):
         标.setObjectName("brandMark")
         self.品牌 = 标
         标.setToolTip("核工坊")
+        标.setAccessibleName("核工坊标志")
         # 用大图让 Qt 自己平滑缩放。
         # 千万不能用 核图标_32.png 这种预缩好的小图：32px 版本只有 3% 的
         # 不透明像素、16px 版本是 0% —— 细轨道线在预缩时被抹掉了，
@@ -352,6 +354,7 @@ class 顶行(QWidget):
         self.品牌字.setObjectName("品牌字")
         self.品牌字.setCursor(Qt.PointingHandCursor)
         self.品牌字.setToolTip("核工坊 v%s" % 核.版本)
+        self.品牌字.setAccessibleName("核工坊主菜单")
         self.品牌字.mousePressEvent = _左键才(lambda: 主窗.弹主菜单(self.品牌字))
         布局.addWidget(self.品牌字)
         布局.addSpacing(8)
@@ -360,6 +363,7 @@ class 顶行(QWidget):
         self.菜单钮.setObjectName("menuBtn")
         self.菜单钮.setCursor(Qt.PointingHandCursor)
         self.菜单钮.setToolTip("主菜单")
+        self.菜单钮.setAccessibleName("主菜单")
         self.菜单钮.mousePressEvent = _左键才(lambda: 主窗.弹主菜单(self.菜单钮))
         布局.addWidget(self.菜单钮)
         布局.addSpacing(4)
@@ -376,6 +380,7 @@ class 顶行(QWidget):
         # 窄窗口没有余量时仍会回落到 50px 并自动省略。
         self.项目名.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.项目名.setCursor(Qt.PointingHandCursor)
+        self.项目名.setAccessibleName("当前项目")
         self.项目名.mousePressEvent = _左键才(lambda: 主窗.弹出项目菜单(self.项目名))
         # 给项目名一个拉伸因子：顶行右侧已有 addStretch，若这里不抢，
         # 宽窗口多出来的空间全被空白吃掉，项目名永远只有 sizeHint 的 52px
@@ -396,6 +401,7 @@ class 顶行(QWidget):
         self.版本钮.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.版本钮.setCursor(Qt.PointingHandCursor)
         self.版本钮.setToolTip("版本控制（只读：分支与改动文件）")
+        self.版本钮.setAccessibleName("版本控制状态")
         self.版本钮.mousePressEvent = _左键才(lambda: 主窗.版本控制面板())
         # 窄窗口保底 150px（760px 下不会把关闭按钮挤出边界）；
         # 宽窗口最多长到 220px，完整摘要（约 195px）终于不用一直省略。
@@ -407,6 +413,7 @@ class 顶行(QWidget):
         self.运行钮.setObjectName("runBtn")
         self.运行钮.setCursor(Qt.PointingHandCursor)
         self.运行钮.setToolTip("运行（F5）")
+        self.运行钮.setAccessibleName("运行")
         self.运行钮.setAlignment(Qt.AlignCenter)
         # 给一个「正方形可点区域」而不是只包住 14px 的图标：
         # 以前设的是 setFixedWidth(30) 却没有高度约束，QLabel 会撑满顶行高（44），
@@ -416,14 +423,17 @@ class 顶行(QWidget):
         self.运行钮.mousePressEvent = _左键才(lambda: 主窗.运行())
         布局.addWidget(self.运行钮)
         布局.addSpacing(主题.间距_紧)
+        self._建搜索与窗钮(布局)
 
+    def _建搜索与窗钮(self, 布局):
         # 设置入口只在左侧竖条底部保留一个（顶行不再重复放齿轮）
-
         self.搜索 = QLineEdit()
         self.搜索.setObjectName("searchBox")
         self.搜索.setPlaceholderText("搜索（回车找下一处）")
+        self.搜索.setAccessibleName("在当前文档中查找")
+        self.搜索.setToolTip("搜索当前文档（回车找下一处）")
         self.搜索.setFixedWidth(170)
-        self.搜索.returnPressed.connect(主窗.搜索回车)
+        self.搜索.returnPressed.connect(self.主窗.搜索回车)
         布局.addWidget(self.搜索)
         布局.addSpacing(主题.间距_紧)
 
@@ -432,9 +442,9 @@ class 顶行(QWidget):
         self.关闭 = 窗口钮("✕", "关闭", 关闭类=True)
         for 钮 in (self.最小化, self.最大化, self.关闭):
             布局.addWidget(钮)
-        self.最小化.mousePressEvent = _左键才(lambda: 主窗.showMinimized())
+        self.最小化.mousePressEvent = _左键才(lambda: self.主窗.showMinimized())
         self.最大化.mousePressEvent = _左键才(lambda: self.切最大化())
-        self.关闭.mousePressEvent = _左键才(lambda: 主窗.退出())
+        self.关闭.mousePressEvent = _左键才(lambda: self.主窗.退出())
 
     def 刷新图标(self, 主题表=None):
         """重画顶行的运行三角。品牌标记用原图，不在这里改。"""
@@ -675,6 +685,7 @@ class 栏钮(QToolButton):
         self.setFixedSize(32, 32)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(提示)
+        self.setAccessibleName(提示)
         self.setAutoRaise(True)
         self.setIconSize(QSize(18, 18))
 
@@ -729,6 +740,7 @@ class 左竖条(QWidget):
         self.状态点.setAlignment(Qt.AlignCenter)
         self.状态点.setFixedSize(32, 32)
         self.状态点.setToolTip("运行状态")
+        self.状态点.setAccessibleName("运行状态")
         布局.addWidget(self.状态点)
         #: 当前运行状态：空闲 / 运行
         self._状态 = "空闲"

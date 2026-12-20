@@ -222,7 +222,6 @@ def 归哪张表(英文名):
     "mktime": "时间戳转换",
     "ctime": "时间字符串",
     "asctime": "时间字符串",
-    "perf_counter": "性能计时",
 }
 
 

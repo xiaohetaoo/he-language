@@ -320,15 +320,22 @@ _git = 版本控制.找git() or "git"
 subprocess.run([_git, "-C", _父库, "init", "-q"], capture_output=True)
 with open(os.path.join(_子项, "甲.xht"), "w", encoding="utf-8") as _f:
     _f.write("核说(1)\n")
-subprocess.run([_git, "-C", _父库, "add", "子项目/甲.xht"], capture_output=True)
+with open(os.path.join(_父库, "外部.txt"), "w", encoding="utf-8") as _f:
+    _f.write("仓库根目录的另一个文件\n")
+subprocess.run([_git, "-C", _父库, "add", "子项目/甲.xht", "外部.txt"], capture_output=True)
 subprocess.run(
     [_git, "-C", _父库, "-c", "user.name=测试", "-c", "user.email=t@e.x",
      "commit", "-q", "-m", "初始"], capture_output=True,
 )
 with open(os.path.join(_子项, "甲.xht"), "a", encoding="utf-8") as _f:
     _f.write("核说(2)\n")
+with open(os.path.join(_父库, "外部.txt"), "a", encoding="utf-8") as _f:
+    _f.write("不该出现在子项目面板里\n")
 _子状态 = 版本控制.状态(_子项)
 检("仓库子目录也能读到改动", (" M", "甲.xht") in _子状态["改动"],
+   "改动=%r" % (_子状态["改动"],))
+检(_子状态["改动"] == [(" M", "甲.xht")],
+   "父仓库里项目目录之外的改动不会混进子项目列表",
    "改动=%r" % (_子状态["改动"],))
 _子正文, _子说明 = 版本控制.取差异(_子项, "甲.xht")
 检("子目录里的 diff 能正常读出来", "+核说(2)" in _子正文,

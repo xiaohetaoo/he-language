@@ -406,6 +406,17 @@ try:
     检("回答「是」时才覆盖", 窗2.另存为(编2))
     with open(已有, encoding="utf-8") as f:
         检("内容已更新", f.read() == "我的新代码\n")
+
+    原规范 = 窗2._规范路径
+    try:
+        窗2._规范路径 = lambda _p: None
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.No)
+        继续, 同一文件 = 窗2._另存目标确认(编2, 已有)
+        检(not 继续 and not 同一文件,
+           "路径规范失败时不能把两个 None 当成同一文件而跳过覆盖确认",
+           (继续, 同一文件))
+    finally:
+        窗2._规范路径 = 原规范
 finally:
     W.QFileDialog.getSaveFileName = 原选框
     QMessageBox.question = 原问题框

@@ -118,6 +118,8 @@ class 设置对话框(QDialog):
         self.左栏 = QListWidget()
         self.左栏.setFixedWidth(160)
         self.左栏.setObjectName("sidePanel")
+        self.左栏.setAccessibleName("设置分类")
+        self.左栏.setToolTip("选择要修改的设置分类")
         for 名 in self.分类:
             QListWidgetItem(名, self.左栏)
         self.左栏.currentRowChanged.connect(self._切页)
@@ -201,6 +203,8 @@ class 设置对话框(QDialog):
         for 名 in 主题.主题集:
             self.主题框.addItem(名)
         self.主题框.setCurrentText(self.主窗.主题名)
+        self.主题框.setAccessibleName("界面主题")
+        self.主题框.setToolTip("选择界面配色主题")
         self.主题框.currentTextChanged.connect(self._换主题)
         行.addWidget(self.主题框)
         行.addStretch(1)
@@ -217,6 +221,11 @@ class 设置对话框(QDialog):
         self.字号条.setMaximum(主题.字号最大)
         self.字号条.setSingleStep(主题.字号步长)
         self.字号条.setPageStep(2)
+        self.字号条.setAccessibleName("编辑器字号")
+        self.字号条.setToolTip(
+            "拖动调整编辑器字号（范围 %d–%d px）"
+            % (主题.字号最小, 主题.字号最大)
+        )
         self.字号条.setTickPosition(QSlider.TicksBelow)
         self.字号条.setTickInterval(4)
         self.字号条.setValue(主题.夹字号(self.主窗.字号))
@@ -277,6 +286,8 @@ class 设置对话框(QDialog):
             self.缩进框.addItem("%d 空格" % n, n)
         位缩 = self.缩进框.findData(当前缩)
         self.缩进框.setCurrentIndex(位缩 if 位缩 >= 0 else 0)
+        self.缩进框.setAccessibleName("每级缩进空格数")
+        self.缩进框.setToolTip("选择每级缩进使用的空格数")
         self.缩进框.currentIndexChanged.connect(self._换制表宽)
         行.addWidget(self.缩进框)
         行.addStretch(1)
@@ -313,6 +324,8 @@ class 设置对话框(QDialog):
         行 = QHBoxLayout()
         self.目录框 = QLineEdit(getattr(self.主窗, "项目目录", 这里))
         self.目录框.setReadOnly(True)
+        self.目录框.setAccessibleName("项目目录")
+        self.目录框.setToolTip("当前项目所在的文件夹")
         行.addWidget(self.目录框, 1)
         改 = QPushButton("更改…")
         # 不设 autoDefault：否则它会在对话框显示时抢走「默认按钮」，
@@ -380,6 +393,8 @@ class 设置对话框(QDialog):
         布局.addSpacing(14)
         链 = QLabel("查看最新版本与下载 → github.com/xiaohetaoo/he-language/releases")
         链.setObjectName("linkLabel")
+        链.setAccessibleName("查看最新版本与下载")
+        链.setToolTip("打开 GitHub Releases 页面")
         链.setCursor(Qt.PointingHandCursor)
         # 必须允许换行：这条链接不换行时「关于」页的 sizeHint 宽 702，
         # 加上左栏 160 + 边距 24 = 886，而对话框只开 720 ——
@@ -397,6 +412,8 @@ class 设置对话框(QDialog):
         self.更新历史框 = QPlainTextEdit()
         self.更新历史框.setObjectName("更新历史")
         self.更新历史框.setReadOnly(True)
+        self.更新历史框.setAccessibleName("更新历史")
+        self.更新历史框.setToolTip("各版本更新要点（只读）")
         # 自动换行：要点一条几百字，不换行只能看到开头一截
         self.更新历史框.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         # QPlainTextEdit 默认 sizeHint 高达 192px（256×192 的编辑区尺寸），

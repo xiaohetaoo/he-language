@@ -28,7 +28,8 @@ os.environ["核工坊_配置目录"] = 配置临时
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QAbstractButton, QApplication, QComboBox, QLineEdit,
+    QAbstractButton, QApplication, QComboBox, QLineEdit, QListWidget,
+    QPlainTextEdit, QSlider, QTreeWidget,
 )
 
 应用 = QApplication.instance() or QApplication([])
@@ -37,6 +38,9 @@ import 核工坊Qt  # noqa: E402
 import 设置窗口Qt  # noqa: E402
 import 查找对话框  # noqa: E402
 import 帮助窗口  # noqa: E402
+import 快速打开  # noqa: E402
+import 项目查找窗口  # noqa: E402
+import 版本控制窗口  # noqa: E402
 
 验 = 检查器("界面截图与无障碍")
 基线目录 = os.path.join(这里, "界面基线")
@@ -129,18 +133,34 @@ def 检辅助窗口无障碍(名, 窗口):
                 or 按钮.accessibleName().strip()):
             continue
         问题.append("按钮:" + (按钮.objectName() or type(按钮).__name__))
-    for 类 in (QLineEdit, QComboBox):
+    for 控件 in 窗口.findChildren(QLineEdit):
+        if not 控件.isVisible() or not 控件.isEnabled():
+            continue
+        if not (控件.placeholderText().strip() or 控件.toolTip().strip()
+                or 控件.accessibleName().strip()):
+            问题.append("输入:" + (控件.objectName() or type(控件).__name__))
+    for 控件 in 窗口.findChildren(QComboBox):
+        if not 控件.isVisible() or not 控件.isEnabled():
+            continue
+        if not (控件.toolTip().strip() or 控件.accessibleName().strip()):
+            问题.append("下拉:" + (控件.objectName() or type(控件).__name__))
+    for 控件 in 窗口.findChildren(QSlider):
+        if not 控件.isVisible() or not 控件.isEnabled():
+            continue
+        if not (控件.toolTip().strip() or 控件.accessibleName().strip()):
+            问题.append("滑块:" + (控件.objectName() or type(控件).__name__))
+    for 控件 in 窗口.findChildren(QPlainTextEdit):
+        if not 控件.isVisible():
+            continue
+        if not (控件.placeholderText().strip() or 控件.toolTip().strip()
+                or 控件.accessibleName().strip()):
+            问题.append("多行文本:" + (控件.objectName() or type(控件).__name__))
+    for 类, 类名 in ((QListWidget, "列表"), (QTreeWidget, "树")):
         for 控件 in 窗口.findChildren(类):
             if not 控件.isVisible():
                 continue
-            if isinstance(控件, QLineEdit):
-                可识别 = (控件.placeholderText().strip() or 控件.toolTip().strip()
-                          or 控件.accessibleName().strip())
-            else:
-                可识别 = (控件.toolTip().strip() or 控件.accessibleName().strip()
-                          or bool(控件.currentText().strip()))
-            if not 可识别:
-                问题.append("输入:" + (控件.objectName() or type(控件).__name__))
+            if not (控件.toolTip().strip() or 控件.accessibleName().strip()):
+                问题.append(类名 + ":" + (控件.objectName() or type(控件).__name__))
     检(not 问题, "%s 可见控件都有可识别名称" % 名, 问题[:8])
     检(bool((窗口.windowTitle() or "").strip() or 窗口.accessibleName().strip()),
       "%s 窗口有标题或无障碍名称" % 名)
@@ -183,6 +203,13 @@ try:
     泵(180)
     检辅助窗口无障碍("设置窗口", 设置)
     对比或更新("设置_深色", 抓图(设置))
+    for 行 in range(设置.左栏.count()):
+        设置.左栏.setCurrentRow(行)
+        泵(40)
+        页名 = 设置.左栏.item(行).text()
+        检辅助窗口无障碍("设置窗口/" + 页名, 设置)
+    设置.左栏.setCurrentRow(0)
+    泵(40)
     设置.取消()
     泵(80)
 
@@ -207,6 +234,46 @@ try:
     检辅助窗口无障碍("版本历史窗口", 历史)
     历史.close()
     泵(60)
+
+    跳 = 查找对话框.跳转对话框(窗, 窗.当前)
+    跳.show()
+    泵(100)
+    检辅助窗口无障碍("跳转窗口", 跳)
+    跳.close()
+    泵(40)
+    跳.deleteLater()
+    泵(40)
+
+    原项目 = 窗.项目目录
+    窗.项目目录 = os.path.join(根目录, "例子")
+    try:
+        快速 = 快速打开.快速打开(窗, 同步=True)
+        快速.show()
+        泵(100)
+        检辅助窗口无障碍("快速打开窗口", 快速)
+        快速.close()
+        泵(40)
+        快速.deleteLater()
+        泵(40)
+
+        项目查 = 项目查找窗口.项目查找对话框(窗)
+        项目查.show()
+        泵(100)
+        检辅助窗口无障碍("项目查找窗口", 项目查)
+        项目查.close()
+        泵(60)
+    finally:
+        窗.项目目录 = 原项目
+
+    版本 = 版本控制窗口.版本控制窗口(窗, 配置临时)
+    版本.show()
+    版本.等待刷新()
+    泵(60)
+    检辅助窗口无障碍("版本控制窗口", 版本)
+    版本.close()
+    泵(60)
+    版本.deleteLater()
+    泵(40)
 finally:
     if 窗 is not None:
         窗._收尾退出(真退出=True)

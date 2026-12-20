@@ -201,7 +201,9 @@ class 界面助手:
 
         self.树 = QTreeWidget()
         self.树.setHeaderHidden(True)
-        self.树.itemDoubleClicked.connect(self._双击树)
+        self.树.setAccessibleName("项目文件树")
+        self.树.setToolTip("双击或回车打开文件/展开文件夹，右键更多操作")
+        self.树.itemActivated.connect(self._双击树)
         # **展开就加载**（P2-19）。
         # 以前只有双击文件夹时才调 _填目录，点展开箭头展开出来
         # 永远只有一个字面的「…」占位——用户看到的是「这个文件夹是空的」，
@@ -238,6 +240,7 @@ class 界面助手:
         大纲布局.addWidget(大纲头)
 
         self.大纲 = 大纲.大纲树()
+        self.大纲.setAccessibleName("当前文件大纲")
         self.大纲.setToolTip("当前文件的函数与类；单击跳到对应行")
         self.大纲.跳转.connect(self._大纲跳到)
         大纲布局.addWidget(self.大纲, 1)
@@ -423,6 +426,8 @@ class 界面助手:
         self.对照 = QPlainTextEdit()
         self.对照.setObjectName("refTable")
         self.对照.setReadOnly(True)
+        self.对照.setAccessibleName("语法对照表")
+        self.对照.setToolTip("内置关键字、函数与模块速查（只读）")
         布局.addWidget(self.对照, 1)
 
         框.setMinimumWidth(200)
@@ -546,6 +551,8 @@ class 界面助手:
         self.控制台 = QPlainTextEdit()
         self.控制台.setObjectName("console")
         self.控制台.setReadOnly(True)
+        self.控制台.setAccessibleName("运行输出")
+        self.控制台.setToolTip("程序运行输出与报错（只读）")
         self.控制台.setMaximumBlockCount(6000)
         # 空控制台不要只是一整块空白：首次打开时给一句“输出会出现在这里”，
         # 用户不用猜这块黑/白区域是干什么的；一有输出占位提示自然消失。
@@ -564,6 +571,8 @@ class 界面助手:
         self.输入框 = QLineEdit()
         self.输入框.setObjectName("inputBox")
         self.输入框.setPlaceholderText("程序运行时在这里输入，回车发送（↑↓ 翻历史，Tab 补全）")
+        self.输入框.setAccessibleName("程序标准输入")
+        self.输入框.setToolTip("程序运行时在这里输入，回车发送（↑↓ 翻历史，Tab 补全）")
         self.输入框.returnPressed.connect(self.发送输入)
         # —— 输入历史与补全（任务 C）——
         # 当前会话内的历史；不持久化（用户明确说不要求）。
@@ -592,6 +601,7 @@ class 界面助手:
         # 旁边的「状态左」应当是同一种收尾方式。
         self.状态项目 = 省略标签("")
         self.状态项目.setObjectName("statusLeft")
+        self.状态项目.setAccessibleName("当前项目名")
         self.状态项目.setFixedWidth(140)
         # **固定宽度必须配 Fixed 策略**（本轮修）。
         # 省略标签 横向是 Ignored —— 布局把它的 sizeHint 当 0，
@@ -634,6 +644,7 @@ class 界面助手:
         布局.addWidget(self.状态路径)
         self.状态右 = QLabel("核语言   空格 4   UTF-8")
         self.状态右.setObjectName("statusRight")
+        self.状态右.setAccessibleName("编辑器状态")
         # 右侧信息不许被挤掉：给它一个最小宽度（内容大约 260px）
         self.状态右.setMinimumWidth(260)
         布局.addWidget(self.状态右)

@@ -109,6 +109,7 @@ class 版本控制窗口(QDialog):
 
         self.概要 = QLabel("")
         self.概要.setObjectName("hintText")
+        self.概要.setAccessibleName("版本控制概要")
         # 分支名可能很长，且可能带 < & 等字符；换行 + 纯文本避免被裁掉
         # 或误当成富文本。
         self.概要.setWordWrap(True)
@@ -121,7 +122,9 @@ class 版本控制窗口(QDialog):
         self.树.setRootIsDecorated(False)
         self.树.setAlternatingRowColors(False)
         self.树.setColumnWidth(0, 90)
-        self.树.itemDoubleClicked.connect(self._双击)
+        self.树.setAccessibleName("改动文件列表")
+        self.树.setToolTip("单击看差异，双击或回车在编辑器中打开")
+        self.树.itemActivated.connect(self._双击)
         # 选中即预览：单击一行就把它摆到下面的 diff 区里看。
         # 双击留给「在编辑器里打开」—— 两件事分开，不会互相抢。
         self.树.currentItemChanged.connect(self._选中变化)
@@ -137,6 +140,8 @@ class 版本控制窗口(QDialog):
         self.差异.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.差异.setFont(等宽字体对象(self.主窗))
         self.差异.setPlaceholderText("选中上面的文件，这里显示它的差异")
+        self.差异.setAccessibleName("差异预览")
+        self.差异.setToolTip("只读差异视图")
 
         分栏 = QSplitter(Qt.Vertical)
         分栏.addWidget(self.树)
@@ -342,7 +347,7 @@ class 版本控制窗口(QDialog):
 
         if 改:
             self.空提示.setText(
-                "单击一行看差异，双击在编辑器里打开。"
+                "单击一行看差异，双击或回车在编辑器里打开。"
                 "本面板只做展示 —— 提交与推送请在命令行或 git 客户端里进行"
                 "（推送前需要确认）。"
             )

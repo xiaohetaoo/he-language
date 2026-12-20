@@ -48,6 +48,8 @@ class 补全助手:
         # 焦点和输入法始终留在编辑器，点编辑器也会正常落光标并收起列表。
         表 = QListWidget(self.viewport())
         表.setObjectName("补全列表")
+        表.setAccessibleName("代码补全候选")
+        表.setToolTip("上下键选择，回车或 Tab 接受，Esc 关闭")
         表.setFocusPolicy(Qt.NoFocus)
         表.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         表.setUniformItemSizes(True)

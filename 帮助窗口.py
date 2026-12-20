@@ -315,6 +315,8 @@ class 版本历史对话框(QDialog):
         # （P2-24）。没有名字的话它会套上 QPlainTextEdit 的通用规则，
         # 字号跟着编辑器走 —— 编辑器拉到 40px 时，版本历史一屏只剩三四行。
         框.setObjectName("版本历史")
+        框.setAccessibleName("版本历史")
+        框.setToolTip("各版本的归档记录（只读）")
         框.setPlainText(self._拼文本(版本们))
         布局.addWidget(框, 1)
 

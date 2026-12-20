@@ -217,9 +217,13 @@ class 跳转对话框(QDialog):
 
         布局 = QHBoxLayout(self)
         布局.setContentsMargins(主题.内边距, 主题.内边距, 主题.内边距, 主题.内边距)
-        布局.addWidget(QLabel("行号"))
+        行号标 = QLabel("行号")
+        布局.addWidget(行号标)
         self.框 = QLineEdit()
         self.框.setObjectName("输入框")
+        self.框.setAccessibleName("行号")
+        self.框.setToolTip("输入要跳转的行号")
+        行号标.setBuddy(self.框)
         # 行号最多四五位，不需要 QLineEdit 默认的 200px 理想宽。
         # 不限的话 sizeHint 是 371，而对话框原来固定 260，输入框只剩 100px。
         self.框.setMaximumWidth(180)
