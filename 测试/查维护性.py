@@ -304,4 +304,76 @@ _配源 = _读("配置.py")
       and '"-uall"' not in _读("版本控制.py"),
       "版本控制不再用 -uall 展开巨大未跟踪目录")
 
+# ---- 0.6.1 依赖治理与分层护栏 ----
+_需求 = []
+for _行 in _读("requirements.txt").splitlines():
+    _行 = _行.strip()
+    if not _行 or _行.startswith("#"):
+        continue
+    _需求.append(_行)
+验.检(bool(_需求) and all("==" in _行 for _行 in _需求),
+      "requirements.txt 依赖全部锁定精确版本", repr(_需求))
+验.检(all(_行.split("==")[0].strip() != "PySide6" for _行 in _需求),
+      "不直接依赖 PySide6 元包（用 PySide6-Essentials 控制体积）", repr(_需求))
+_dev需求 = _读("requirements-dev.txt")
+验.检("-r requirements.txt" in _dev需求 and "pyflakes==4.1.0" in _dev需求,
+      "开发依赖声明引用主依赖并锁定 pyflakes")
+
+_本地模块 = {名[:-3] for 名 in os.listdir(根目录) if 名.endswith(".py")}
+_顶层第三方 = {}
+缺声明模块 = []
+for _文件 in sorted(_本地模块):
+    _源 = _读(_文件 + ".py")
+    try:
+        _树 = ast.parse(_源)
+    except SyntaxError as _e:
+        缺声明模块.append((_文件, "语法错：%s" % _e))
+        continue
+    for _节点 in _树.body:
+        if isinstance(_节点, ast.Import):
+            _tops = [a.name.split(".")[0] for a in _节点.names]
+        elif isinstance(_节点, ast.ImportFrom) and _节点.level == 0 and _节点.module:
+            _tops = [_节点.module.split(".")[0]]
+        else:
+            continue
+        for _顶 in _tops:
+            if _顶 in _本地模块 or _顶 in sys.stdlib_module_names:
+                continue
+            _顶层第三方.setdefault(_顶, set()).add(_文件)
+            if _顶 not in ("PySide6", "tkinter"):
+                缺声明模块.append((_文件, _顶))
+验.检(set(_顶层第三方) <= {"PySide6", "tkinter"},
+      "生产代码顶层第三方依赖只有 PySide6 与标准库 tkinter（旧版）",
+      repr(sorted(_顶层第三方)))
+验.检(not 缺声明模块, "没有未治理的第三方顶层导入", repr(缺声明模块))
+
+_纯模块 = ("语法扫描.py", "错误记录.py", "工坊运行.py", "工坊外部库.py",
+          "大纲.py", "补全.py", "静态检查.py", "作用域.py")
+_拉Qt模块 = [名 for 名 in _纯模块 if _直接导入Qt(_读(名))]
+验.检(not _拉Qt模块, "纯逻辑模块不导入 Qt，可被 --快 与 CLI 直接复用",
+      repr(_拉Qt模块))
+验.检(not _直接导入Qt(_读("设置窗口Qt.py").replace(
+    "from 工坊Qt部件 import 带箭头下拉框", "")) or
+      "from 核工坊Qt import" not in _读("设置窗口Qt.py"),
+      "设置窗口不再反向依赖主窗模块 核工坊Qt")
+验.检("import 工坊菜单" in _读("核工坊Qt.py")
+      and "import 工坊外部库" in _读("核工坊Qt.py")
+      and "import 工坊运行" in _读("核工坊Qt.py")
+      and "import 错误记录" in _读("核工坊Qt.py"),
+      "主窗组合的新模块（菜单/外部库/运行/错误记录）均已接入")
+验.检(_读("核工坊Qt.py").count("记错误(") >= 15,
+      "主窗宽泛异常出口已系统接入 错误记录",
+      _读("核工坊Qt.py").count("记错误("))
+_新模块 = ("语法扫描.py", "错误记录.py", "工坊运行.py", "工坊外部库.py",
+          "工坊菜单.py", "编辑器高亮.py", "编辑器部件.py", "大纲视图.py")
+验.检(all(名 in 文件清单.核心代码 for 名 in _新模块),
+      "拆分出的新模块全部登记进核心代码清单",
+      repr([名 for 名 in _新模块 if 名 not in 文件清单.核心代码]))
+_架构 = _读("架构说明.md")
+验.检(all(词 in _架构 for 词 in (
+    "语法扫描.py", "错误记录.py", "工坊运行.py", "工坊外部库.py",
+    "工坊菜单.py", "编辑器高亮.py", "编辑器部件.py", "大纲视图.py",
+    "单源", "后台扫描", "错误记录")),
+    "架构说明覆盖 0.6.1 拆分模块与分层约束")
+
 sys.exit(验.结束())

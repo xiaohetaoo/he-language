@@ -875,9 +875,21 @@ def 取主题(名, 备用=None):
 
 
 def 换主题(应用窗口, 主题, 字号=12, 等宽=None):
-    """给整个应用套上主题。一行搞定 —— 这就是维护性的提升。
+    """给整个应用套上主题。
 
-    注意：务必传 QApplication 实例而不是主窗口，否则对话框等子窗口
-    拿不到样式。若实际传入的是 QWidget，也能工作（样式会向下继承）。
+    统一入口：有 QApplication 时把样式挂到应用级（所有独立对话框 / 后续新窗口
+    自动继承同一份样式），同时保留传入窗口自身的样式（兼容离线测试与
+    `窗.styleSheet()` 读取）。没有 QApplication（纯单测）时退回给传入对象。
     """
-    应用窗口.setStyleSheet(生成样式(主题, 字号, 等宽))
+    样式 = 生成样式(主题, 字号, 等宽)
+    from PySide6.QtWidgets import QApplication
+    应用 = QApplication.instance()
+    if 应用 is not None:
+        应用.setStyleSheet(样式)
+        if 应用窗口 is not 应用:
+            try:
+                应用窗口.setStyleSheet(样式)
+            except (AttributeError, RuntimeError):
+                pass
+    else:
+        应用窗口.setStyleSheet(样式)

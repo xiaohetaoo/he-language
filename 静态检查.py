@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, 根目录)
 
 import 核  # noqa: E402
+import 语法扫描  # noqa: E402
 
 
 class 问题:
@@ -74,28 +75,7 @@ def _去注释与串(行, 起始引号=None):
 
     处理不了就返回 (None, 起始引号)（调用方保持原状态继续往下走）。
     """
-    try:
-        串区, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
-    except Exception:  # noqa: BLE001
-        return None, 起始引号
-    出 = []
-    i = 0
-    n = len(行)
-    while i < n:
-        if 注释起 is not None and 注释起 >= 0 and i >= 注释起:
-            break
-        在串 = False
-        for 起, 止 in 串区:
-            if 起 <= i < 止:
-                在串 = True
-                break
-        if 在串:
-            出.append(" ")
-            i += 1
-            continue
-        出.append(行[i])
-        i += 1
-    return "".join(出), 未闭合
+    return 语法扫描.去串与注释(行, 起始引号)
 
 
 def _括号深度(片段):
@@ -178,15 +158,9 @@ def 收集定义(源码):
         干净行们.append(干净)
 
         # 核定义 名(参数1, 参数2) / 核类 名／英文 def / class（中英文混写）
-        for m in re.finditer(
-                r"(?:^|[\s（(])(?:核(?:定义|类)|def|class)\s+([^\s:：（(]+)\s*[（(]?",
-                干净):
-            记(m.group(1), 号, 性质_函数)
-        # 核定义 名（无括号）／英文 def / class 无括号
-        for m in re.finditer(
-                r"(?:^|[\s（(])(?:核(?:定义|类)|def|class)\s+([^\s:：（(]+)\s*$",
-                干净):
-            记(m.group(1), 号, 性质_函数)
+        # 定义名识别统一走 语法扫描.任意定义模式（唯一来源，避免口径漂移）。
+        for 名, _, _ in 语法扫描.定义名命中们(干净):
+            记(名, 号, 性质_函数)
 
         # 函数参数：`核定义 f(甲, 乙=1, *丙, **丁)` / `def f(甲, 乙)`
         for m in re.finditer(

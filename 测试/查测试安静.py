@@ -13,6 +13,7 @@
 或者把 `跑全部.py` 的默认改回真实窗口，回归会立刻红。
 """
 
+import ast  # noqa: E402
 import os
 import sys
 
@@ -56,6 +57,22 @@ import importlib.util  # noqa: E402
 模 = importlib.util.module_from_spec(规格)
 规格.loader.exec_module(模)
 
+def 直接拉Qt(源):
+    """按 AST 找真正的 Qt 导入（避免文档/字符串里提到 PySide6 就误判成 GUI 测试）。"""
+    try:
+        树 = ast.parse(源)
+    except SyntaxError:
+        return False
+    for 节点 in ast.walk(树):
+        if isinstance(节点, ast.Import):
+            if any(a.name.split(".")[0] == "PySide6" for a in 节点.names):
+                return True
+        elif isinstance(节点, ast.ImportFrom):
+            if (节点.module or "").split(".")[0] == "PySide6":
+                return True
+    return False
+
+
 漏设 = []
 for 名称, 脚本 in 模.测试集:
     if not 脚本.endswith(".py"):
@@ -65,7 +82,7 @@ for 名称, 脚本 in 模.测试集:
         continue
     源 = 读(路径)
     # 只盯真的会建 Qt 窗口的脚本；纯逻辑测试不需要平台设置。
-    if "PySide6" not in 源 and "QApplication" not in 源:
+    if not 直接拉Qt(源) and "QApplication(" not in 源:
         continue
     if "QT_QPA_PLATFORM" not in 源:
         漏设.append(脚本)

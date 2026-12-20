@@ -54,7 +54,8 @@ class 会话宿主(Protocol):
 
     def 状态(self, 文本: str) -> None: ...
     def 保存(self, 编: Any = None, 弹窗: bool = True) -> bool: ...
-    def 打开(self, 路径: str, 记最近: bool = True) -> Any: ...
+    def 打开(self, 路径: str, 记最近: bool = True,
+           延迟: bool = False) -> Any: ...
     def 新建(self) -> Any: ...
     def _规范路径(self, 路径: str) -> Any: ...
     def _显示文档(self, 编: Any) -> None: ...
@@ -211,7 +212,7 @@ class 会话助手:
                 # 启动恢复不是用户主动打开：不能把上次会话的标签按打开顺序
                 # 重新塞进「最近打开」，否则 20 个恢复标签会把原有最近记录
                 # 全部挤掉。
-                编 = self.主窗.打开(路径, 记最近=False)
+                编 = self.主窗.打开(路径, 记最近=False, 延迟=True)
             except Exception:  # noqa: BLE001
                 continue
             if 编 is not None:
@@ -221,6 +222,7 @@ class 会话助手:
             self.主窗._会话已恢复 = True
             return
         上次当前 = getattr(self.主窗, "_待恢复当前", "")
+        选中 = 已开[-1]
         if isinstance(上次当前, str) and 上次当前.strip():
             try:
                 规范 = self.主窗._规范路径(上次当前)
@@ -229,8 +231,11 @@ class 会话助手:
             if 规范 is not None:
                 for 编 in 已开:
                     if 编.文件路径 and self.主窗._规范路径(编.文件路径) == 规范:
-                        self.主窗._显示文档(编)
+                        选中 = 编
                         break
+        # 只在全部占位建完后显示一次：_显示文档 只给当前标签排延迟读取，
+        # 其余标签保持空壳，切过去时再读盘，启动不再同步读 20 个大文件。
+        self.主窗._显示文档(选中)
         self.主窗._会话已恢复 = True
 
     def 存配置(self, 强制=False):

@@ -18,7 +18,7 @@ import 主题
 sys.path.insert(0, 这里)
 
 import 核  # noqa: E402
-from 核工坊Qt import 带箭头下拉框  # noqa: E402
+from 工坊Qt部件 import 带箭头下拉框  # noqa: E402
 import 帮助窗口  # noqa: E402
 
 
@@ -534,7 +534,12 @@ class 设置对话框(QDialog):
         地址 = "https://github.com/xiaohetaoo/he-language/releases"
         try:
             os.startfile(地址)
-        except Exception:
+        except Exception as e:
+            try:
+                import 错误记录
+                错误记录.记录("打开发布页", e)
+            except Exception:
+                pass
             self.主窗.状态("打不开浏览器：%s" % 地址)
 
     # —— 提交 ——

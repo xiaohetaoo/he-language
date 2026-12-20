@@ -26,7 +26,6 @@
 记下它**所在行的作用域 id**。
 """
 import os
-import re
 import sys
 
 # 本文件就在仓库根目录 —— 只退一层。
@@ -35,7 +34,7 @@ import sys
 # 直接 `py 作用域.py` 或从别处 import 就 ImportError。
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import 核  # noqa: E402
+import 语法扫描  # noqa: E402
 
 #: 开启新作用域的引导词 —— **只收 Python 里真的会开作用域的两个**。
 #:
@@ -61,11 +60,10 @@ import 核  # noqa: E402
 #:     核说(核正弦)        → 译成 print(sin)，运行时 NameError
 #:
 #: 块结构由 核.py 的 `_块引导词` 单独负责（那是缩进配对，和作用域是两件事）。
-块引导词 = ("核定义", "核类", "def", "class")
+块引导词 = 语法扫描.块定义词
 
 #: 从块头取定义名（支持 `核异步 核定义 名` / `async def 名`）。
-_定义名样式 = re.compile(
-    r"^\s*(?:核异步\s+|async\s+)?(?:核定义|def|核类|class)\s+([^\s(（:：]+)")
+_定义名样式 = 语法扫描.块头定义名模式
 
 _开括号 = "([{（［｛【"
 _闭括号 = ")]}）］｝】"
@@ -102,17 +100,8 @@ def 缩进层级(行):
     以及别人直接 `作用域分析(原始源码)` 时就会踩到 ——
     表现是「块里的变量被当成模块级」，也就是作用域功能静默失效。
     """
-    n = 0
-    for 字 in 行:
-        if 字 == " ":
-            n += 1
-        elif 字 == "\u3000":
-            n += 2
-        elif 字 == "\t":
-            n += 4
-        else:
-            break
-    return n
+    前导 = 行[:len(行) - len(行.lstrip(" \u3000\t"))]
+    return 语法扫描.缩进列数(前导, 4)
 
 
 def _去串(行, 起始引号=None):
@@ -126,18 +115,9 @@ def _去串(行, 起始引号=None):
     运行时 NameError。`静态检查.py` 早就随身带着这个状态，这里跟着一致。
     """
     try:
-        串区, 注释起, 未闭合 = 核.扫描行(行, 起始引号)
+        return 语法扫描.去串与注释(行, 起始引号)
     except Exception:  # noqa: BLE001
         return 行, 起始引号
-    出 = list(行)
-    for 起, 止 in 串区:
-        for k in range(起, min(止, len(出))):
-            if 出[k] != "\n":
-                出[k] = " "
-    if 注释起 is not None and 注释起 >= 0:
-        for k in range(注释起, len(出)):
-            出[k] = " "
-    return "".join(出), 未闭合
 
 
 class 作用域分析:

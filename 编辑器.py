@@ -7,20 +7,19 @@
 与 tkinter 版行为一致，但代码量少很多 —— 高亮、选区、撤销栈都由 Qt 提供。
 """
 
-import re
 import unicodedata
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
-    QTextBlockUserData, QTextCharFormat, QTextCursor, QTextFormat, QSyntaxHighlighter,
-    QKeyEvent,
+    QTextCharFormat, QTextCursor, QTextFormat, QKeyEvent,
 )
-from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QTextEdit, QWidget
+from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QTextEdit
 
 import 核
 import 主题
 import 补全
+import 语法扫描
 
 
 def 挑等宽字体():
@@ -37,358 +36,8 @@ def 挑等宽字体():
 # ---------------------------------------------------------------------------
 
 
-class 高亮器(QSyntaxHighlighter):
-    """核语言语法高亮。
+from 编辑器高亮 import 高亮器  # noqa: E402,F401
 
-    词表从 核.py 的对照表动态取，内核扩了对照表这里自动跟着变。
-    规则顺序即优先级：注释、字符串要压过其他规则。
-    """
-
-    def __init__(self, 文档, 主窗):
-        super().__init__(文档)
-        self.主窗 = 主窗
-        # 总开关：设置里勾掉「输入时自动语法高亮」就置 False。
-        # 只断开重建不够 —— 规则已挂上就会一直染色，必须让 highlightBlock
-        # 直接返回，再 rehighlight 一次把颜色洗掉。
-        self.开 = bool(getattr(主窗, "自动高亮", True))
-        self.规则 = []
-        self.重建()
-
-    def 重建(self):
-        内核 = self.主窗.内核
-        主题色 = self.主窗.主题
-
-        def 格式(色, 粗体=False, 斜体=False):
-            f = QTextCharFormat()
-            f.setForeground(QColor(色))
-            if 粗体:
-                f.setFontWeight(QFont.Bold)
-            if 斜体:
-                f.setFontItalic(True)
-            return f
-
-        # 注意：这里不把「核核」算进关键字 —— 它是注释引导词，
-        # 由 _标注释 单独染色。混进关键字表会被关键字规则先染一遍，
-        # 与注释色打架（而且判定口径还不一样）。
-        关键字 = sorted(
-            set(内核.关键词表) | set(getattr(内核, "英文关键词", ())),
-            key=len, reverse=True,
-        )
-        内置 = sorted(
-            set(内核.函数表) | set(内核.方法表)
-            | set(getattr(内核, "英文内置", ())),
-            key=len, reverse=True,
-        )
-        # 标准库词汇：模块表（核数学库 / 核随机库 …）与库成员表（核正弦 …）。
-        # 0.1.9 加进来之后再没进过任何词集，于是 `核导入 核数学库`、
-        # `核数学库.核正弦(1)` 里那些名字全是**无色**，而同一行的 `核说`
-        # 有内置色 —— 用户看着像是自己写错了。中英文名都收进来。
-        库名 = sorted(
-            set(内核.模块表) | set(内核.库成员表)
-            | set(内核.模块表.values()) | set(内核.库成员表.values()),
-            key=len, reverse=True,
-        )
-        # 定义名（`核定义 名` / `def 名` / `核类 名` / `class 名`）单独扫，
-        # 因为 `(?<=def\s)` 这种定长后行断言只认一个空白字符，写两个空格、
-        # Tab 或全角空格时名字就不上色了。
-        self.函数名格式 = 格式(主题色["函数名"], 粗体=True)
-        self._定义名模式 = re.compile(
-            r"(?<![\w\u4e00-\u9fff])(?:核定义|核类|def|class)"
-            r"[ \t\u3000]+([^\s(（:：,，]+)"
-        )
-        # 异常类型名用独立的「异常名」色，但**不进正则规则** ——
-        # 它的口径必须与翻译器（翻译标识符 + _在异常位置）一致：
-        # 只认紧跟「核异常 / 核抛出」之后的那一个（或括号里并列的那几个）
-        # 名字，别处出现的同名词一律不染。判定见 _标异常名。
-        #
-        # 以前它在规则里是一条普通正则（带边界(异常)），词出现在哪儿都染：
-        # 实测 `核异常 值错误 核作为 错误：` 里的变量「错误」也染成紫色，
-        # `错误 = 1` 这种普通赋值同样染 —— 而「错误」是高频中文变量名，
-        # 一篇代码看着像全是异常类。
-        #
-        # 用独立主题键而不是并进「内置」：异常类型在语义上不是函数，
-        # 混进去会让 `核异常 值错误：` 与 `核说(值错误)` 同色，反而不好读。
-        self.异常名格式 = 格式(主题色["异常名"])
-
-        def 带边界(词):
-            return r"(?<![\w\u4e00-\u9fff])(?:%s)(?![\w\u4e00-\u9fff])" % "|".join(
-                词
-            )
-
-        # 注释格式单独存：注释不走正则（见下面 _标注释 的说明），
-        # 但仍要用同一套配色，所以在这里建好放进 self.注释格式。
-        self.注释格式 = 格式(主题色["注释"], 斜体=True)
-        self.字符串格式 = 格式(主题色["字符串"])
-
-        # 数字：**直接用内核那份数字正则**（本轮对齐）。
-        #
-        # 以前这里是手写的 `\b0[xX]…|\b\d[\d_]*(?:\.\d+)?\b`，只认十进制和
-        # 十六进制，于是 `0b1010`、`0o17`、`1e-3`、`1.5E+10`、`1_000`、`3j`
-        # 这些**翻译器完全认**的字面量在编辑器里是无色的 —— 同一份代码，
-        # 转译照跑、高亮却当它不是数字，看着像写错了。
-        # 现在借 核._数字 的图案（它是 转译 判字面量的那一条），再补一个
-        # 虚数后缀 j；前后仍加词边界，免得把 `甲1` 里的 1 也染色。
-        数字模式 = r"(?<![\w\u4e00-\u9fff])(?x:%s)[jJ]?(?![\w\u4e00-\u9fff])" % (
-            内核._数字.pattern,
-        )
-        self.规则 = [
-            # 注释和字符串都不在这里 —— 「核核」的判定必须与 核.py 翻译器
-            # **完全一致**，一条正则只能表达「任意位置匹配」，两者在
-            # 「核核abc 核核 def」这种行上必然打架；字符串还会跨行。
-            # 两者都交给 核.扫描行 一次扫出来（见 highlightBlock）。
-            #
-            # 更要紧的是「后染的覆盖先染的」：以前规则按列表顺序
-            # finditer + setFormat，字符串规则排第一，关键字/内置/数字
-            # 排在后面，于是 核说("核若 核长度") 里字符串**内部**的
-            # 「核若」「核长度」被关键字色、内置色盖掉 —— 字符串看着像代码。
-            # 现在字符串、注释由 扫描行 定出区间，其余规则跳过区间内的命中，
-            # 最后再统一染一遍字符串，优先级不再依赖列表顺序。
-            (数字模式, 格式(主题色["数字"])),
-            (带边界(关键字), 格式(主题色["关键字"], 粗体=True)),
-            (带边界(内置), 格式(主题色["内置"])),
-            (带边界(库名), 格式(主题色["库名"])),
-        ]
-
-    def _标定义名(self, 文本, 在串里, 在注释里):
-        for m in self._定义名模式.finditer(文本):
-            起, 止 = m.start(1), m.end(1)
-            if 在串里(起) or 在注释里(起):
-                continue
-            self.setFormat(起, 止 - 起, self.函数名格式)
-
-    #: 异常类型的引导词。与 核.py 的 _在异常位置 用同一组词，改一边要改两边。
-    引导词集 = ("核异常", "核抛出", "except", "raise")
-
-    def _标异常名(self, 文本, 在串里, 在注释里):
-        """只给「核异常 / 核抛出」后面那一个（或括号里那几个）名字染异常色。
-
-        为什么不用正则：一条 `带边界(异常)` 是「词出现在哪儿都染」，
-        而翻译器（翻译标识符 + _在异常位置）只认紧跟引导词之后的名字。
-        两边口径不一致时，`核异常 值错误 核作为 错误：` 里的变量「错误」、
-        以及 `错误 = 1` 这种普通赋值都会被染成异常色，
-        而「错误」是高频中文变量名 —— 看着满屏都是异常类。
-        """
-        核 = self.主窗.内核
-        for 引导 in self.引导词集:
-            起点 = 0
-            while True:
-                处 = 文本.find(引导, 起点)
-                if 处 < 0:
-                    break
-                起点 = 处 + len(引导)
-                # 边界要和翻译器一致：`x核异常` / `核异常x` 都不算引导词
-                if not (核.词左界(文本, 处) and 核.词右界(文本, 起点)):
-                    continue
-                if 在串里(处) or 在注释里(处):
-                    continue
-                for 起, 止 in self._异常名区间(文本, 起点, 在串里, 在注释里):
-                    self.setFormat(起, 止 - 起, self.异常名格式)
-
-    @staticmethod
-    def _异常名区间(文本, 位置, 在串里, 在注释里):
-        """从引导词之后取出该染色的名字区间。
-
-            `核异常 值错误：`             -> [值错误]
-            `核异常 值错误 核作为 错误：`  -> [值错误]（核作为之后是变量名）
-            `核异常 (值错误, 类型错误)：`  -> [值错误, 类型错误]
-            `核抛出 权限错误()`            -> [权限错误]
-            `核异常 值错误, 类型错误：`    -> [值错误, 类型错误]（无括号并列也染）
-        """
-        区间 = []
-        i = 位置
-        # 「核作为」之后一律是变量名，扫到它就停
-        停 = 文本.find("核作为", i)
-        if 停 < 0:
-            停 = len(文本)
-        while i < 停 and len(区间) < 8:
-            c = 文本[i]
-            if c in " \t":
-                i += 1
-            # 括号用 规范化单字 归一后判断，半角 `(` 与全角 `（` 都认 ——
-            # 与 _括号方向 同一套口径。以前只认 ASCII，于是合法代码
-            # `核异常（值错误）：` 染不上异常名色，而全角逗号却已认，
-            # 半全角口径不对称。
-            elif 核.规范化单字(c) == "(":
-                i += 1
-            elif c in ",，":
-                # 逗号后面还有名字：有括号时是并列，无括号时也是并列
-                # （`核异常 A, B：` 翻译器会自动补括号，高亮跟着染，两边口径一致）
-                i += 1
-            elif 核.规范化单字(c) == ")":
-                i += 1
-                break
-            elif c == "_" or c.isalnum() or c.isidentifier():
-                j = i
-                while j < len(文本) and (
-                    文本[j] == "_" or 文本[j].isalnum() or 文本[j].isidentifier()
-                ):
-                    j += 1
-                if not (在串里(i) or 在注释里(i)):
-                    区间.append((i, j))
-                i = j
-                # 后面不是逗号就收工（是逗号说明还有并列的名字）
-                后面 = 文本[i:停].lstrip(" \t")
-                if not (后面.startswith(",") or 后面.startswith("，")):
-                    break
-            else:
-                break
-        return 区间
-
-    def _异常括号后续状态(self, 文本, 在串里, 在注释里, 续):
-        """返回行末异常元组括号深度：>0 表示下一行仍在 `except (` 里。"""
-        深 = 1 if 续 else 0
-        已寻 = 续
-        i = 0
-        n = len(文本)
-        while i < n:
-            if 在串里(i):
-                i += 1
-                continue
-            if not 已寻:
-                if 在注释里(i):
-                    break
-                命中 = None
-                for 引导 in ("核异常", "except"):
-                    if (文本.startswith(引导, i)
-                            and 核.词左界(文本, i)
-                            and 核.词右界(文本, i + len(引导))):
-                        命中 = i + len(引导)
-                        break
-                if 命中 is not None:
-                    k = 命中
-                    while k < n and 文本[k] in " \t":
-                        k += 1
-                    if k < n and 核.规范化单字(文本[k]) == "(":
-                        已寻 = True
-                        深 = 1
-                        i = k + 1
-                        continue
-                i += 1
-                continue
-            if 在注释里(i):
-                break
-            c = 核.规范化单字(文本[i])
-            if c == "(":
-                深 += 1
-            elif c == ")":
-                深 -= 1
-                if 深 <= 0:
-                    return 0
-            i += 1
-        return 深 if 已寻 else 0
-
-    def _标异常续行(self, 文本, 在串里, 在注释里):
-        """给跨行 `except (` 续行里的异常类型名染色（到右括号为止）。"""
-        深 = 1
-        i = 0
-        n = len(文本)
-        while i < n and 深 > 0:
-            if 在串里(i):
-                i += 1
-                continue
-            if 在注释里(i):
-                break
-            c = 核.规范化单字(文本[i])
-            if c == "(":
-                深 += 1
-                i += 1
-                continue
-            if c == ")":
-                深 -= 1
-                i += 1
-                continue
-            if 文本[i] == "_" or 文本[i].isalnum() or 文本[i].isidentifier():
-                j = i
-                while j < n and (
-                    文本[j] == "_" or 文本[j].isalnum() or 文本[j].isidentifier()
-                ):
-                    j += 1
-                if 深 > 0:
-                    self.setFormat(i, j - i, self.异常名格式)
-                i = j
-                continue
-            i += 1
-
-    def _标注释(self, 文本, 格式, 注释起):
-        """把注释放到行尾染成注释色。
-
-        注释起 由 核.扫描行 给出（-1 表示本行没有注释）—— 判定直接用
-        核.py 自己的扫描器，和翻译器同一套规则，不会再出现
-        「高亮说是注释、翻译说是代码」；字符串里的「核核」也不会被误认
-        （扫描器碰到字符串会整段跳过）。
-        """
-        if 注释起 is not None and 注释起 >= 0:
-            self.setFormat(注释起, len(文本) - 注释起, 格式)
-
-    def highlightBlock(self, 文本):
-        if not self.开:
-            # 关闭高亮时也要把块状态归零，否则下次打开会读到陈旧状态，
-            # 把一整块凭空当成三引号串的续行。
-            self.setCurrentBlockState(0)
-            return
-        核 = self.主窗.内核
-        # 块状态：0 = 正常，1 = 在 ''' 里，2 = 在 """ 里，
-        # 3 = 在中文单引号三引号（‘‘‘）里，4 = 在中文双引号三引号（“““）里。
-        # 中文三引号不能和 ASCII 合并成同一状态：续行要让扫描器知道
-        # 开引号是中文（反斜杠按字面处理、收尾三连按连续引号尾部对齐）。
-        上态 = self.previousBlockState()
-        起始引号 = None
-        异常续 = (上态 == 5)
-        if 上态 == 1:
-            起始引号 = "'''"
-        elif 上态 == 2:
-            起始引号 = '"""'
-        elif 上态 == 3:
-            起始引号 = "‘‘‘"
-        elif 上态 == 4:
-            起始引号 = "“““"
-
-        串区, 注释起, 未闭合 = 核.扫描行(文本, 起始引号)
-        串状态 = 0
-        if 未闭合 and len(未闭合) == 3:
-            基 = 核.规范化单字(未闭合[0])
-            中文 = 未闭合[0] in 核.引号别名
-            if 基 == "'":
-                串状态 = 3 if 中文 else 1
-            else:
-                串状态 = 4 if 中文 else 2
-        if 注释起 is not None and 注释起 < 0:
-            注释起 = None
-
-        def 在串里(位置):
-            return any(起 <= 位置 < 止 for 起, 止 in 串区)
-
-        def 在注释里(位置):
-            return 注释起 is not None and 位置 >= 注释起
-
-        for 模式, 格式 in self.规则:
-            for m in re.finditer(模式, 文本):
-                起 = m.start()
-                # 字符串和注释里的内容不属于代码，任何规则都不该染上去。
-                # 注释这一条以前漏了：核核 核说(1) 核若 123 里的
-                # 「核说」「核若」「123」会被染成内置色/关键字色/数字色，
-                # 一条注释看起来花花绿绿像代码 —— 和字符串那条是同一个毛病。
-                if 在串里(起) or 在注释里(起):
-                    continue
-                self.setFormat(起, m.end() - 起, 格式)
-        self._标定义名(文本, 在串里, 在注释里)
-        # 异常名单独扫一遍（不走正则）—— 口径必须与翻译器对齐，见 _标异常名。
-        self._标异常名(文本, 在串里, 在注释里)
-        if 异常续:
-            self._标异常续行(文本, 在串里, 在注释里)
-        # 注释与字符串最后染：它们是最高优先级，任何规则都不该盖到头上。
-        self._标注释(文本, self.注释格式, 注释起 if 注释起 is not None else -1)
-        for 起, 止 in 串区:
-            self.setFormat(起, 止 - 起, self.字符串格式)
-
-        # 块状态：字符串状态优先；否则记住是否还在跨行异常元组括号里。
-        异常深 = self._异常括号后续状态(文本, 在串里, 在注释里, 异常续)
-        if 串状态:
-            self.setCurrentBlockState(串状态)
-        elif 异常深 > 0:
-            self.setCurrentBlockState(5)
-        else:
-            self.setCurrentBlockState(0)
 
 
 # ---------------------------------------------------------------------------
@@ -396,202 +45,12 @@ class 高亮器(QSyntaxHighlighter):
 # ---------------------------------------------------------------------------
 
 
-class 折叠数据(QTextBlockUserData):
-    """挂在块上的折叠标记。
-
-    为什么不用 QTextBlock.setUserState()：
-    **userState 被 QSyntaxHighlighter 内部占用** —— Qt 每次重新高亮都会
-    把上一块的 userState 往下一块传播（默认值 -1，即所有位都是 1）。
-    用一个位当折叠标记会和它打架：新文档里每一块都「看起来已折叠」；
-    而高亮一跑，真正的折叠标记又会被传播过来的值冲掉。
-    QTextBlockUserData 才是 Qt 给「用户自己的块级数据」准备的位置，
-    高亮器不碰它，且它会跟着块一起在编辑中搬运。
-    """
-
-    __slots__ = ("折叠", "区头文本", "区止块", "区界块")
-
-    def __init__(self):
-        super().__init__()
-        self.折叠 = False
-        # 折叠区缓存。折叠区() 要向下扫到区域结束，800 个并列折叠头
-        # 实测一次全文重算 32ms —— 是「有折叠时每敲一键重算全文」里
-        # 最贵的一项。而区域边界只由「本行的缩进与行尾冒号」和
-        # 「区域外第一个缩进不深于本行的行」两处决定，只要这两处没被
-        # 改到，缓存就依然成立（见 折叠区 / _缓存边界）。
-        self.区头文本 = None    # 建缓存时本行的文本
-        self.区止块 = None      # 区域最后一块
-        self.区界块 = None      # 让区域停下来的那一块（None = 一直到最后）
+from 编辑器部件 import 折叠数据  # noqa: E402,F401
 
 
-class 行号区(QWidget):
-    #: 折叠三角占用的左边距（像素）。行号是右对齐的，两者不会打架。
-    #: 这是**初值**：按行号调整宽度 会按当前字体把它调成 16~28，
-    #: 行号栏的宽度里也照这个数留白，三角才不会压到数字上。
-    折叠栏宽 = 16
 
-    def __init__(self, 编辑器):
-        super().__init__(编辑器)
-        self.编辑器 = 编辑器
-        # 给 QSS 一个钩子：行号栏是 QWidget 子类，会被全局 QWidget 的
-        # font-size 覆盖，必须靠 #gutter 规则才能跟正文字号一致。
-        self.setObjectName("gutter")
-        # 宽度按「最大行号位数」自适应，至少 3 位（58px）。
-        # 太窄时两位数就挤到边缘，正文看起来像被行号压住了。
-        self.宽度 = 58
-        self.setFixedWidth(self.宽度)
-        # 折叠三角的悬停高亮：移上去变亮，让用户知道这里能点
-        self._悬停块 = -1
-        self.setMouseTracking(True)
+from 编辑器部件 import 行号区  # noqa: E402,F401
 
-    def 按行号调整宽度(self, 总行数):
-        """按「最大行号位数」和当前字体的实际字宽算宽度。
-
-        以前是 `16 + 位数*9`，9 这个系数只在小字号下凑巧够用：
-        字号调到 20/22 时，三位数字实测要 35~39px，而宽度仍是 43，
-        减掉右边距 10 就只剩 33 —— 数字被裁掉一部分，
-        看起来就像行号「缺了一半」。
-        """
-        位数 = max(3, len(str(max(1, 总行数))))
-        fm = self.fontMetrics()
-        数字宽 = fm.horizontalAdvance("8" * 位数)
-        # 折叠栏跟着字号长：小字号 16px 够用，40 号字时三角要 24px 宽，
-        # 还按 16 算就会挤到行号上。上限 28，免得行号栏左边空一大块。
-        self.折叠栏宽 = max(16, min(28, fm.height() + 2))
-        # 10 = 右边距（paintEvent 里 drawText 用的是 宽度-10）；
-        # 左边要留够**整个折叠栏**，不是原来的 8px ——
-        # 行号右对齐后左端正好落在「宽度-10-数字宽」＝8，
-        # 而三角画在 2~16（大字号更宽），第一位数字被压在三角底下。
-        # 实测 9~40 号字全都重叠，40 号字时压掉 14px。
-        新宽 = max(28, 数字宽 + 10 + self.折叠栏宽)
-        if 新宽 != self.宽度:
-            self.宽度 = 新宽
-            self.setFixedWidth(新宽)
-            return True
-        return False
-
-    def sizeHint(self):
-        return QSize(self.宽度, 0)
-
-    def paintEvent(self, 事件):
-        色 = self.编辑器.主窗.主题
-        绘 = QPainter(self)
-        绘.fillRect(self.rect(), QColor(色["行号底"]))
-        绘.setFont(self.编辑器.font())
-
-        编辑器 = self.编辑器
-        块 = 编辑器.firstVisibleBlock()
-        号 = 块.blockNumber() + 1
-        # 坐标换算（这里错过两次，两次都表现为「行标是歪的」）：
-        #   blockBoundingGeometry 给的是**内容坐标**；加 contentOffset() 后
-        #   得到的是**视口坐标**，而不是行号栏自己的坐标。
-        #   行号栏和视口同属编辑器，但左上角并不重合：视口被 setViewportMargins
-        #   推到行号栏右边，视口上方还有样式表的 padding-top。
-        #   所以必须补上「视口 y - 行号栏 y」这个差。
-        #   上一版减的是 self.y()——行号栏的 y 恰好等于它自己的内边距（6px），
-        #   相当于把行号整体上移 6px，用户看到的就是行标歪、和正文对不齐。
-        偏移 = 编辑器.viewport().y() - self.y()
-        顶 = (
-            int(
-                编辑器.blockBoundingGeometry(块)
-                .translated(编辑器.contentOffset())
-                .top()
-            )
-            + 偏移
-        )
-
-        当前号 = 编辑器.当前行号()
-        while 块.isValid() and 顶 <= 事件.rect().bottom():
-            高 = int(编辑器.blockBoundingRect(块).height())
-            if 块.isVisible() and 顶 + 高 >= 事件.rect().top():
-                是当前 = 块.blockNumber() == 当前号
-                # 当前行的高亮带要**贯穿行号栏**。正文里那条带子画到
-                # 视口左边就断了，行号栏还是底色，看着像高亮少了半截；
-                # PyCharm / VS Code 都是整行连起来的。
-                if 是当前:
-                    绘.fillRect(0, 顶, self.宽度, 高, QColor(色["当前行"]))
-                # 当前行的行号用正文色，其余用行号灰（与 PyCharm 一致）；
-                # 眼睛跟着光标走时能立刻找到「我在第几行」。
-                if 是当前:
-                    绘.setPen(QPen(QColor(色["文本"])))
-                else:
-                    绘.setPen(QPen(QColor(色["行号字"])))
-                # 矩形高度用这一块的实际高度，垂直居中交给 AlignVCenter。
-                # 换字体（Cascadia/Consolas 行高不同）也不会错位。
-                绘.drawText(
-                    0, 顶, self.宽度 - 10, 高,
-                    Qt.AlignRight | Qt.AlignVCenter, str(号),
-                )
-                if 编辑器.可折叠(块):
-                    self._画折叠三角(绘, 块, 顶, 高, 色)
-            块 = 块.next()
-            顶 += 高
-            号 += 1
-
-    def _画折叠三角(self, 绘, 块, 顶, 高, 色):
-        """在行号左侧画折叠三角：展开是 ▼，已折叠是 ▶。
-
-        **尺寸随行高缩放**（P2-24）。以前三角写死 7×6 像素：
-        12 号字下勉强能看，把字号拉到 40 时行高 56px，
-        那个小三角缩在行的正中间，既看不清也不好点。
-        现在按行高的 22% 算半宽，夹在 [3, 折叠栏宽-4] 之内。
-        """
-        展开 = not self.编辑器.已折叠(块)
-        色键 = "行号字"
-        if 块.blockNumber() == self._悬停块:
-            色键 = "文本"          # 悬停时变亮，提示可点
-        绘.setPen(Qt.NoPen)
-        绘.setBrush(QColor(色.get(色键, 色["行号字"])))
-        中 = 顶 + 高 // 2
-        # 半宽上限按**折叠栏**算（栏宽随字号变），保证三角右缘始终
-        # 落在折叠栏内，不会压到右边的行号数字上。
-        半 = max(3, min(int(高 * 0.22), max(3, (self.折叠栏宽 - 4) // 2)))
-        横 = 半 * 2          # 横向占的格数
-        左 = max(2, (self.折叠栏宽 - 横) // 2)
-        if 展开:
-            # ▼ 向下的三角
-            绘.drawPolygon([
-                QPoint(左, 中 - 半), QPoint(左 + 横, 中 - 半),
-                QPoint(左 + 横 // 2, 中 + 半),
-            ])
-        else:
-            # ▶ 向右的三角
-            绘.drawPolygon([
-                QPoint(左, 中 - 半), QPoint(左, 中 + 半),
-                QPoint(左 + 横, 中),
-            ])
-        绘.setBrush(Qt.NoBrush)
-
-    def 折叠三角处(self, 位置):
-        """这个坐标是不是落在某个折叠三角上？是则返回块，否则 None。"""
-        if 位置.x() > self.折叠栏宽:
-            return None
-        块 = self.编辑器._块在y(位置.y())
-        if 块 is None or not 块.isVisible():
-            return None
-        return 块 if self.编辑器.可折叠(块) else None
-
-    def mousePressEvent(self, 事件):
-        if 事件.button() == Qt.LeftButton:
-            块 = self.折叠三角处(事件.position().toPoint())
-            if 块 is not None:
-                self.编辑器.切换折叠(块)
-                return
-        super().mousePressEvent(事件)
-
-    def mouseMoveEvent(self, 事件):
-        块 = self.折叠三角处(事件.position().toPoint())
-        新 = 块.blockNumber() if 块 is not None else -1
-        if 新 != self._悬停块:
-            self._悬停块 = 新
-            self.update()
-        self.setCursor(Qt.PointingHandCursor if 块 is not None else Qt.ArrowCursor)
-        super().mouseMoveEvent(事件)
-
-    def leaveEvent(self, 事件):
-        if self._悬停块 != -1:
-            self._悬停块 = -1
-            self.update()
-        super().leaveEvent(事件)
 
 
 # ---------------------------------------------------------------------------
@@ -639,12 +98,19 @@ class 编辑器(QPlainTextEdit):
         # 用覆盖层显示（原生那层已设透明，见上）
         self._建占位层()
         self.文件路径 = None
+        # 会话恢复用的延迟装载：先建空编辑器占住标签，切到该标签/保存/运行/
+        # 取文本时再读盘，避免启动时同步读取并高亮几十个大文件。
+        self._延迟载入路径 = None
+        self._延迟载入中 = False
+        self._载入中 = False
+        self._高亮刷新中 = False
         self.已改 = False
         # 文件的原始编码（由 核.读源码(路径, 返回编码=True) 给出）。
         # 保存时按它写回 —— 以前一律 UTF-8，打开 GBK 文件改一个字再存
         # 就把编码**静默**改掉了，别的老工具打开全是乱码。
         # 新建文档默认 UTF-8。
         self.编码 = "utf-8"
+        self.行尾 = "\n"
         # 制表宽从主窗读：设置里改缩进要作用于**已打开**的文档，
         # 以前写死 4，只有新建的文档才拿到新值。
         try:
@@ -695,6 +161,26 @@ class 编辑器(QPlainTextEdit):
         self.textChanged.connect(self.隐藏补全)
 
         self.高亮 = 高亮器(self.document(), 主窗)
+
+        # 大文档高亮分批调度：置文本/换主题时不超过一批的同步染完，
+        # 超过的按块分批 rehighlightBlock，让 GUI 线程能处理输入和重绘。
+        self._高亮待刷新 = False
+        self._高亮块 = 0
+        self._高亮总块 = 0
+        self._高亮批大小 = 320
+        self._高亮定时器 = QTimer(self)
+        self._高亮定时器.setSingleShot(False)
+        self._高亮定时器.setInterval(1)
+        self._高亮定时器.timeout.connect(self._高亮下一批)
+
+        # 文档符号与大纲的文档级缓存（按内容版本失效）：
+        # 切换标签、重复请求大纲/补全时直接命中，不再每次全文重扫。
+        self._内容版本 = 0
+        self._符号缓存版本 = -1
+        self._符号缓存 = None
+        self._大纲缓存版本 = -1
+        self._大纲缓存宽 = None
+        self._大纲缓存 = None
 
         # 界面刷新去抖器：文本/光标变化都攒到这里，避免在输入过程中
         # 同步改窗口标题和状态栏（那会引起重排重绘并丢字）
@@ -748,27 +234,115 @@ class 编辑器(QPlainTextEdit):
                 QFontMetrics(字体).horizontalAdvance(" ") * self.制表宽
             )
 
-    def 换主题(self):
-        # 换主题只改配色，一个字符都没动 —— 不能因此把文档标成「已改」。
-        #
-        # 为什么会被标脏：rehighlight() 会重跑整个文档的高亮，而它内部
-        # 给每个块重设格式会触发 QSyntaxHighlighter 的 contentsChange，
-        # 再经 Qt 转成 textChanged → _文本变化() → 已改 = True。
-        # 实测：打开文件（已改 False）→ 换浅色主题 → 已改 True，
-        # 每个标签都挂上 ●、退出时被挨个问要不要保存。
-        # 用 _载入中 兜住：_文本变化 与 _补记已改 都靠它早退（它们本来是
-        # 给「从磁盘装载/置文本」用的同一套闸门，语义正好吻合 ——
-        # 「这期间文档内容的变化不算用户改动」）。
-        原已改 = self.已改
-        self._载入中 = True
+    def _取消高亮调度(self):
+        定时 = getattr(self, "_高亮定时器", None)
+        if 定时 is not None:
+            定时.stop()
+        self._高亮块 = 0
+        self._高亮总块 = 0
+
+    def _安排全文高亮(self):
+        """装载/换主题/切高亮后安排全文重染：小文档同步，大文档分批。"""
+        高 = getattr(self, "高亮", None)
+        if 高 is None or not getattr(高, "开", True):
+            self._取消高亮调度()
+            self._高亮待刷新 = False
+            return
+        self._取消高亮调度()
+        self._高亮待刷新 = False
         try:
-            self.高亮.重建()
-            self.高亮.rehighlight()
+            总 = self.document().blockCount()
+        except RuntimeError:
+            return
+        if 总 <= self._高亮批大小:
+            高.挂起 = False
+            self._高亮刷新中 = True
+            try:
+                高.rehighlight()
+            finally:
+                self._高亮刷新中 = False
+            return
+        # 大文档：先挂起，避免 setPlainText 触发逐块全量高亮；
+        # 定时器每 1ms 染一批，GUI 线程在批间可正常处理输入与重绘。
+        高.挂起 = True
+        self._高亮块 = 0
+        self._高亮总块 = 总
+        self._高亮定时器.start(1)
+
+    def _高亮下一批(self):
+        高 = getattr(self, "高亮", None)
+        if 高 is None or not getattr(高, "开", True):
+            self._取消高亮调度()
+            return
+        try:
+            文档 = self.document()
+            总 = 文档.blockCount()
+        except RuntimeError:
+            self._取消高亮调度()
+            return
+        起 = max(0, self._高亮块)
+        止 = min(总, 起 + self._高亮批大小)
+        高.挂起 = False
+        self._高亮刷新中 = True
+        try:
+            for 号 in range(起, 止):
+                块 = 文档.findBlockByNumber(号)
+                if 块.isValid():
+                    高.rehighlightBlock(块)
         finally:
-            self._载入中 = False
-            # 兜底还原：即使将来有人把 _文本变化 里的 _载入中 判断去掉，
-            # 换主题也不该改带走已改状态。
-            self.已改 = 原已改
+            self._高亮刷新中 = False
+        self._高亮块 = 止
+        if self._高亮块 >= 总:
+            self._取消高亮调度()
+            高.挂起 = False
+
+    def 刷新待刷高亮(self):
+        """标签切回来时，补上换主题期间为后台标签延迟的高亮。"""
+        if getattr(self, "_高亮待刷新", False):
+            self._安排全文高亮()
+
+    # —— 文档级分析缓存 ——
+
+    def 符号名们(self):
+        """当前文档 definitions/imports 名字列表，按内容版本缓存。"""
+        if self._符号缓存版本 == self._内容版本 and self._符号缓存 is not None:
+            return self._符号缓存
+        结果 = 语法扫描.文档定义名(self.取文本())
+        self._符号缓存 = 结果
+        self._符号缓存版本 = self._内容版本
+        return 结果
+
+    def 大纲条目(self, 制表宽=None):
+        """当前文档大纲条目，按内容版本 + 制表宽缓存。"""
+        宽 = self.制表宽 if 制表宽 is None else 制表宽
+        try:
+            宽 = max(1, int(宽 or 4))
+        except (TypeError, ValueError):
+            宽 = 4
+        if (self._大纲缓存版本 == self._内容版本
+                and self._大纲缓存宽 == 宽
+                and self._大纲缓存 is not None):
+            return self._大纲缓存
+        结果 = 语法扫描.取大纲(self.取文本(), 宽)
+        self._大纲缓存 = 结果
+        self._大纲缓存版本 = self._内容版本
+        self._大纲缓存宽 = 宽
+        return 结果
+
+    def 换主题(self, 立即=True):
+        # 换主题只改配色，一个字符都没动 —— 不能因此把文档标成「已改」。
+        # 高亮刷新统一走 _高亮刷新中 闸门：期间 rehighlight/rehighlightBlock
+        # 触发的 textChanged 不算用户改动，也不会把已改标脏。
+        原已改 = self.已改
+        self._取消高亮调度()
+        self.高亮.重建()
+        if 立即:
+            self._安排全文高亮()
+        else:
+            # 后台标签：先把旧格式留着（隐藏不可见），等切回来再刷。
+            self.高亮.挂起 = True
+            self._高亮待刷新 = True
+        self.已改 = 原已改
         self.行号.update()
         # 应用样式表会重置 viewportMargins，必须重设，否则文字会贴到最左边
         self.重设行号边距()
@@ -843,8 +417,18 @@ class 编辑器(QPlainTextEdit):
         设置没生效。这里让高亮器自己在 highlightBlock 里直接返回，
         再 rehighlight 一次把已染上的颜色洗掉。
         """
+        self._取消高亮调度()
         self.高亮.开 = bool(开)
-        self.高亮.rehighlight()
+        if not self.高亮.开:
+            self._高亮待刷新 = False
+            self.高亮.挂起 = False
+            self._高亮刷新中 = True
+            try:
+                self.高亮.rehighlight()
+            finally:
+                self._高亮刷新中 = False
+        else:
+            self._安排全文高亮()
 
     # —— 代码补全 ——
     #
@@ -961,7 +545,22 @@ class 编辑器(QPlainTextEdit):
         if not 前缀 and not 强制:
             self.隐藏补全()
             return
-        候选 = 补全.候选(self.toPlainText(), 前缀, getattr(self.主窗, "内核", None))
+        定义 = getattr(self, "_符号缓存", None)
+        版本 = getattr(self, "_内容版本", 0)
+        if getattr(self, "_符号缓存版本", -1) != 版本 or 定义 is None:
+            try:
+                定义 = self.符号名们()
+            except Exception as e:  # noqa: BLE001 - 缓存计算出错时回退旧路径，不能拖垮补全
+                try:
+                    import 错误记录
+                    错误记录.记录("编辑器符号补全", e)
+                except Exception:  # noqa: BLE001
+                    pass
+                定义 = None
+        if 定义 is not None:
+            候选 = 补全.候选("", 前缀, getattr(self.主窗, "内核", None), 定义=定义)
+        else:
+            候选 = 补全.候选(self.toPlainText(), 前缀, getattr(self.主窗, "内核", None))
         if not 候选:
             self.隐藏补全()
             return
@@ -1131,7 +730,30 @@ class 编辑器(QPlainTextEdit):
         # 切标签/隐藏编辑器时子控件不会自动收起，必须显式隐藏，
         # 否则切回来时旧的候选弹层会突然冒出来。
         self.隐藏补全()
+        # 后台标签不继续跑分批高亮定时器：既省 CPU，也避免多个隐藏文档
+        # 的定时器同时抢事件循环；切回来时由主窗调 刷新待刷高亮() 续上。
+        定时 = getattr(self, "_高亮定时器", None)
+        if 定时 is not None and 定时.isActive():
+            self._取消高亮调度()
+            self.高亮.挂起 = True
+            self._高亮待刷新 = True
         super().hideEvent(事件)
+
+    def 释放资源(self):
+        """从标签栏移除时停掉本编辑器所有定时器，避免遗留回调抢事件循环。"""
+        定时 = getattr(self, "_高亮定时器", None)
+        if 定时 is not None:
+            try:
+                定时.stop()
+            except RuntimeError:
+                pass
+        for 名 in ("_补全定时器", "_界面刷新任务"):
+            器 = getattr(self, 名, None)
+            if 器 is not None:
+                try:
+                    器.stop()
+                except RuntimeError:
+                    pass
 
     # —— 出错行高亮 ——
 
@@ -2082,8 +1704,21 @@ class 编辑器(QPlainTextEdit):
         连续快速输入（尤其配合输入法）时会丢字，用户看到的就是「吞字」。
         现在改成去抖：无论触发多少次，只在一个事件循环之后做一次。
         """
-        if getattr(self, "_载入中", False):
+        if getattr(self, "_载入中", False) or getattr(self, "_高亮刷新中", False):
             return
+        # 内容版本递增：符号/大纲缓存按它失效；普通输入后符号缓存等到
+        # 真正被请求时再重算，不会在每次按键同步扫全文。
+        self._内容版本 = getattr(self, "_内容版本", 0) + 1
+        # 如果大文档的分批高亮还在进行：后续批次继续，用户改过的块
+        # 由 Qt 实时重染；若改动落在已扫描区之前，从改动前一块起重扫。
+        if getattr(self, "_高亮定时器", None) is not None and self._高亮定时器.isActive():
+            self.高亮.挂起 = False
+            try:
+                self._高亮总块 = self.document().blockCount()
+            except RuntimeError:
+                pass
+            if getattr(self, "_高亮块", 0) > self.textCursor().blockNumber():
+                self._高亮块 = max(0, self.textCursor().blockNumber() - 1)
         # 用户一改内容，之前标出的出错行位置就不可信了，先撤掉高亮
         if getattr(self, "_错误行", None) is not None:
             self.清除错误行()
@@ -3083,6 +2718,13 @@ class 编辑器(QPlainTextEdit):
     # —— 文件 ——
 
     def 取文本(self):
+        # 会话恢复的延迟标签：任何要读全文的路径（保存/运行/查找/补全/大纲）
+        # 先确保内容已从磁盘载入，调用方不需要知道延迟装载的存在。
+        if getattr(self, "_延迟载入路径", None):
+            主窗 = getattr(self, "主窗", None)
+            确保 = getattr(主窗, "_确保文档已载入", None)
+            if 确保 is not None:
+                确保(self)
         return self.toPlainText()
 
     def 置文本(self, 文本, 标记已改=False):
@@ -3093,6 +2735,9 @@ class 编辑器(QPlainTextEdit):
         后续保存/运行就会用磁盘上的旧内容。
         """
         self.隐藏补全()
+        self._取消高亮调度()
+        self._高亮待刷新 = False
+        self.高亮.挂起 = True
         self._载入中 = True
         try:
             self.setPlainText(文本)
@@ -3102,6 +2747,13 @@ class 编辑器(QPlainTextEdit):
             # 之后 _文本变化 被这道闸挡住，用户打字不再被算作「已修改」，
             # 保存按钮一直是灰的、关标签也不提示保存。
             self._载入中 = False
+        # 内容版本推进：旧缓存（符号/大纲）整份作废，由版本号自然失效。
+        self._内容版本 = getattr(self, "_内容版本", 0) + 1
+        self._符号缓存 = None
+        self._符号缓存版本 = -1
+        self._大纲缓存 = None
+        self._大纲缓存版本 = -1
+        self._大纲缓存宽 = None
         # 整份文本换了，旧的出错行高亮也不再有意义
         self.清除错误行()
         # 整份文本都换了，旧的折叠状态没有意义（userState 也随旧块一起没了）
@@ -3129,6 +2781,9 @@ class 编辑器(QPlainTextEdit):
         # 如果整份文本换掉之后 modified 还停在 True，后面任何一次
         # 自动高亮都会把这份新载入的文档又标成已改。
         self.document().setModified(bool(标记已改))
+        # 全文装好后再安排高亮：小文档同步染完，大文档分批染，
+        # 期间文档保持未修改（_高亮刷新中 闸门）。
+        self._安排全文高亮()
         if hasattr(self, "主窗") and self.主窗 is not None:
             self.主窗.刷新标签(self)
             # 当前文档无论已改与否都要刷标题：重新加载把已改从 True

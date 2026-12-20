@@ -11,12 +11,10 @@
 """
 
 import codecs
-import json
 import os
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -33,10 +31,16 @@ from PySide6.QtWidgets import (
 
 import 主题
 import 配置
+import 错误记录
+import 工坊运行
+import 工坊外部库
+import 工坊菜单
 import 版本控制
 import 界面核心
 import 大纲
 from 编辑器 import 编辑器
+
+记错误 = 错误记录.记录
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, 这里)
@@ -173,9 +177,12 @@ class 主窗(QMainWindow):
         #: 存配置()（退出、改字号、应用设置）又把会话值写回磁盘。
         self._持久项目目录 = self.项目目录
         self.进程 = None
-        self._输出 = queue.Queue()
+        self._输出 = queue.Queue(maxsize=工坊运行.输出队列上限)
         self._轮询 = None
         self._读线程 = None
+        # 后台收尾 worker（异步停止/退出用）：持有引用，退出时短暂等待。
+        self._清理线程们 = []
+        self._清理锁 = threading.Lock()
         # 程序是不是正在退出。closeEvent 里靠它判断「该不该弹模态框」——
         # 退出流程中弹模态框会把事件循环卡死。
         self._正在退出 = False
@@ -599,11 +606,23 @@ class 主窗(QMainWindow):
                 pass
             self.大纲提示.setText("")
             return
+        if getattr(self.当前, "_延迟载入路径", None):
+            # 延迟恢复的标签还没读盘；不要为了刷大纲同步把大文件拉进来
+            try:
+                self.大纲.设大纲([])
+                self.大纲提示.setText("")
+            except RuntimeError:
+                pass
+            return
         try:
             宽 = max(1, int(getattr(self.当前, "制表宽", getattr(self, "制表宽", 4)) or 4))
         except (TypeError, ValueError):
             宽 = 4
-        条目 = 大纲.取大纲(self.当前.取文本(), 宽)
+        取条目 = getattr(self.当前, "大纲条目", None)
+        if 取条目 is not None:
+            条目 = 取条目(宽)
+        else:
+            条目 = 大纲.取大纲(self.当前.取文本(), 宽)
         try:
             self.大纲.设大纲(条目)
             self.大纲提示.setText(("%d 项" % len(条目)) if 条目 else "")
@@ -1181,6 +1200,7 @@ class 主窗(QMainWindow):
         except Exception as e:  # noqa: BLE001
             # 导出器自己抛异常时不能让它冒到 Qt 槽里（界面无反应），
             # 也不能把「导出失败」说成「源码有问题」——错因要原样说出来。
+            记错误("导出 Python", e)
             self.状态("导出出错：%s" % e)
             QMessageBox.warning(
                 self, "导出失败",
@@ -1286,8 +1306,8 @@ class 主窗(QMainWindow):
         # 「最近打开」点开指向旧路径（P1-9）。
         try:
             self.装载项目树(self.项目目录, 记住=False)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            记错误("重命名后刷新项目树", e)
         # 最近打开里旧路径要先摘掉：点开会提示「文件不存在」，而且
         # 不清理的话重命名前那一条会一直占着位置。
         旧规范 = os.path.normcase(os.path.abspath(旧路径))
@@ -1338,6 +1358,7 @@ class 主窗(QMainWindow):
             框.输入框.setFocus()
             return 框
         except Exception as e:  # noqa: BLE001
+            记错误("打开项目查找框", e)
             self.状态("打不开项目查找框：%s" % e)
             return None
 
@@ -1356,6 +1377,7 @@ class 主窗(QMainWindow):
             try:
                 目标 = self.打开(路径)
             except Exception as e:  # noqa: BLE001
+                记错误("打开文件", e)
                 目标 = None
                 self.状态("打不开：%s（%s）" % (路径, e))
         if 目标 is None:
@@ -1401,6 +1423,76 @@ class 主窗(QMainWindow):
             序 += 1
         return "未命名 %d" % 序
 
+    def _确保文档已载入(self, 编):
+        """把会话恢复时延迟装载的标签真正读进编辑器。返回是否已载入。"""
+        if 编 is None or not _还活着(编):
+            return False
+        路径 = getattr(编, "_延迟载入路径", None)
+        if not 路径:
+            return True
+        if getattr(编, "_延迟载入中", False):
+            return False
+        编._延迟载入中 = True
+        try:
+            try:
+                内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
+            except (OSError, UnicodeDecodeError) as e:
+                self.状态(self.内核.读失败说明(e, 路径))
+                编._延迟载入路径 = None
+                self._丢弃延迟失败文档(编)
+                return False
+            if "\x00" in 内容:
+                self.状态("这不是文本文件：%s" % os.path.basename(路径))
+                编._延迟载入路径 = None
+                self._丢弃延迟失败文档(编)
+                return False
+            编.编码 = 编码
+            编.行尾 = self._认行尾(内容)
+            编._延迟载入路径 = None
+            编._磁盘签名 = self._取磁盘签名(路径)
+            编.置文本(内容.replace("\r\n", "\n").replace("\r", "\n"))
+            self.刷新标签(编)
+            if self.当前 is 编:
+                self._刷新标题()
+                self.更新状态栏()
+                self._刷新大纲()
+            return True
+        finally:
+            try:
+                编._延迟载入中 = False
+            except RuntimeError:
+                pass
+
+    def _丢弃延迟失败文档(self, 编):
+        """延迟装载时发现文件读不了：静默移除这个占位标签，必要时补空白页。"""
+        try:
+            if 编 not in self.文档集:
+                return
+            索引 = self.文档集.index(编)
+            self.文档集.remove(编)
+            if 0 <= 索引 < self.标签栏.count():
+                self.标签栏.removeTab(索引)
+            if self.当前 is 编:
+                self.当前 = None
+            if 编.parent() is not None:
+                编.setParent(None)
+            try:
+                释放 = getattr(编, "释放资源", None)
+                if 释放 is not None:
+                    释放()
+                编.deleteLater()
+            except RuntimeError:
+                pass
+            if not self.文档集:
+                self.新建()
+            elif self.当前 is None:
+                新索引 = min(索引, len(self.文档集) - 1)
+                self._显示文档(self.文档集[新索引])
+                if 0 <= 新索引 < self.标签栏.count():
+                    self.标签栏.setCurrentIndex(新索引)
+        except (RuntimeError, ValueError):
+            pass
+
     def _显示文档(self, 编):
         self.无文档提示.hide()
         if self.当前 is not None and self.当前 is not 编:
@@ -1427,7 +1519,21 @@ class 主窗(QMainWindow):
         self._刷新标题()
         self.更新状态栏()
         编.setFocus()
-        self._刷新大纲()
+        if getattr(编, "_延迟载入路径", None):
+            # 会话恢复的占位标签：先完成首屏绘制，下一轮事件循环再读盘/高亮。
+            try:
+                self.大纲.设大纲([])
+                self.大纲提示.setText("")
+            except (AttributeError, RuntimeError):
+                pass
+            QTimer.singleShot(
+                0, lambda d=编: self._确保文档已载入(d) if _还活着(d) else None
+            )
+        else:
+            待刷 = getattr(编, "刷新待刷高亮", None)
+            if 待刷 is not None:
+                待刷()
+            self._刷新大纲()
 
     def _标签按下(self, 事件):
         索引 = self.标签栏.tabAt(事件.position().toPoint())
@@ -1600,6 +1706,12 @@ class 主窗(QMainWindow):
         # 关后台标签不会走 _显示文档，少了这次重算，标签变少后还会停在中间截断
         self._调标签截断()
         编.setParent(None)
+        try:
+            释放 = getattr(编, "释放资源", None)
+            if 释放 is not None:
+                释放()
+        except RuntimeError:
+            pass
         编.deleteLater()
         if self.当前 is 编:
             self.当前 = None
@@ -1819,7 +1931,7 @@ class 主窗(QMainWindow):
         self.状态("已重新加载 %s" % os.path.basename(路径))
         return True
 
-    def 打开(self, 路径, 记最近=True):
+    def 打开(self, 路径, 记最近=True, 延迟=False):
         # 去重要在 abspath 之后比（P1-27）：相对路径与绝对路径指向
         # 同一个文件时必须只开一个标签。
         规范 = self._规范路径(路径)
@@ -1846,22 +1958,38 @@ class 主窗(QMainWindow):
         if not os.path.isfile(路径):
             self.状态("文件不存在：%s" % 路径)
             return None
+        编 = 编辑器(self)
+        编.文件路径 = os.path.abspath(路径)
+        编.textChanged.connect(self._大纲_排队刷新)
+        编._磁盘签名 = self._取磁盘签名(编.文件路径)
+        if 延迟:
+            # 会话恢复：只建空编辑器占位，读取/解码/高亮推迟到切到该标签之后。
+            编._延迟载入路径 = 编.文件路径
+            编.行尾 = "\n"
+            编.hide()
+            self.文档集.append(编)
+            self.标签栏.addTab(self._文件名(编))
+            return 编
         try:
             内容, 编码 = self.内核.读源码(路径, 返回编码=True, 严格=True)
         except (OSError, UnicodeDecodeError) as e:
             self.状态(self.内核.读失败说明(e, 路径))
+            try:
+                编.deleteLater()
+            except RuntimeError:
+                pass
             return None
         if "\x00" in 内容:
             self.状态("这不是文本文件：%s" % os.path.basename(路径))
+            try:
+                编.deleteLater()
+            except RuntimeError:
+                pass
             return None
-        编 = 编辑器(self)
-        编.文件路径 = os.path.abspath(路径)
-        编.textChanged.connect(self._大纲_排队刷新)
         # 记住这个文件原本是什么编码，保存时按它写回（见 编辑器.编码）。
         编.编码 = 编码
         编.行尾 = self._认行尾(内容)
         编.置文本(内容.replace("\r\n", "\n").replace("\r", "\n"))
-        编._磁盘签名 = self._取磁盘签名(编.文件路径)
         编.hide()
         self.文档集.append(编)
         self.标签栏.addTab(self._文件名(编))
@@ -2246,6 +2374,25 @@ class 主窗(QMainWindow):
 
     # ================= 运行 =================
 
+    def _等外部库探测(self, 超时=2.0):
+        """F5 前短暂等待后台外部库探测（正常早已完成，无感）。"""
+        状态 = getattr(self, "_外部库探测", None)
+        if not 状态:
+            return
+        事件 = 状态.get("事件")
+        if 事件 is not None:
+            try:
+                事件.wait(max(0.0, float(超时)))
+            except (TypeError, ValueError):
+                pass
+        if not 状态.get("完成"):
+            self.状态("本机 Python 库仍在后台探测，本次先按现有路径运行")
+            return
+        if getattr(self, "_外部库探测", None) is 状态:
+            self._外部库探测 = None
+        if 状态.get("包"):
+            self.状态("已挂载本机 Python 库：%s" % "；".join(状态["包"]))
+
     def _内核命令(self, 文件):
         if getattr(sys, "frozen", False):
             return [sys.executable, "--内核", 文件]
@@ -2297,7 +2444,7 @@ class 主窗(QMainWindow):
         # 队列要在开新进程之前换一个新的：旧读线程可能已经在关流前读到了
         # 数据、只是还没被 _吸输出 取走，那些残留会打在新一轮运行的开头。
         换队列 = getattr(self, "_输出", None)
-        self._输出 = queue.Queue()
+        self._输出 = queue.Queue(maxsize=工坊运行.输出队列上限)
         # 解码器也要跟着这一轮走：_再捞管道 补捞尾巴时要用**同一个**，
         # 否则读线程攥着的半个汉字和补捞到的后半个会各变成一个替换符。
         self._输出解码 = codecs.getincrementaldecoder("utf-8")("replace")
@@ -2311,6 +2458,7 @@ class 主窗(QMainWindow):
                     换队列.get_nowait()
                 except queue.Empty:
                     break
+        self._等外部库探测(2.0)
         命令 = self._内核命令(self.当前.文件路径)
         self._写控制台("> " + " ".join(命令[1:]) + "\n", 记入本轮=False)
 
@@ -2381,7 +2529,7 @@ class 主窗(QMainWindow):
                 except (OSError, ValueError):
                     break
                 if 块:
-                    队列.put(解码.decode(块))
+                    工坊运行.队列入队(队列, 解码.decode(块))
                     空读 = 0
                     continue
                 已结束 = 进程.poll() is not None
@@ -2408,7 +2556,7 @@ class 主窗(QMainWindow):
             # 没有残留；真有的话让它变成替换符，总比悄悄丢掉强）。
             尾 = 解码.decode(b"", True)
             if 尾:
-                队列.put(尾)
+                工坊运行.队列入队(队列, 尾)
 
     def _检查进程(self):
         self._吸输出()
@@ -2416,17 +2564,17 @@ class 主窗(QMainWindow):
             码 = self.进程.returncode
             读 = getattr(self, "_读线程", None)
             if 读 is not None and 读.is_alive():
-                读.join(timeout=1.0)
-            # 读线程万一没能在 1 秒内排空（负载高、输出量大），这里再主动
+                读.join(timeout=0.6)
+            # 读线程万一没能在超时内排空（负载高、输出量大），这里再主动
             # 捞一次管道 —— _收尾 会把流关掉，关掉之后残留就再也拿不到了。
             # 实测过「有结束码、没有程序输出」的回归，漏的就是这一手。
             self._再捞管道()
-            self._吸输出()
+            self._吸输出(全部=True)
             self._收尾()
-            # _收尾 会关流并最多 join 读线程 0.3s；这段时间里读线程可能
+            # _收尾 会关流并短暂 join 读线程；这段时间里读线程可能
             # 把最后一块/解码器尾字节塞进队列。再吸一次，别让「程序结束」
             # 先打印出来、程序自己最后一行却永远没机会显示。
-            self._吸输出()
+            self._吸输出(全部=True)
             self._写控制台("\n[程序结束，返回 %d]\n" % 码, 记入本轮=False)
             self.运行状态.setText("就绪")
             self._刷新运行状态样式("就绪")
@@ -2438,8 +2586,8 @@ class 主窗(QMainWindow):
             if 码 != 0:
                 try:
                     self._定位报错("".join(getattr(self, "_本轮输出", [])))
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    记错误("运行后定位报错", e)
             if self._轮询:
                 self._轮询.stop()
 
@@ -2472,9 +2620,9 @@ class 主窗(QMainWindow):
             if 共 is not None and (读 is None or not 读.is_alive()):
                 # 读线程已经收工，可以安全接着用它的解码器：
                 # 半个汉字的字节还在里面，这样拼起来才是完整的字。
-                队列.put(共.decode(剩余, True))
+                工坊运行.队列入队(队列, 共.decode(剩余, True))
             else:
-                队列.put(剩余.decode("utf-8", "replace"))
+                工坊运行.队列入队(队列, 剩余.decode("utf-8", "replace"))
 
     @staticmethod
     def _杀进程树(进程):
@@ -2495,32 +2643,7 @@ class 主窗(QMainWindow):
         但从 exe 里运行时必须用 taskkill /T 连整棵树一起杀。
         这里统一按「打包模式优先用 taskkill，失败再退回 kill」处理。
         """
-        # 进程已经自己结束、只是 _检查进程 还没来得及收尸时，PID 可能
-        # 已被系统复用。此时再 taskkill /PID 会误杀一个无关的新进程。
-        # 先 poll 一次，确认它还活着才动刀。
-        try:
-            if 进程.poll() is not None:
-                return
-        except (OSError, ValueError):
-            return
-        码 = None
-        if sys.platform == "win32":
-            try:
-                r = subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(进程.pid)],
-                    capture_output=True,
-                    timeout=15,
-                    creationflags=版本控制.无窗口标志(),
-                )
-                码 = r.returncode
-            except (OSError, subprocess.SubprocessError):
-                码 = None
-        if 码 != 0:
-            # taskkill 不可用 / 进程已经没了 / 非 Windows —— 退回普通 kill
-            try:
-                进程.kill()
-            except OSError:
-                pass
+        return 工坊运行.杀进程树(进程)
 
     def _刷新运行状态样式(self, 状态):
         """按运行状态给「运行中 / 就绪」那个标签换色。
@@ -2537,65 +2660,84 @@ class 主窗(QMainWindow):
         else:
             self.运行状态.setStyleSheet("")
 
-    def _收尾(self):
+    def _收尾(self, 进程=None, 读线程=None, 清引用=True):
         """关掉子进程的管道，并把进程/读线程引用一起清干净。
 
-        **必须同时清 `_读线程`**（0.2.7 修）：以前只关流、只把 进程 置 None，
-        读线程对象自己还活着。下一次 运行() 会直接覆盖 self._读线程，
-        旧线程从此没人管 —— 它正在 read1 上等数据，要等流被真正关闭
-        才会退出来，中途空转几百毫秒到几秒。连续运行十几次就是十几个
-        这样的僵尸线程在后台转，加上每次 _检查进程 里的 join(timeout=1.0)
-        都会等它，停止响应明显变慢。
+        `进程/读线程` 可显式传入（异步停止 worker 使用：此时主线程已把
+        `self.进程` 置 None，worker 只处理自己抓到的那一份）。
+        """
+        进程 = self.进程 if 进程 is None else 进程
+        线程 = getattr(self, "_读线程", None) if 读线程 is None else 读线程
+        if 进程 is None:
+            if 清引用:
+                self._读线程 = None
+            return
+        剩余线程 = 工坊运行.收尾进程(进程, 线程)
+        if 清引用:
+            self.进程 = None
+            # 还没退干净的读线程要保留引用：_再捞管道 靠它判断「管道能不能
+            # 直接读」。这里一律置 None 的话，_再捞管道 会以为读线程已经收工，
+            # 去和仍在 read1 上的线程抢同一个流。
+            self._读线程 = 剩余线程
+
+    def _后台收尾进程(self, 进程, 读线程, 杀=True):
+        """在后台线程杀进程并收尾，绝不阻塞 GUI 线程。"""
+        def 工作():
+            try:
+                if 杀:
+                    工坊运行.杀进程树(进程)
+            except Exception as e:  # noqa: BLE001 - 收尾失败要留诊断，但不能崩线程
+                记错误("停止运行进程", e)
+            try:
+                工坊运行.收尾进程(进程, 读线程)
+            except Exception as e:  # noqa: BLE001
+                记错误("进程收尾", e)
+            finally:
+                with self._清理锁:
+                    try:
+                        self._清理线程们.remove(当前)
+                    except ValueError:
+                        pass
+
+        当前 = threading.Thread(target=工作, name="运行收尾", daemon=True)
+        with self._清理锁:
+            self._清理线程们.append(当前)
+        当前.start()
+        return 当前
+
+    def _等后台收尾(self, 超时=2.5):
+        """退出/重跑前短暂等待后台收尾线程（通常几十毫秒就结束）。"""
+        with self._清理锁:
+            线程们 = list(self._清理线程们)
+        if not 线程们:
+            return
+        截止 = time.monotonic() + max(0.0, float(超时))
+        for 线 in 线程们:
+            剩余 = 截止 - time.monotonic()
+            if 剩余 <= 0:
+                break
+            try:
+                线.join(timeout=剩余)
+            except RuntimeError:
+                pass
+
+    def 停止(self, 静默=False):
+        """停止当前运行的子进程。
+
+        杀进程树（Windows 的 taskkill /T 最坏要等超时）与 join/wait 全部
+        丢到后台线程；GUI 线程立即清空引用并恢复界面状态，不卡界面。
         """
         进程 = self.进程
         线程 = getattr(self, "_读线程", None)
         if 进程 is None:
-            self._读线程 = None
-            return
-        for 名 in ("stdin", "stdout"):
-            流 = getattr(进程, 名, None)
-            if 流:
-                try:
-                    流.close()
-                except (OSError, ValueError):
-                    pass
-        # 收尸：Popen 的 returncode 只有 poll()/wait() 才会填上。
-        # 以前杀完直接把引用置 None，对象被回收时 subprocess 会报
-        # 「subprocess NNNN is still running」的资源警告（实测跑一次
-        # 界面测试就冒一条），Windows 上那个进程句柄也一直挂着没释放。
-        # 走到这里的进程要么已经自然结束、要么刚被 _杀进程树 杀过，
-        # 正常都是立刻返回；给 0.5 秒兜底，等不到就 poll 一下不强等。
-        try:
-            进程.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            try:
-                进程.poll()
-            except (OSError, ValueError):
-                pass
-        except (OSError, ValueError):
-            pass
-        self.进程 = None
-        # 流已经关了，读线程会很快从 read1 返回并退出；短暂 join 一下，
-        # 拿不到也不强等（daemon 线程，不会拖住退出）。
-        if 线程 is not None and 线程.is_alive():
-            try:
-                线程.join(timeout=0.3)
-            except RuntimeError:
-                pass
-        # 还没退干净的读线程要保留引用：_再捞管道 靠它判断「管道能不能
-        # 直接读」。这里一律置 None 的话，_收尾 后紧跟着的 _再捞管道 会
-        # 以为读线程已经收工，去和仍在 read1 上的线程抢同一个流。
-        self._读线程 = 线程 if (线程 is not None and 线程.is_alive()) else None
-
-    def 停止(self, 静默=False):
-        if self.进程 is None:
             if not 静默:
                 self.状态("当前没有在运行的程序")
             return
-        self._杀进程树(self.进程)
-        self._收尾()
+        self.进程 = None
+        self._读线程 = None
         if self._轮询:
             self._轮询.stop()
+        self._后台收尾进程(进程, 线程, 杀=True)
         if not 静默:
             self._写控制台("\n[已停止]\n", 记入本轮=False)
             self.运行状态.setText("就绪")
@@ -2685,10 +2827,14 @@ class 主窗(QMainWindow):
             # 所以先用 hasattr 挡一下，而不是靠 try 兜
             # （那样会把真 bug 也一起吞掉）。
             if self.当前 is not None and hasattr(self.当前, "取文本"):
-                定义 = _取静态检查().收集定义(self.当前.取文本())
-                池 |= set(定义.keys())
-        except Exception:  # noqa: BLE001 - 编辑器内部出错不该拖垮补全
-            pass
+                取符号 = getattr(self.当前, "符号名们", None)
+                if 取符号 is not None:
+                    池 |= set(取符号())
+                else:
+                    定义 = _取静态检查().收集定义(self.当前.取文本())
+                    池 |= set(定义.keys())
+        except Exception as e:  # noqa: BLE001 - 编辑器内部出错不该拖垮补全
+            记错误("控制台补全", e)
         if 前缀:
             池 = {x for x in 池 if x.startswith(前缀) and x != 前缀}
         return sorted(池)
@@ -2697,7 +2843,8 @@ class 主窗(QMainWindow):
         """安全地取 核 里的某张表。拿不到返回空字典。"""
         try:
             return getattr(核, 表名, {}) or {}
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            记错误("控制台补全词表", e)
             return {}
 
     def _当前词(self):
@@ -2833,8 +2980,30 @@ class 主窗(QMainWindow):
         游.movePosition(QTextCursor.End)
         self.控制台.setTextCursor(游)
         self.控制台.insertPlainText(文本)
+        self._裁剪控制台文档()
         if 贴底 and 条 is not None:
             条.setValue(条.maximum())
+
+    def _裁剪控制台文档(self):
+        """可见控制台文档有上限：超出最大行数/字符数时裁掉最旧部分。"""
+        try:
+            文档 = self.控制台.document()
+            总字 = 文档.characterCount()
+            总块 = 文档.blockCount()
+            if 总块 <= 工坊运行.可见最大行 and 总字 <= 工坊运行.可见最大字符:
+                return
+            剪 = QTextCursor(文档)
+            剪.movePosition(QTextCursor.Start)
+            if 总块 > 工坊运行.可见最大行:
+                目标块 = 文档.findBlockByNumber(总块 - 工坊运行.可见最大行)
+                if 目标块.isValid():
+                    剪.setPosition(目标块.position(), QTextCursor.KeepAnchor)
+            else:
+                多余 = 总字 - 工坊运行.可见最大字符
+                剪.setPosition(max(0, min(多余, 总字 - 1)), QTextCursor.KeepAnchor)
+            剪.removeSelectedText()
+        except (AttributeError, RuntimeError):
+            pass
 
     def 清空控制台(self):
         self.控制台.clear()
@@ -2845,13 +3014,28 @@ class 主窗(QMainWindow):
             缓.clear()
             self._本轮输出字 = 0
 
-    def _吸输出(self):
+    def _吸输出(self, 全部=False):
+        """把读线程送来的输出写进控制台。
+
+        默认一次最多消费一批（块数/字符数双阈值），剩余留到下一轮事件循环，
+        避免程序狂刷输出时 GUI 被同步写几千块卡死；进程收尾时传 全部=True
+        一次排空，保证「程序结束」标记不会抢在最后一行输出前面。
+        """
+        已处理 = 0
+        已写 = 0
         while True:
             try:
                 文本 = self._输出.get_nowait()
             except queue.Empty:
                 return
             self._写控制台(文本)
+            已处理 += 1
+            已写 += len(文本)
+            if not 全部 and (已处理 >= 工坊运行.每批最多块
+                             or 已写 >= 工坊运行.每批最多字符):
+                break
+        if not self._输出.empty():
+            QTimer.singleShot(0, self._吸输出)
 
     def _取检查池(self):
         if self._检查池 is None:
@@ -2969,8 +3153,8 @@ class 主窗(QMainWindow):
             self.状态("语法有误，详情见运行窗口")
             try:
                 self._定位报错(详情 or "")
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                记错误("语法检查定位报错", e)
         else:
             if 详情.strip():
                 self._露出运行窗()
@@ -2988,7 +3172,8 @@ class 主窗(QMainWindow):
             import 报错定位
 
             位 = 报错定位.解析出错位置(输出文本)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            记错误("解析报错位置", e)
             return False
         if not 位:
             return False
@@ -3136,6 +3321,7 @@ class 主窗(QMainWindow):
             self._版本历史.show()
             self._版本历史.raise_()
         except Exception as e:  # noqa: BLE001
+            记错误("打开版本历史", e)
             self.状态("打不开版本历史：%s" % e)
 
     def 关于(self):
@@ -3153,6 +3339,7 @@ class 主窗(QMainWindow):
             self._关于.show()
             self._关于.raise_()
         except Exception as e:  # noqa: BLE001
+            记错误("打开关于", e)
             self.状态("打不开关于：%s" % e)
 
     def 语法速查(self):
@@ -3344,6 +3531,7 @@ class 主窗(QMainWindow):
             self._版本窗.show()
             self._版本窗.raise_()
         except Exception as e:  # noqa: BLE001
+            记错误("打开版本控制面板", e)
             self.状态("打不开版本控制面板：%s" % e)
 
     def 快速打开(self):
@@ -3356,6 +3544,7 @@ class 主窗(QMainWindow):
             self._快速.exec()
             self._快速.deleteLater()
         except Exception as e:  # noqa: BLE001
+            记错误("快速打开", e)
             self.状态("快速打开失败：%s" % e)
 
     def 搜索回车(self):
@@ -3422,6 +3611,7 @@ class 主窗(QMainWindow):
             窗.show()
             窗.raise_()
         except Exception as e:  # noqa: BLE001
+            记错误("打开查找框", e)
             self.状态("打不开查找框：%s" % e)
 
     def 跳到行(self):
@@ -3443,6 +3633,7 @@ class 主窗(QMainWindow):
             框.exec()
             框.deleteLater()
         except Exception as e:  # noqa: BLE001
+            记错误("打开跳转框", e)
             self.状态("打不开跳转框：%s" % e)
 
     def 改字号(self, 差):
@@ -3480,7 +3671,8 @@ class 主窗(QMainWindow):
             from 编辑器 import 挑等宽字体
 
             return 挑等宽字体()
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            记错误("挑选等宽字体", e)
             return 主题.等宽候选[-1]
 
     def _套样式(self):
@@ -3566,6 +3758,7 @@ class 主窗(QMainWindow):
             框.exec()
             框.deleteLater()
         except Exception as e:  # noqa: BLE001
+            记错误("打开设置窗口", e)
             self.状态("设置窗口打不开：%s" % e)
         finally:
             # 构造函数/exec 中途抛异常时，设置对话框可能来不及走 关闭()，
@@ -3629,33 +3822,10 @@ class 主窗(QMainWindow):
     # ================= 菜单 =================
 
     @staticmethod
+    @staticmethod
     def _加动作(菜单, 文本, 命令, 提示=None, 键=None):
-        """往菜单里加一个动作。
+        return 工坊菜单.加动作(菜单, 文本, 命令, 提示=提示, 键=键)
 
-        父对象必须是**菜单**而不是主窗：菜单用完就销毁，
-        挂在主窗上的动作不会被回收 —— 每开一次菜单就往主窗里堆
-        四十来个 QAction，反复点几次内存就 steadily 涨上去。
-
-        `键` 只在菜单右侧显示成快捷键提示，**不参与按键分发**：
-
-        · 不能用「拼进文字」的做法（`"运行\\tF5"`）—— 那样所有依赖
-          `动作.text()` 的代码与测试都会拿到带制表符的名字，很难看。
-        · 也不能用默认的 setShortcut：那会把键注册到窗口级，
-          与 _绑快捷键 里的 QShortcut 撞车，同一个键触发两次
-          （F5 一次起两个进程）。
-        · 正确做法是 setShortcut 之后把它限定成 WidgetShortcut ——
-          只有当焦点在**这个菜单**上时才可能生效，而菜单是模态弹层、
-          弹出期间 QShortcut 不参与分发，两者不会同时触发。
-          菜单右侧照样会把键序列画出来，用户看得到。
-        """
-        动作 = QAction(文本, 菜单)
-        if 提示:
-            动作.setToolTip(提示)
-        if 键:
-            动作.setShortcut(QKeySequence(键))
-            动作.setShortcutContext(Qt.WidgetShortcut)
-        动作.triggered.connect(lambda _=False, c=命令: c())
-        return 动作
 
     def 弹主菜单(self, 锚):
         菜单 = self._建主菜单()
@@ -3672,157 +3842,9 @@ class 主窗(QMainWindow):
             菜单.deleteLater()
 
     def _建主菜单(self):
-        """把主菜单建好并返回（不弹出）。
+        """把主菜单建好并返回（不弹出），实现见 工坊菜单.py。"""
+        return 工坊菜单.建主菜单(self)
 
-        单独抽出来是为了能测：`弹主菜单` 会 exec() 阻塞在模态循环里，
-        测试拿不到菜单对象，也就没法断言「帮助菜单里到底有没有那几项」。
-        拆开之后测试可以拿到菜单逐个检查条目。
-        """
-        菜单 = QMenu(self)
-        # 勾选态的回填清单：菜单每次弹出都**重建**（见 弹主菜单 的 deleteLater），
-        # 但重建只保证「这一刻读到的状态」正确；同一份菜单若因某种原因
-        # 被复用，或者菜单打开期间状态被快捷键改掉，仍需要每次 aboutToShow
-        # 再按真实值重填一遍。清单和回填都留着，代价是一次几十项的比较。
-        self._勾选回填 = []
-        文件 = 菜单.addMenu("文件")
-        for 名, 命令, 键 in (
-            ("新建", self.新建, "Ctrl+N"),
-            ("打开…", self.打开文件, "Ctrl+O"),
-            ("快速打开…", self.快速打开, "Ctrl+P"),
-            ("打开文件夹…", self.选择项目目录, None),
-            ("保存", self.保存当前, "Ctrl+S"),
-            ("另存为…", self.另存为, "Ctrl+Shift+S"),
-            # 导出成 Python：给「想看看核语言到底被翻译成了什么」
-            # 或者「想拿去用别的 Python 工具跑」的人。
-            ("导出为 Python…", self.导出为Python, "Ctrl+Alt+E"),
-            # F2 早就绑好了，菜单里却一直找不到 —— 快捷键只有会背的人用得上。
-            ("重命名…", self.重命名当前, "F2"),
-            ("关闭标签", self.关闭当前, "Ctrl+W"),
-            ("退出", self.退出, None),
-        ):
-            文件.addAction(self._加动作(文件, 名, 命令, 键=键))
-
-        最近 = 文件.addMenu("最近打开")
-        self._最近菜单 = 最近
-        # 只列**磁盘上真的还在**的路径（P2-27）。
-        # 配置里那份 self.最近 是跨会话累积的：临时文件被删、U 盘拔掉、
-        # 项目改名之后，那里的条目就成了死链接 —— 点开只会弹「文件不存在」。
-        # 这里顺手把失效项从内存里摘掉（下次 存配置 就落盘清理了），
-        # 并在菜单底部给一个明确的清理入口，不用用户自己去翻配置文件。
-        #
-        # 填充逻辑抽成方法：加最近() 会延后重填一次，否则本次会话里
-        # 新保存/新打开的文件要等重启才出现在「最近打开」里。
-        self._填最近菜单(说失效=True)
-        菜单.addSeparator()
-
-        编 = 菜单.addMenu("编辑")
-        # 快捷键提示用 QKeySequence 的标准键取，不手写字符串：
-        # 「重做」在 Windows 上是 Ctrl+Y、别的平台上是 Ctrl+Shift+Z，
-        # 写死哪一个都会在另一半平台上骗人。这几项本身走的是
-        # QPlainTextEdit 自带的标准键，这里只负责把键面画出来。
-        for 名, 命令, 标准键 in (
-            ("撤销", self.撤销, QKeySequence.Undo),
-            ("重做", self.重做, QKeySequence.Redo),
-        ):
-            编.addAction(
-                self._加动作(编, 名, 命令, 键=QKeySequence(标准键).toString())
-            )
-        编.addSeparator()
-        for 名, 命令, 标准键 in (
-            ("剪切", self.剪切, QKeySequence.Cut),
-            ("复制", self.复制, QKeySequence.Copy),
-            ("粘贴", self.粘贴, QKeySequence.Paste),
-            ("全选", self.全选, QKeySequence.SelectAll),
-        ):
-            编.addAction(
-                self._加动作(编, 名, 命令, 键=QKeySequence(标准键).toString())
-            )
-        编.addSeparator()
-        for 名, 命令, 键 in (
-            ("注释 / 取消注释", self.切换注释, "Ctrl+/"),
-            ("查找 / 替换…", self.查找, "Ctrl+F"),
-            ("在项目中查找…", self.在项目中查找, "Ctrl+Shift+F"),
-            ("转到行…", self.跳到行, "Ctrl+G"),
-        ):
-            编.addAction(self._加动作(编, 名, 命令, 键=键))
-        菜单.addSeparator()
-
-        码 = 菜单.addMenu("代码")
-        for 名, 命令, 键 in (
-            ("折叠当前块", self.折叠当前, "Ctrl+Shift+["),
-            ("展开当前块", self.展开当前, "Ctrl+Shift+]"),
-            ("全部折叠", self.全部折叠, "Ctrl+Shift+9"),
-            ("全部展开", self.全部展开, "Ctrl+Shift+0"),
-        ):
-            码.addAction(self._加动作(码, 名, 命令, 键=键))
-        菜单.addSeparator()
-
-        运 = 菜单.addMenu("运行")
-        for 名, 命令, 键 in (
-            ("运行", self.运行, "F5"),
-            ("停止", lambda: self.停止(), "Shift+F5"),
-            ("检查语法", self.检查语法, "F9"),
-            ("未定义清单", self.打开未定义清单, None),
-        ):
-            运.addAction(self._加动作(运, 名, 命令, 键=键))
-        菜单.addSeparator()
-
-        视 = 菜单.addMenu("视图")
-        # 主题两项也画成勾选态：和下面几个开关同一套观感，
-        # 点开菜单一眼看得出「现在是深色还是浅色」，不用先点一下再看界面。
-        for 名 in ("深色", "浅色"):
-            动作 = self._加动作(视, 名 + "主题", lambda n=名: self.换主题(n))
-            动作.setCheckable(True)
-            动作.setChecked(self.主题名 == 名)
-            视.addAction(动作)
-            # 这两项是**互斥**的：点「浅色」时 Qt 只会勾上它，
-            # 不会自动取消「深色」—— 必须每次弹出前按 主题名 重填一遍。
-            self._勾选回填.append((动作, lambda n=名: self.主题名 == n))
-        视.addSeparator()
-        # 这几项是**开关**，用可勾选动作，并在打开菜单时按真实状态回填。
-        # 以前它们全是普通动作：点开菜单看不出「项目栏现在到底开没开」，
-        # 只能点一下再观察界面上有没有变化 —— 而「显示行号」这种
-        # 改变很细微，不盯着看根本分不出刚才那一下是开还是关。
-        for 名, 命令, 状态取值 in (
-            ("项目栏", self.切换项目栏, lambda: self._项目可见),
-            ("语法对照表", self.切换对照表, lambda: self._对照可见),
-            ("运行窗口", self.切换运行窗, lambda: self._运行可见),
-            ("显示行号", self.切换行号, lambda: self.显示行号),
-            ("显示缩进参考线", self.切换缩进线, lambda: self.显示缩进线),
-        ):
-            动作 = self._加动作(视, 名, 命令)
-            动作.setCheckable(True)
-            try:
-                动作.setChecked(bool(状态取值()))
-            except (AttributeError, RuntimeError):
-                pass
-            视.addAction(动作)
-            self._勾选回填.append((动作, 状态取值))
-        视.addSeparator()
-        for 名, 命令, 键 in (
-            ("增大字号", lambda: self.改字号(1), "Ctrl+="),
-            ("减小字号", lambda: self.改字号(-1), "Ctrl+-"),
-            ("版本控制", self.版本控制面板, None),
-        ):
-            视.addAction(self._加动作(视, 名, 命令, 键=键))
-        菜单.addSeparator()
-
-        助 = 菜单.addMenu("帮助")
-        for 名, 命令 in (
-            ("语法速查", self.语法速查),
-            ("打开说明文档", self.打开说明文档),
-            ("版本历史", self.版本历史),
-            ("打开版本记录", self.打开版本记录),
-        ):
-            助.addAction(self._加动作(助, 名, 命令))
-        助.addSeparator()
-        助.addAction(self._加动作(助, "关于核工坊", self.关于))
-        菜单.addSeparator()
-
-        菜单.addAction(self._加动作(菜单, "设置…", self.打开设置, 键="Ctrl+,"))
-        # 每次弹出前把各勾选项按真实状态重填（见 文件 菜单上面那段说明）
-        菜单.aboutToShow.connect(self._刷新菜单勾选)
-        return 菜单
 
     def _刷新菜单勾选(self):
         for 动作, 取值 in getattr(self, "_勾选回填", []):
@@ -4203,6 +4225,7 @@ class 主窗(QMainWindow):
             self._恢复缩放光标()
             self._关掉辅助浮窗()
             self.停止(静默=True)
+            self._等后台收尾(2.5)
             检查池 = getattr(self, "_检查池", None)
             if 检查池 is not None:
                 # 作废还在路上的 F9 结果并等后台线程收尾，
@@ -4522,149 +4545,74 @@ def 装中文翻译(应用):
 
 
 def _外部库缓存路径():
-    return os.path.join(配置.配置目录(), "外部库路径.json")
+    return 工坊外部库.缓存路径()
 
 
-def _读外部库缓存():
-    """读打包版上次找到的本机 site-packages。
-
-    只在 frozen 模式用；源码模式本来就能 import，不需要缓存。
-    缓存里记录 Python 主次版本，升级运行时自动作废；路径不存在也作废。
-    读不到/坏文件一律当作没缓存，继续走现场探测，不能影响启动。
-    """
-    if not getattr(sys, "frozen", False):
-        return []
-    try:
-        with open(_外部库缓存路径(), encoding="utf-8-sig") as f:
-            数据 = json.load(f)
-        if not isinstance(数据, dict):
-            return []
-        版本 = "%d.%d" % sys.version_info[:2]
-        if 数据.get("Python") != 版本:
-            return []
-        路径们 = 数据.get("路径")
-        if not isinstance(路径们, list):
-            return []
-        结果 = []
-        for 路径 in 路径们:
-            if (isinstance(路径, str) and os.path.isdir(路径)
-                    and 路径 not in 结果):
-                结果.append(路径)
-        return 结果
-    except (OSError, ValueError, TypeError):
-        return []
-
-
-def _写外部库缓存(路径们):
-    """原子写外部库缓存；失败只当没缓存，绝不让启动失败。"""
-    if not getattr(sys, "frozen", False) or not 路径们:
-        return
-    临时 = None
-    try:
-        目录 = 配置.配置目录()
-        os.makedirs(目录, exist_ok=True)
-        文件号, 临时 = tempfile.mkstemp(
-            prefix=".外部库路径.", suffix=".tmp", dir=目录,
-        )
-        with os.fdopen(文件号, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({
-                "Python": "%d.%d" % sys.version_info[:2],
-                "路径": list(路径们),
-            }, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(临时, _外部库缓存路径())
-        临时 = None
-    except (OSError, ValueError, TypeError):
-        if 临时 is not None:
-            try:
-                os.remove(临时)
-            except OSError:
-                pass
+_读外部库缓存 = 工坊外部库.读缓存
+_写外部库缓存 = 工坊外部库.写缓存
+_挂外部路径 = 工坊外部库.挂外部路径
 
 
 def _找本机site包():
-    """找本机 Python 的 site-packages → [路径, …]。
-
-    打包成单文件 exe 之后，`sys.executable` 指向 exe 自己，
-    拿不到真正的 Python。所以依次试：
-    1. 系统 Python（`py -3` / `python`）问它要
-    2. 常见安装路径
-
-    拿不到就返回空 —— 这条是**锦上添花**，不能因为它让界面起不来。
-
-    打包版优先读上次的缓存：现场探测要起 `py -3 -c ...` 子进程，
-    在冷启动时是最容易被杀毒软件拖慢的一步。
-    """
-    缓存 = _读外部库缓存()
-    if 缓存:
-        return 缓存
-    出 = []
-
-    def 加(路径):
-        # 只判断「存在且没重复」—— **不要**过滤「已在 sys.path 里」的。
-        # 源码模式下本机 site-packages 本来就在 sys.path 里，
-        # 过滤掉会让这个函数永远返回空，没法验证它到底找没找到。
-        # 是否已在 sys.path，交给调用方（_装外部site包）判断。
-        if 路径 and os.path.isdir(路径) and 路径 not in 出:
-            出.append(路径)
-
-    # ① 问系统 Python（最准 —— 版本、位置都对）
-    for 命令 in (["py", "-3", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"],
-                 ["python", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"],
-                 ["python3", "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"]):
-        try:
-            结果 = subprocess.run(命令, capture_output=True, text=True,
-                                  timeout=10, encoding="utf-8",
-                                  errors="replace",
-                                  # 打包版从 pythonw 启动时，控制台子进程会
-                                  # 闪一下黑窗；和运行/ git 用同一份标志。
-                                  creationflags=版本控制.无窗口标志())
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if 结果.returncode == 0:
-            路径 = (结果.stdout or "").strip()
-            if 路径 and os.path.isdir(路径):
-                加(路径)
-                break
-
-    # ② 常见安装路径兜底（按当前 Python 版本拼）
-    版 = "Python%d%d" % (sys.version_info[0], sys.version_info[1])
-    候选们 = [
-        os.path.join(os.environ.get("LOCALAPPDATA", ""),
-                     "Programs", "Python", 版, "Lib", "site-packages"),
-        os.path.join(os.environ.get("PROGRAMFILES", ""), 版, "Lib", "site-packages"),
-        "C:\\" + 版 + "\\Lib\\site-packages",
-    ]
-    # 用户级（`pip install --user` 装的位置）
-    候选们.append(os.path.join(
-        os.environ.get("APPDATA", ""), "Python", 版, "site-packages"))
-    for 路径 in 候选们:
-        加(路径)
-    if 出:
-        _写外部库缓存(出)
-    return 出
+    """薄封装：保留模块级函数，测试可 monkeypatch。"""
+    return 工坊外部库.找本机site包()
 
 
-def _装外部site包():
+
+
+def _装外部site包(仅缓存=False):
     """把本机 site-packages 加进 `sys.path`（A-4）。
 
     只在**打包版**里做 —— 源码运行时本来就能 import 本机的库。
     判断依据：`getattr(sys, "frozen", False)`（PyInstaller 会设它）。
 
-    为什么需要这一步：单文件 exe 不含 site-packages，用户在界面里
-    `import requests` 会 ModuleNotFoundError，而源码跑没问题 ——
-    这种「换个方式运行就不行」的差异最让人困惑。
+    `仅缓存=True` 只读上次缓存、绝不起子进程探测：启动首屏先用这一条，
+    没缓存时由 `_启动外部库后台探测` 在窗口显示后后台补探，避免
+    QApplication 之前被最多 3 次 `subprocess.run(timeout=10)` 卡住。
     """
     if not getattr(sys, "frozen", False):
         return []
-    加进来的 = []
-    for 路径 in _找本机site包():
-        if 路径 in sys.path:
-            continue
-        sys.path.append(路径)      # 用 append：让 exe 自带的优先
-        加进来的.append(路径)
-    return 加进来的
+    路径们 = _读外部库缓存() if 仅缓存 else _找本机site包()
+    return _挂外部路径(路径们)
+
+
+def _启动外部库后台探测(窗):
+    """打包版无缓存时，在后台探测本机 site-packages 并挂载。"""
+    if not getattr(sys, "frozen", False) or getattr(窗, "_外部库探测", None) is not None:
+        return
+    状态 = {"事件": threading.Event(), "包": [], "完成": False, "线程": None}
+    窗._外部库探测 = 状态
+
+    def 工作():
+        包 = []
+        try:
+            包 = _挂外部路径(_找本机site包())
+        except Exception as e:  # noqa: BLE001 - 探测失败绝不能影响界面
+            记错误("外部库探测", e)
+        finally:
+            状态["包"] = 包
+            状态["完成"] = True
+            状态["事件"].set()
+
+    线程 = threading.Thread(target=工作, name="外部库探测", daemon=True)
+    状态["线程"] = 线程
+    线程.start()
+
+    def 轮询():
+        if not _还活着(窗):
+            return
+        if 状态["完成"]:
+            if getattr(窗, "_外部库探测", None) is 状态:
+                窗._外部库探测 = None
+            if 状态["包"]:
+                try:
+                    窗.状态("已挂载本机 Python 库：%s" % "；".join(状态["包"]))
+                except RuntimeError:
+                    pass
+            return
+        QTimer.singleShot(80, 轮询)
+
+    QTimer.singleShot(80, 轮询)
 
 
 def _打印启动提示(文本):
@@ -4678,11 +4626,9 @@ def _打印启动提示(文本):
 
 
 def 启动(参数=None):
-    # **打包版**：把本机 site-packages 加进 sys.path（A-4）。
-    # 单文件 exe 不含 numpy / requests 那些库，用户在界面里 import 会
-    # ModuleNotFoundError，而源码跑没问题 —— 这种「换个方式运行就不行」
-    # 的差异最让人困惑。用的是用户自己机器上装的那份，体积不变。
-    外部包 = _装外部site包()
+    # **打包版**：先只读缓存挂载（毫秒级、无子进程）；无缓存时等窗口
+    # 显示后再后台探测，不能把首屏卡在 QApplication 创建之前。
+    外部包 = _装外部site包(仅缓存=True)
     if 外部包:
         # 控制台里说一句（--console 打包时能看到；windowed 版看不到，无妨）
         _打印启动提示("已挂载本机 Python 库：%s" % "；".join(外部包))
@@ -4698,6 +4644,8 @@ def 启动(参数=None):
     # 没有文件/目录参数时，先把空窗显示出来，项目树扫描排到事件循环里；
     # 有参数时必须同步装树，后面的 打开()/装载项目树() 才能立刻找到根。
     窗 = 主窗(延迟项目树=not bool(参数))
+    if getattr(sys, "frozen", False) and not 外部包:
+        _启动外部库后台探测(窗)
     开过 = False
     for 项 in 参数:
         try:
