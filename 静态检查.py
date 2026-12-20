@@ -26,6 +26,7 @@ sys.path.insert(0, 根目录)
 
 import 核  # noqa: E402
 import 语法扫描  # noqa: E402
+from 异常边界 import 可恢复异常
 
 
 class 问题:
@@ -98,7 +99,7 @@ def _归一源码(源码):
     """
     try:
         return 核.规范化源码(源码)
-    except Exception:  # noqa: BLE001 - 半截源码规范化失败时保持原样
+    except 可恢复异常:  # noqa: BLE001 - 半截源码规范化失败时保持原样
         return 源码
 
 
@@ -438,7 +439,7 @@ def 收集定义(源码):
             串区, _, 下一起始引号 = 核.扫描行(行, 起始引号)
             区段, 下一是f = _f串区段_带状态(
                 行, 串区, 下一起始引号, 起始引号, 起始是f)
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:  # noqa: BLE001
             区段, 下一是f = [], False
             下一起始引号 = 起始引号
         for 段起, 段止 in 区段:
@@ -511,7 +512,7 @@ def _跨行签名参数(源码):
     已被抹成空格，不会把字符串内容当成参数名 —— 那样会漏报（把错
     名字当成已定义），比误报还难查。
     """
-    出 = {}
+    出: dict[str, int] = {}
     for m in re.finditer(
             r"(?m)^[ \t]*(?:(?:核异步|async)[ \t]+)?"
             r"(?:核定义|def)[ \t]+[^\s（(\n]+[ \t]*[（(]",
@@ -568,7 +569,7 @@ def _f串区段_带状态(行, 串区, 未闭合, 起始引号=None, 起始是f=
                 continue
             try:
                 结束 = 核._找f串结束(行, 0, 起始引号)
-            except Exception:  # noqa: BLE001 - 切不开就按整行算，别让检查崩
+            except 可恢复异常:  # noqa: BLE001 - 切不开就按整行算，别让检查崩
                 结束 = n
             if 结束 >= n:
                 区段.append((0, n))
@@ -577,7 +578,7 @@ def _f串区段_带状态(行, 串区, 未闭合, 起始引号=None, 起始是f=
             continue
         try:
             头 = 核._查串头(行, 起)
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:  # noqa: BLE001
             头 = None
         if not 头:
             continue
@@ -588,7 +589,7 @@ def _f串区段_带状态(行, 串区, 未闭合, 起始引号=None, 起始是f=
             continue
         try:
             结束 = 核._找f串结束(行, 内容起, 引号)
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:  # noqa: BLE001
             结束 = n
         if 结束 >= n:
             # 未闭合（包括跨行三引号的这一行）：保留到行尾，不能按引号长度扣。
@@ -604,7 +605,7 @@ def _f串区段_带状态(行, 串区, 未闭合, 起始引号=None, 起始是f=
             起 = 串区[-1][0] if 串区 else 0
             try:
                 头 = 核._查串头(行, 起)
-            except Exception:  # noqa: BLE001
+            except 可恢复异常:  # noqa: BLE001
                 头 = None
             下一是f = bool(头 and "f" in (头[0] or "").lower())
     return 区段, 下一是f
@@ -614,7 +615,7 @@ def _f串区段(行):
     """找出这一行里**所有单行 f-string** 的内容区间 [起, 止)。"""
     try:
         串区, _, 未闭合 = 核.扫描行(行)
-    except Exception:  # noqa: BLE001 - 文本怪到内核都切不了就不猜
+    except 可恢复异常:  # noqa: BLE001 - 文本怪到内核都切不了就不猜
         return []
     区段, _ = _f串区段_带状态(行, 串区, 未闭合)
     return 区段
@@ -728,7 +729,7 @@ def _字段表达式净化(表达式):
     掩 = list(表达式)
     try:
         串区, 注释起, _ = 核.扫描行(表达式)
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         return 表达式, []
     for 起, 止 in 串区:
         for k in range(max(0, 起), min(len(掩), 止)):
@@ -738,7 +739,7 @@ def _字段表达式净化(表达式):
             掩[k] = " "
     try:
         f区段 = _f串区段(表达式)
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         f区段 = []
     return "".join(掩), f区段
 
@@ -795,7 +796,7 @@ def _f串字段里的名字(行):
     转义 `{{甲}}` 是字面大括号，不算读；格式说明里嵌套的 `{宽}`
     也是表达式（如 `{值:{宽}}`），一起算读。
     """
-    出 = []
+    出: list[tuple[str, int]] = []
     for 起, 止 in _f串区段(行):
         内容 = 行[起:止]
         for 字段, 偏 in _f字段段(内容):
@@ -847,9 +848,9 @@ def 收集使用(源码):
         try:
             字段区段, 下一是f = _f串区段_带状态(
                 行, 串区, 下一起始引号, 起始引号, 起始是f)
-        except Exception:  # noqa: BLE001 - 切不开就跳过字段，别让检查崩
+        except 可恢复异常:  # noqa: BLE001 - 切不开就跳过字段，别让检查崩
             字段区段, 下一是f = [], False
-        字段名们 = []
+        字段名们: list[tuple[str, int]] = []
         for 段起, 段止 in 字段区段:
             for 字段, 偏 in _f字段段(行[段起:段止]):
                 _收字段名(字段, 段起 + 偏, 字段名们)
@@ -871,7 +872,7 @@ def 已知名字():
         import pypi映射
 
         已知 |= set(pypi映射.pypi映射.keys())
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         pass
     return 已知
 

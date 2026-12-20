@@ -15,6 +15,7 @@ from PySide6.QtCore import QTimer
 
 import 核
 import 配置
+from 异常边界 import 可恢复异常
 
 
 def _还活着(对象):
@@ -105,7 +106,7 @@ class 会话助手:
                 if 编.文件路径:
                     try:
                         成功 = self.主窗.保存(编, 弹窗=False)
-                    except Exception:  # noqa: BLE001
+                    except 可恢复异常:  # noqa: BLE001
                         成功 = False
                     if not 成功:
                         # 关机保存失败（只读、盘满、路径失效）不能当作已保存继续
@@ -213,7 +214,7 @@ class 会话助手:
                 # 重新塞进「最近打开」，否则 20 个恢复标签会把原有最近记录
                 # 全部挤掉。
                 编 = self.主窗.打开(路径, 记最近=False, 延迟=True)
-            except Exception:  # noqa: BLE001
+            except 可恢复异常:  # noqa: BLE001
                 continue
             if 编 is not None:
                 已开.append(编)
@@ -226,7 +227,7 @@ class 会话助手:
         if isinstance(上次当前, str) and 上次当前.strip():
             try:
                 规范 = self.主窗._规范路径(上次当前)
-            except Exception:  # noqa: BLE001
+            except 可恢复异常:  # noqa: BLE001
                 规范 = None
             if 规范 is not None:
                 for 编 in 已开:

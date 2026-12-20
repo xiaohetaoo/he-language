@@ -12,6 +12,7 @@
 import queue
 import subprocess
 import sys
+from 异常边界 import 可恢复异常
 
 #: 输出队列最多缓存的块数（读线程与 GUI 之间）。
 输出队列上限 = 2048
@@ -48,7 +49,7 @@ def 无窗口标志():
     try:
         import 版本控制
         return 版本控制.无窗口标志()
-    except Exception:  # noqa: BLE001 - 取不到就退化为无额外标志
+    except 可恢复异常:  # noqa: BLE001 - 取不到就退化为无额外标志
         if sys.platform == "win32":
             return getattr(subprocess, "CREATE_NO_WINDOW", 0)
         return 0

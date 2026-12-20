@@ -24,6 +24,7 @@ import 后台任务
 import 界面核心
 import 核
 import 主题
+from 异常边界 import 可恢复异常
 
 #: 命中上限：和以前写控制台时的口径一致，只收集前 2000 条。
 默认上限 = 2000
@@ -38,7 +39,7 @@ def _该停(取消):
         return False
     try:
         return bool(取消())
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         return False
 
 

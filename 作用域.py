@@ -35,6 +35,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import 语法扫描  # noqa: E402
+from 异常边界 import 可恢复异常
 
 #: 开启新作用域的引导词 —— **只收 Python 里真的会开作用域的两个**。
 #:
@@ -116,7 +117,7 @@ def _去串(行, 起始引号=None):
     """
     try:
         return 语法扫描.去串与注释(行, 起始引号)
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         return 行, 起始引号
 
 
@@ -160,7 +161,7 @@ class 作用域分析:
         # 链 = (0,) 表示模块级，(0, 1) 表示函数体。
         栈 = [0]
         下一id = [1]
-        层级栈 = []
+        层级栈: list[int] = []
         # 逻辑行（Python 的一「条」语句可能横跨多行）要单独跟：
         #   核定义 f(
         #       甲,
@@ -307,7 +308,7 @@ class 作用域分析:
         self.全文件绑定 = 绑定 if 绑定 is not None else set()
 
         # 按「名字在第几行被绑定」归类 —— 作用域链由行号决定。
-        按域 = {}
+        按域: dict[int, set[str]] = {}
         for 名, 行号们 in 名字行号.items():
             for 行号 in 行号们:
                 链 = self.作用域快照(行号)

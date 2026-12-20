@@ -9,26 +9,13 @@
 
 import unicodedata
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen,
-    QTextCharFormat, QTextCursor, QTextFormat, QKeyEvent,
+    QColor, QPainter, QPen, QTextCursor, QTextFormat, QKeyEvent,
 )
-from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QTextEdit
+from PySide6.QtWidgets import QPlainTextEdit
 
 import 核
-import 主题
-import 补全
-import 语法扫描
-
-
-def 挑等宽字体():
-    """挑一个系统里有的等宽字体。"""
-    已有 = set(QFontDatabase.families())
-    for 名 in 主题.等宽候选:
-        if 名 in 已有:
-            return 名
-    return "Courier New"
 
 
 # ---------------------------------------------------------------------------
@@ -45,11 +32,10 @@ from 编辑器高亮 import 高亮器  # noqa: E402,F401
 # ---------------------------------------------------------------------------
 
 
-from 编辑器部件 import 折叠数据  # noqa: E402,F401
+from 编辑器部件 import 行号区, 挑等宽字体  # noqa: E402
 
 
-
-from 编辑器部件 import 行号区  # noqa: E402,F401
+_兼容导出 = (高亮器, 行号区, 挑等宽字体)
 
 
 
@@ -198,237 +184,25 @@ class 编辑器(QPlainTextEdit):
         self._更新行号宽()
         self._当前行变化()
 
-    def _排队刷新界面(self, *_):
-        """光标动了也走同一个去抖器（不直接刷 UI）。"""
-        任务 = getattr(self, "_界面刷新任务", None)
-        if 任务 is not None:
-            任务.start(30)
 
     # —— 字体与主题 ——
 
-    def 设置字体(self, 字号=None):
-        self.字号 = 字号 or getattr(self.主窗, "字号", 12)
-        字体 = QFont(挑等宽字体(), self.字号)
-        字体.setStyleHint(QFont.Monospace)
-        self.setFont(字体)
-        if hasattr(self, "行号"):
-            self.行号.setFont(字体)
-            # 注意：QSS 里 QPlainTextEdit/#gutter 也写了 font-size，
-            # 其优先级高于 setFont()，所以 setFont 之后真正的字体
-            # 由样式表决定。制表宽度必须按「实际生效的字体」算，
-            # 否则字号一大，tab 位置就和显示对不上。
-            实际 = self.fontMetrics()
-            self.setTabStopDistance(
-                实际.horizontalAdvance(" ") * self.制表宽
-            )
-            # 字号变了，行号栏需要的宽度也变了，必须重算
-            self._更新行号宽()
-            self.行号.update()
-            # 空文档的占位层是独立 QLabel：它不会自动跟字体/行号宽度走。
-            # 设置窗口拖动字号时如果只 setFont，占位文字会停在旧字号、
-            # 旧行高，还会因为视口变窄被裁掉。这里主动重摆一次。
-            if getattr(self, "_占位", None) is not None:
-                self._画占位提示()
-        else:
-            self.setTabStopDistance(
-                QFontMetrics(字体).horizontalAdvance(" ") * self.制表宽
-            )
 
-    def _取消高亮调度(self):
-        定时 = getattr(self, "_高亮定时器", None)
-        if 定时 is not None:
-            定时.stop()
-        self._高亮块 = 0
-        self._高亮总块 = 0
 
-    def _安排全文高亮(self):
-        """装载/换主题/切高亮后安排全文重染：小文档同步，大文档分批。"""
-        高 = getattr(self, "高亮", None)
-        if 高 is None or not getattr(高, "开", True):
-            self._取消高亮调度()
-            self._高亮待刷新 = False
-            return
-        self._取消高亮调度()
-        self._高亮待刷新 = False
-        try:
-            总 = self.document().blockCount()
-        except RuntimeError:
-            return
-        if 总 <= self._高亮批大小:
-            高.挂起 = False
-            self._高亮刷新中 = True
-            try:
-                高.rehighlight()
-            finally:
-                self._高亮刷新中 = False
-            return
-        # 大文档：先挂起，避免 setPlainText 触发逐块全量高亮；
-        # 定时器每 1ms 染一批，GUI 线程在批间可正常处理输入与重绘。
-        高.挂起 = True
-        self._高亮块 = 0
-        self._高亮总块 = 总
-        self._高亮定时器.start(1)
 
-    def _高亮下一批(self):
-        高 = getattr(self, "高亮", None)
-        if 高 is None or not getattr(高, "开", True):
-            self._取消高亮调度()
-            return
-        try:
-            文档 = self.document()
-            总 = 文档.blockCount()
-        except RuntimeError:
-            self._取消高亮调度()
-            return
-        起 = max(0, self._高亮块)
-        止 = min(总, 起 + self._高亮批大小)
-        高.挂起 = False
-        self._高亮刷新中 = True
-        try:
-            for 号 in range(起, 止):
-                块 = 文档.findBlockByNumber(号)
-                if 块.isValid():
-                    高.rehighlightBlock(块)
-        finally:
-            self._高亮刷新中 = False
-        self._高亮块 = 止
-        if self._高亮块 >= 总:
-            self._取消高亮调度()
-            高.挂起 = False
 
-    def 刷新待刷高亮(self):
-        """标签切回来时，补上换主题期间为后台标签延迟的高亮。"""
-        if getattr(self, "_高亮待刷新", False):
-            self._安排全文高亮()
 
     # —— 文档级分析缓存 ——
 
-    def 符号名们(self):
-        """当前文档 definitions/imports 名字列表，按内容版本缓存。"""
-        if self._符号缓存版本 == self._内容版本 and self._符号缓存 is not None:
-            return self._符号缓存
-        结果 = 语法扫描.文档定义名(self.取文本())
-        self._符号缓存 = 结果
-        self._符号缓存版本 = self._内容版本
-        return 结果
 
-    def 大纲条目(self, 制表宽=None):
-        """当前文档大纲条目，按内容版本 + 制表宽缓存。"""
-        宽 = self.制表宽 if 制表宽 is None else 制表宽
-        try:
-            宽 = max(1, int(宽 or 4))
-        except (TypeError, ValueError):
-            宽 = 4
-        if (self._大纲缓存版本 == self._内容版本
-                and self._大纲缓存宽 == 宽
-                and self._大纲缓存 is not None):
-            return self._大纲缓存
-        结果 = 语法扫描.取大纲(self.取文本(), 宽)
-        self._大纲缓存 = 结果
-        self._大纲缓存版本 = self._内容版本
-        self._大纲缓存宽 = 宽
-        return 结果
 
-    def 换主题(self, 立即=True):
-        # 换主题只改配色，一个字符都没动 —— 不能因此把文档标成「已改」。
-        # 高亮刷新统一走 _高亮刷新中 闸门：期间 rehighlight/rehighlightBlock
-        # 触发的 textChanged 不算用户改动，也不会把已改标脏。
-        原已改 = self.已改
-        self._取消高亮调度()
-        self.高亮.重建()
-        if 立即:
-            self._安排全文高亮()
-        else:
-            # 后台标签：先把旧格式留着（隐藏不可见），等切回来再刷。
-            self.高亮.挂起 = True
-            self._高亮待刷新 = True
-        self.已改 = 原已改
-        self.行号.update()
-        # 应用样式表会重置 viewportMargins，必须重设，否则文字会贴到最左边
-        self.重设行号边距()
-        # 出错行的淡错误底是按旧主题算的颜色，换主题要按新色表重铺一遍
-        if getattr(self, "_错误行", None):
-            self._应用错误选区()
-        # 占位层颜色是 _画占位提示 里按主题写进 QLabel 的；
-        # 不重画的话，空文档切主题后占位文字还是上一套的灰。
-        # 原生 placeholder 的透明度由 QSS 的 #editor 规则保证，
-        # 不需要每次换主题再改调色板。
-        if getattr(self, "_占位", None) is not None:
-            self._画占位提示()
-        self._当前行变化()
 
-    def 应用设置(self):
-        """把主窗上的所有界面设置一次性同步到这个编辑器。
-
-        设置窗口每改一项就调它 —— 这样「行号/缩进线/缩进宽/字号/高亮」
-        全都当场生效，不用关掉软件重开。
-        """
-        主窗 = self.主窗
-        self.设置字体(getattr(主窗, "字号", None))
-        try:
-            self.制表宽 = min(16, max(1, int(getattr(主窗, "制表宽", self.制表宽))))
-        except (TypeError, ValueError):
-            pass
-        self.setTabStopDistance(
-            # 必须和 设置字体() 用同一份「实际生效的字体度量」：
-            # QSS 里的 font-size 优先级高于 setFont()，QFontMetrics(self.font())
-            # 算出来的是 setFont 的旧字号，字号一大 tab 位置又会错开。
-            self.fontMetrics().horizontalAdvance(" ") * self.制表宽
-        )
-        self.设行号(getattr(主窗, "显示行号", True))
-        self.设自动高亮(getattr(主窗, "自动高亮", True))
-        self.设自动补全(getattr(主窗, "自动补全", True))
-        # 缩进线要走 设缩进线()，它除了改属性还会调 viewport().update()。
-        # 只改属性的话，勾选框切换后要等下一次重绘才看得出变化。
-        self.设缩进线(getattr(主窗, "显示缩进线", True))
-        self.update()
 
     # —— 设置项（改完立刻生效，不用重启）——
 
-    def 设行号(self, 显示):
-        """切换行号栏。设置窗口勾一下就调它，不用重开程序。"""
-        self._行号隐藏 = not 显示
-        self.行号.setVisible(bool(显示))
-        self._更新行号宽()
-        self.重设行号边距()
-        # 行号栏占了/让出了左边距，占位层的 x 与可用宽度都变了；
-        # 空文档切换「显示行号」时也要立刻重摆，不能等下次 resize。
-        if getattr(self, "_占位", None) is not None:
-            self._画占位提示()
 
-    def 设制表宽(self, 宽):
-        try:
-            self.制表宽 = min(16, max(1, int(宽)))
-        except (TypeError, ValueError):
-            return
-        self.设置字体(self.字号)
-        self._当前行变化()
 
-    def 设缩进线(self, 显示):
-        """切换缩进参考线。重绘即可 —— 是否画线由 _缩进线开 决定。"""
-        self._缩进线开 = bool(显示)
-        self.viewport().update()
 
-    def 设自动高亮(self, 开):
-        """开关语法高亮。
-
-        不能只是「以后不再重建规则」——QSyntaxHighlighter 一旦挂上就一直
-        生效，用户勾掉「输入时自动语法高亮」后文字依然彩色，看起来像
-        设置没生效。这里让高亮器自己在 highlightBlock 里直接返回，
-        再 rehighlight 一次把已染上的颜色洗掉。
-        """
-        self._取消高亮调度()
-        self.高亮.开 = bool(开)
-        if not self.高亮.开:
-            self._高亮待刷新 = False
-            self.高亮.挂起 = False
-            self._高亮刷新中 = True
-            try:
-                self.高亮.rehighlight()
-            finally:
-                self._高亮刷新中 = False
-        else:
-            self._安排全文高亮()
 
     # —— 代码补全 ——
     #
@@ -439,236 +213,14 @@ class 编辑器(QPlainTextEdit):
     # 这样列表弹着的时候上下键/回车/Tab/Esc 都作用在补全上，其余键照常敲字。
     # 输入法组字期间一律收起：中文输入法自己会弹候选窗，两个框并排打架。
 
-    @staticmethod
-    def _码点列(文本, 列):
-        """把 QTextCursor.positionInBlock() 的 UTF-16 列换成 Python 字符串下标。
 
-        Qt 的块内列号按 UTF-16 代码单元计，emoji 和 CJK 扩展区汉字（如
-        😀、𠀀）算 2；Python 字符串下标按码点算，算 1。直接拿
-        positionInBlock() 去切 block().text()，光标前只要有一个这类字符，
-        前缀、配对、缩进、注释/字符串判定都会整体错位。
-        """
-        try:
-            目标 = max(0, int(列 or 0))
-        except (TypeError, ValueError):
-            return 0
-        单元 = 0
-        for 序, 字 in enumerate(文本):
-            if 单元 >= 目标:
-                return 序
-            单元 += 2 if ord(字) > 0xFFFF else 1
-        return len(文本)
 
-    @staticmethod
-    def _UTF16宽(文本):
-        """字符串在 Qt 光标坐标系里占多少个 UTF-16 代码单元。"""
-        return sum(2 if ord(字) > 0xFFFF else 1 for 字 in (文本 or ""))
 
-    def _建补全层(self):
-        if getattr(self, "_补全列表", None) is not None:
-            return self._补全列表
-        # 挂在 viewport 里的普通子控件，不用 Qt.Popup 顶层窗口：
-        # Qt.Popup 会抢走整个键盘抓取（真实 Windows 平台实测），弹层打开后
-        # 后续字符、退格、输入法组字全被列表吞掉，字打不进去；挂在子控件里
-        # 焦点和输入法始终留在编辑器，点编辑器也会正常落光标并收起列表。
-        表 = QListWidget(self.viewport())
-        表.setObjectName("补全列表")
-        表.setFocusPolicy(Qt.NoFocus)
-        表.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        表.setUniformItemSizes(True)
-        表.setCursor(Qt.PointingHandCursor)
-        表.installEventFilter(self)
-        表.itemClicked.connect(lambda 项: self.接受补全(项.text()))
-        表.hide()
-        self._补全列表 = 表
-        return 表
 
-    def 设自动补全(self, 开):
-        self._补全开 = bool(开)
-        if not self._补全开:
-            self.隐藏补全()
 
-    def 隐藏补全(self):
-        # **停掉排队的刷新** —— 否则「打字 → 排队 → 按 Esc 收起 →
-        # 180ms 后定时器照样触发 → 候选又弹出来」。
-        定时 = getattr(self, "_补全定时器", None)
-        if 定时 is not None:
-            定时.stop()
-        列表 = getattr(self, "_补全列表", None)
-        if 列表 is not None:
-            try:
-                列表.hide()
-            except RuntimeError:
-                pass
-        self._补全前缀 = ""
-        self._补全起点 = None
 
-    def _补全可见(self):
-        列表 = getattr(self, "_补全列表", None)
-        if 列表 is None:
-            return False
-        try:
-            # 子控件的 isVisible() 还要求父窗口已显示；测试/构造期主窗未 show
-            # 时列表逻辑上已经弹出，用 isHidden() 表示「没有主动收起」。
-            return not 列表.isHidden()
-        except RuntimeError:
-            return False
 
-    def 显示补全(self, 强制=False):
-        """按光标前的前缀刷新候选列表；没有候选就收起。
 
-        `强制=True`（Ctrl+Space）时前缀为空也列出词表前几十个，
-        并且不受「在字符串/注释里不弹」的限制。自动弹出开关关闭时，
-        手动强制呼出仍然可用（设置项文案就是「输入时弹出…Ctrl+Space 手动呼出」）。
-        """
-        # 手动呼出（或别的路径直接调进来）时，之前排队的自动刷新已经过时：
-        # 不取消的话，它 180ms 后会在新光标位置重新判定，例如空前缀的手动
-        # 弹层会被那次非强制刷新当成「无前缀」立刻收掉。
-        定时 = getattr(self, "_补全定时器", None)
-        if 定时 is not None:
-            定时.stop()
-        if self.isReadOnly() or (not 强制 and not getattr(self, "_补全开", True)):
-            self.隐藏补全()
-            return
-        if self._输入法组字中():
-            return
-        游 = self.textCursor()
-        if 游.hasSelection():
-            self.隐藏补全()
-            return
-        if not 强制 and self._在串或注释里(游):
-            self.隐藏补全()
-            return
-        行文 = 游.block().text()
-        列 = self._码点列(行文, 游.positionInBlock())
-        前缀, _ = 补全.取前缀(行文, 列)
-        if not 前缀 and not 强制:
-            self.隐藏补全()
-            return
-        定义 = getattr(self, "_符号缓存", None)
-        版本 = getattr(self, "_内容版本", 0)
-        if getattr(self, "_符号缓存版本", -1) != 版本 or 定义 is None:
-            try:
-                定义 = self.符号名们()
-            except Exception as e:  # noqa: BLE001 - 缓存计算出错时回退旧路径，不能拖垮补全
-                try:
-                    import 错误记录
-                    错误记录.记录("编辑器符号补全", e)
-                except Exception:  # noqa: BLE001
-                    pass
-                定义 = None
-        if 定义 is not None:
-            候选 = 补全.候选("", 前缀, getattr(self.主窗, "内核", None), 定义=定义)
-        else:
-            候选 = 补全.候选(self.toPlainText(), 前缀, getattr(self.主窗, "内核", None))
-        if not 候选:
-            self.隐藏补全()
-            return
-        列表 = self._建补全层()
-        列表.clear()
-        列表.addItems(候选)
-        # 用列表自己的字体度量和显式行高：高分屏下列表默认项高会被样式撑到
-        # 30+ px，按编辑器单行高度算出来的弹层只能露出 4–5 项并出现滚动条。
-        列表.ensurePolished()
-        度量 = 列表.fontMetrics()
-        行高 = max(22, 度量.height() + 8)
-        for 序 in range(列表.count()):
-            列表.item(序).setSizeHint(QSize(0, 行高))
-        列表.setCurrentRow(0)
-        self._补全前缀 = 前缀
-        self._补全起点 = 游.position() - self._UTF16宽(前缀)
-        # 宽度按最长候选估算（中文按一个汉字 ≈ 2 个拉丁字符宽），夹在 140–360
-        宽 = 0
-        for 词 in 候选[:20]:
-            宽 = max(宽, 度量.horizontalAdvance(词) + sum(
-                1 for 字 in 词 if ord(字) > 127
-            ) * 度量.horizontalAdvance(" "))
-        视 = self.viewport().rect()
-        # 超过 8 项还要给右侧滚动条留位置，不然最长的词会被滚动条压住
-        滚动余量 = 14 if len(候选) > 8 else 0
-        宽 = max(140, min(360, 宽 + 32 + 滚动余量))
-        高 = min(8, len(候选)) * 行高 + 10
-        if 视.width() > 0:
-            宽 = min(宽, max(60, 视.width() - 2))
-        if 视.height() > 0:
-            高 = min(高, max(22, 视.height() - 2))
-        列表.setFixedWidth(宽)
-        列表.setFixedHeight(高)
-        # 子控件坐标就是 viewport 坐标；下方放不下时翻到光标上方，
-        # 再夹进视口范围，免得弹层被裁掉或盖出编辑区。
-        基 = self.cursorRect()
-        x = max(0, min(基.left(), max(0, 视.width() - 宽)))
-        y = 基.bottom() + 2
-        if y + 高 > 视.height():
-            y = 基.top() - 高 - 2
-        y = max(0, min(y, max(0, 视.height() - 高)))
-        列表.move(x, y)
-        列表.show()
-        列表.raise_()
-
-    def 接受补全(self, 词=None):
-        """把当前前缀替换为选中的候选词（默认取列表当前项）。"""
-        列表 = getattr(self, "_补全列表", None)
-        if 词 is None:
-            if 列表 is None:
-                return False
-            项 = 列表.currentItem()
-            if 项 is None:
-                return False
-            词 = 项.text()
-        if not 词:
-            return False
-        游 = self.textCursor()
-        if 游.hasSelection():
-            self.隐藏补全()
-            return False
-        前缀 = getattr(self, "_补全前缀", "")
-        起点 = getattr(self, "_补全起点", None)
-        if 起点 is None or 游.position() - self._UTF16宽(前缀) != 起点:
-            # 列表弹出后光标又动过（极少见）：按当前位置重算，宁可不补也不错位
-            行文 = 游.block().text()
-            前缀, _ = 补全.取前缀(行文, self._码点列(行文, 游.positionInBlock()))
-            起点 = 游.position() - self._UTF16宽(前缀)
-        终点 = 游.position()
-        游.beginEditBlock()
-        游.setPosition(起点)
-        游.setPosition(终点, QTextCursor.KeepAnchor)
-        游.insertText(词)
-        游.endEditBlock()
-        self.setTextCursor(游)
-        self.隐藏补全()
-        return True
-
-    def _补全_处理按键(self, 事件):
-        """候选列表开着时的按键：上下选、回车/Tab 上屏、Esc 关。
-
-        `QKeyEvent` 和列表上的事件过滤器共用这一份判断 ——
-        列表已是编辑器视口里的子控件，正常按键直接进编辑器；事件过滤器
-        作为兜底：列表若被程序化聚焦/直接收到按键，也先走这份判断，其余键转发回编辑器。
-        """
-        if not self._补全可见():
-            return False
-        键 = 事件.key()
-        if 键 in (Qt.Key_Down, Qt.Key_Up):
-            列表 = self._补全列表
-            n = 列表.count()
-            if n:
-                当前 = 列表.currentRow()
-                方向 = 1 if 键 == Qt.Key_Down else -1
-                列表.setCurrentRow((当前 + 方向) % n)
-            return True
-        if 键 in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab):
-            self.接受补全()
-            return True
-        if 键 == Qt.Key_Escape:
-            self.隐藏补全()
-            return True
-        if 键 in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End,
-                  Qt.Key_PageUp, Qt.Key_PageDown):
-            # 光标离开当前词：收起，键本身交回编辑器照常移动光标
-            self.隐藏补全()
-            return False
-        return False
 
     def eventFilter(self, 对象, 事件):
         if 对象 is getattr(self, "_补全列表", None):
@@ -686,36 +238,7 @@ class 编辑器(QPlainTextEdit):
                 return True
         return super().eventFilter(对象, 事件)
 
-    def _补全_按键后刷新(self, 事件):
-        """普通按键走完默认处理后，按敲下的字符决定排队刷新还是收起候选。
 
-        **不在这里立即算候选** —— 候选要遍历全文找定义，
-        5000 行文档一次 34ms、20000 行 140ms，每次按键都算会明显卡手。
-        改成 `_补全_排队刷新()`，停顿 180ms 后才真正计算。
-
-        非词字符（空格、括号、标点）仍然**立即收起** —— 那是纯 UI 操作，
-        不涉及遍历，收得越及时越好。
-        """
-        if not getattr(self, "_补全开", True):
-            # 自动补全关着时也可以用 Ctrl+Space 手动呼出；之后再敲字或退格，
-            # 选手动弹层里还是旧前缀的候选，必须收起。
-            self.隐藏补全()
-            return
-        键 = 事件.key()
-        文本 = 事件.text()
-        if 键 == Qt.Key_Backspace or (文本 and all(补全.是词字符(字) for 字 in 文本)):
-            # 先把旧候选收起再排队：新字符已经进了编辑区，但候选还没按新前缀
-            # 重算；这段窗口里若留着旧弹层，按回车会把旧候选顶到新前缀上。
-            self.隐藏补全()
-            self._补全_排队刷新()
-        else:
-            self.隐藏补全()
-
-    def _补全_排队刷新(self):
-        """停顿 180ms 后再算候选；连续打字只算最后一次。"""
-        定时 = getattr(self, "_补全定时器", None)
-        if 定时 is not None:
-            定时.start()
 
     def mousePressEvent(self, 事件):
         # 鼠标点了别处，光标会挪走 —— 候选列表跟着收起，免得住留旧词表
@@ -739,78 +262,12 @@ class 编辑器(QPlainTextEdit):
             self._高亮待刷新 = True
         super().hideEvent(事件)
 
-    def 释放资源(self):
-        """从标签栏移除时停掉本编辑器所有定时器，避免遗留回调抢事件循环。"""
-        定时 = getattr(self, "_高亮定时器", None)
-        if 定时 is not None:
-            try:
-                定时.stop()
-            except RuntimeError:
-                pass
-        for 名 in ("_补全定时器", "_界面刷新任务"):
-            器 = getattr(self, 名, None)
-            if 器 is not None:
-                try:
-                    器.stop()
-                except RuntimeError:
-                    pass
 
     # —— 出错行高亮 ——
 
-    def 标出错行(self, 行号):
-        """把第 `行号` 行（1 起）整行铺一层淡错误色，返回是否成功。"""
-        try:
-            号 = int(行号)
-        except (TypeError, ValueError):
-            return False
-        总 = self.document().blockCount()
-        if 号 < 1 or 号 > 总:
-            return False
-        块 = self.document().findBlockByNumber(号 - 1)
-        if not 块.isValid():
-            return False
-        self._错误行 = 号
-        self._应用错误选区()
-        return True
 
-    def _刷新额外选区(self):
-        """当前行高亮与出错行高亮合并后一次提交，互不覆盖。"""
-        选们 = []
-        当前 = getattr(self, "_当前行选区", None)
-        if 当前 is not None:
-            选们.append(当前)
-        错 = getattr(self, "_错误选区", None)
-        if 错:
-            选们.extend(错)
-        self.setExtraSelections(选们)
 
-    def 清除错误行(self):
-        if getattr(self, "_错误行", None) is not None or getattr(self, "_错误选区", None):
-            self._错误行 = None
-            self._错误选区 = []
-            self._刷新额外选区()
 
-    def _应用错误选区(self):
-        行号 = getattr(self, "_错误行", None)
-        if not 行号:
-            self._错误选区 = []
-            self._刷新额外选区()
-            return
-        总 = self.document().blockCount()
-        if 行号 > 总:
-            self.清除错误行()
-            return
-        块 = self.document().findBlockByNumber(行号 - 1)
-        游 = QTextCursor(块)
-        色 = QColor(self.主窗.主题.get("错误", "#C7221F"))
-        # 半透明铺底：整行可辨，又不会盖住语法高亮和选区
-        色.setAlpha(48)
-        选 = QTextEdit.ExtraSelection()
-        选.cursor = 游
-        选.format.setBackground(色)
-        选.format.setProperty(QTextFormat.FullWidthSelection, True)
-        self._错误选区 = [选]
-        self._刷新额外选区()
 
     # —— 代码折叠 ——
     #
@@ -850,178 +307,13 @@ class 编辑器(QPlainTextEdit):
     #: 括号字符 → 进/出。全角括号也算 —— 内核用 NFKC 把它们统一成半角，
     #: 编辑器这边必须同一个口径，否则「全角括号能写」的代码却折不了。
     #: 用 规范化单字 做映射，别手写一张表：内核的归一规则是唯一来源。
-    @staticmethod
-    def _括号方向(字符):
-        """这个字符是开括号还是闭括号？返回 1 / -1 / 0。"""
-        归 = 核.规范化单字(字符)
-        if 归 in "([{":
-            return 1
-        if 归 in ")]}":
-            return -1
-        return 0
-
-    def _本行括号净值(self, 文本, 块=None):
-        """这一行的括号净值与「是否在本行内就配平了」。
-
-        返回 (净值, 首个开括号位置或 -1)。
-        字符串与注释里的括号**不算** —— 用 核.扫描行 给出的区间跳过，
-        不然 核说("[") 会被当成开了一个方括号。
-        本行若从三引号串内部起步（上一行开了没关），整行都是串内容，
-        直接返回「不是开头」。
-        """
-        if 块 is not None and self._起始串(块):
-            return -1, -1
-        串区, 注释起, _ = 核.扫描行(文本)
-
-        def 在串里(位):
-            return any(起 <= 位 < 止 for 起, 止 in 串区)
-
-        净 = 0
-        首开 = -1
-        到 = 注释起 if 注释起 >= 0 else len(文本)
-        for 位 in range(到):
-            if 在串里(位):
-                continue
-            向 = self._括号方向(文本[位])
-            if 向:
-                if 向 > 0 and 首开 < 0:
-                    首开 = 位
-                净 += 向
-                if 净 < 0:
-                    # 先闭后开（跨行结构的收尾行）：本行从括号外起步，
-                    # 净值再往下没有意义，直接当作「这里不是开头」。
-                    return -1, -1
-        return 净, 首开
-
-    def _起始串(self, 块):
-        """该块**开头**是否已经处在某个三引号串内部（由上一块传下来）。
-
-        折叠不能直接问高亮器要 —— `highlightBlock` 只对**可见**块跑，
-        而折叠正是把块藏起来的那个动作：一旦依赖它，折起来之后再展开，
-        状态就可能是陈旧的。所以这里自己顺着块往上扫。
-
-        返回引号串（ASCII 三引号或中文三引号如 “““）或 None。
-        """
-        表 = self._串态表()
-        号 = 块.blockNumber()
-        return 表[号] if 0 <= 号 < len(表) else None
-
-    def _串态标脏(self, 块号):
-        """标记「从第 块号 块起，串态缓存可能已经不对了」。
-
-        只记**最早**的那个脏点：一次改动可能连带标脏多次（内容变化、
-        换行增删各走一遍），取最小值才不会漏掉更靠前的那一段。
-        """
-        脏 = getattr(self, "_串态脏起", None)
-        self._串态脏起 = 块号 if 脏 is None else min(脏, 块号)
-
-    def _串态表(self):
-        """「每块开头所处的三引号」列表，按需重算并缓存。
-
-        **缓存必须能在按键路径上真正命中**（0.2.7 修）。
-        以前缓存键是 (块数, 字符数, 编辑位置)，而这三个在**每敲一个字符**
-        时都会变 —— 等于每次按键都重算一遍全文。2000 行的文档跟着一次
-        全文扫描，按键代价每下多出 4–10ms；再叠上「有折叠时每次按键都要
-        走一遍 应用折叠()」，手感明显发滞。
-
-        现在按块数分两种情况：
-          · 块数没变（改动只是在某一行内部增删字符）→
-            从改动所在块的**前一块**末态起算，只重算后面那一段；
-          · 块数变了（增删了换行）→ 全量重算。
-
-        **再加一道「有效水位」**（P1-3）：算完之后把 `_串态脏起` 清成 None，
-        表示整张表都还有效；下一次调用只要没再标脏就直接返回，不再扫。
-        没有这一条时，每调用一次都会从 `_编辑块` 重扫到文末 ——
-        而 `全部折叠()` 要对**每一块**调 `可折叠()`（→ 折叠区 → _起始串
-        → 本函数），n 块就是 n 次全文扫描，合起来 O(n²)。实测
-        500/1000/2000/4000 行分别 1.79s / 7.21s / 29.50s / 121.31s，
-        8000 行超过 10 分钟。加上水位后是一趟 O(n)。
-        """
-        文档 = self.document()
-        块数 = 文档.blockCount()
-        表 = getattr(self, "_串态缓存", None)
-
-        全量 = 表 is None or len(表) != 块数
-        if 全量:
-            表 = [None] * 块数
-            起号 = 0
-        else:
-            脏起 = getattr(self, "_串态脏起", None)
-            if 脏起 is None:
-                # 上次算完之后没有任何改动：整张表都还有效，直接返回。
-                # 这是 全部折叠 从 O(n²) 降到 O(n) 的关键一步。
-                return 表
-            # 块数没变：改动点之前的状态不会变，从它所在块的前一块起算。
-            起号 = max(0, min(脏起, 块数 - 1))
-        self._串态缓存 = 表
-
-        # 「起号 这一块开头所处的引号」= 前一块扫完时的未闭合引号。
-        起始 = None
-        if 起号 > 0:
-            前块 = 文档.findBlockByNumber(起号 - 1)
-            前入 = 表[起号 - 1] if 起号 - 1 < len(表) else None
-            _, _, 起始 = 核.扫描行(前块.text(), 前入)
-
-        块 = 文档.findBlockByNumber(起号)
-        while 块.isValid():
-            表[块.blockNumber()] = 起始
-            # 复用内核扫描器：与翻译器、高亮器同一套口径。
-            _, _, 起始 = 核.扫描行(块.text(), 起始)
-            块 = 块.next()
-        # 扫完了：整表有效。下一次调用（以及后面 n-1 次）直接命中缓存。
-        self._串态脏起 = None
-        return 表
 
 
 
-    @staticmethod
-    def 缩进数(文本, 制表宽=4):
-        """这一行开头的空白**显示宽度**（全角空格算 2，制表符按 制表宽 算）。
 
-        以前直接数字符：全角空格（U+3000，中文输入法下很容易打出来）
-        的显示宽度是半角的两倍，所以「4 个半角空格父行 + 3 个全角空格子行」
-        在屏幕上子行明显更深，字符数却是 3 < 4 —— 折叠判定认为子行没缩进，
-        整块折不起来，或者折到一半提前截断（块尾被切在中间，剩下的行裸露）。
-        改成按显示宽度比，和用户眼睛看到的一致。
 
-        **制表符按 制表宽 算**（默认 4）。
-        以前按 1 算，理由是「这是静态方法，拿不到用户的制表宽设置」。
-        但这个理由不成立 —— 折叠判定本来就在实例方法里跑，
-        而 `self.制表宽` 一直在（`设制表宽` 会同步改它）。
 
-        而且不修会**越来越糟**：
-        0.3.2 起核语言把「行首 Tab」折成 **4 个空格**
-        （Python 解析行首 Tab 按 8 列，跟编辑器显示的 4 列对不上）。
-        于是折成 4 空格之后，Python 认 4 列、编辑器仍按 1 列算
-        → 折叠判定与实际缩进差得更多，整块折不起来。
 
-        折成空格之后行首不再有 Tab，「制表符算几列」这件事
-        在**核语言源文件**里基本不影响了；但用户可能写别的语言、
-        或者直接用 Tab 缩进的 .xht，所以还是按制表宽算，与屏幕一致。
-        """
-        # 实现：先让 lstrip 在 C 层量出前导空白长度（比逐字符 Python
-        # 循环快一两个数量级，病态长缩进行从 0.9 秒降到毫秒级），
-        # 再只对这段前缀数全角空格与制表符。
-        前长 = len(文本) - len(文本.lstrip(" \t\u3000"))
-        if 前长 == 0:
-            return 0
-        缩进段 = 文本[:前长]
-        制表数 = 缩进段.count("\t")
-        if not 制表数:
-            # 没有制表符：半角/全角各算 1，全角额外再加 1，合计 2
-            return 前长 + 缩进段.count("\u3000")
-        宽 = max(1, int(制表宽 or 4))
-        # 有制表符：制表符占「到下一个制表位」的宽度 ——
-        # Qt 的制表位是对齐到 制表宽 的整数倍，不是每个都占满 制表宽 列。
-        列 = 0
-        for 字 in 缩进段:
-            if 字 == "\t":
-                列 += 宽 - (列 % 宽)
-            elif 字 == "\u3000":
-                列 += 2
-            else:
-                列 += 1
-        return 列
 
     @staticmethod
     def 缩进是否不大于(文本, 界, 制表宽=4):
@@ -1088,503 +380,31 @@ class 编辑器(QPlainTextEdit):
             return 前长 <= 界
         return 编辑器.缩进是否不大于(文本, 界, 制表宽)
 
-    @staticmethod
-    def 是块开头(文本, 起始引号=None):
-        """这一行是不是一个块的开头（以冒号结尾）。
-
-        判定口径统一走 核.扫描行：先切掉行尾注释，再看最后一个有效字符
-        是不是冒号。之前是 剥.find("核核") 直接切 —— 既不认「核核紧贴」
-        的边界规则，也会把字符串里的「核核」当注释开头，和翻译器说法不同；
-        而且字符串里的冒号（核说("a:")）会被误判成块开头。
-
-        **`起始引号` 必须传进来**（P1-11）。一行若从一开始就处在某个
-        三引号串内部（上一行开了没关），那么整行都是字符串内容：
-        里面以冒号结尾的行（`注意：`、docstring 里的小标题）本来只是文字，
-        以前会被判成折叠头 —— 折叠一把就把字符串内容藏了，
-        回车也会在那行后面多插一级缩进（`_自动缩进` 用的是同一个判定）。
-        扫描行 的 `起始引号` 参数本来就是干这个的，这里接上即可。
-        """
-        串区, 注释起, _ = 核.扫描行(文本, 起始引号)
-        剥 = 文本[:注释起] if 注释起 >= 0 else 文本
-        剥 = 剥.rstrip()
-        if not 剥:
-            return False
-        位 = len(剥) - 1
-        if any(起 <= 位 < 止 for 起, 止 in 串区):
-            return False
-        # 整行都在字符串里时，冒号只是字符串内容（扫描行 会把整行划进串区，
-        # 上面那条 any 已经处理；这里再挡一次「行首已处于串内」的退化情形，
-        # 比如行首是串内容、行尾恰好是收尾引号 + 冒号）。
-        if 起始引号 is not None and not 串区:
-            return False
-        return 剥.endswith("：") or 剥.endswith(":")
-
-    def 折叠区(self, 块):
-        """返回该块能折起来的最后一行号（含），不能折则 None。
-
-        三种结构按顺序判定：冒号块 → 三引号串 → 括号块。
-        冒号块结果缓存在块上（见 折叠数据）；后两种的边界随内容变动
-        （区域内多打一个 `[` 或多一句三引号，后面全部错位），缓存不可靠，直接现算。
-        """
-        if 块 is None or not 块.isValid():
-            return None
-        文本 = 块.text()
-
-        # 冒号块优先：`核定义 f()：` 这种既不是跨行括号，也该走缩进规则。
-        # 传 _起始串(块)：这一块若从三引号串内部开始，整行都是字符串内容，
-        # 里面以冒号结尾的行不该变成折叠头（P1-11）。
-        if self.是块开头(文本, self._起始串(块)):
-            return self._冒号块区(块, 文本)
-
-        # 三引号串其次：字符串里的括号/冒号都不是代码，必须排在括号块前面
-        止 = self._三引号区(块, 文本)
-        if 止 is not None:
-            return 止
-
-        # 括号块：本行开了括号却没在本行配平
-        净, 首开 = self._本行括号净值(文本, 块)
-        if 净 > 0 and 首开 >= 0:
-            止 = self._算括号区(块, 净)
-            # 区域只有一行时折起来省不到东西，不值得给个三角
-            if 止 is None or 止 <= 块.blockNumber():
-                return None
-            数据 = self._数据(块)
-            if 数据 is not None:
-                # 括号区不缓存，但要把冒号块留下的旧缓存清掉，
-                # 否则这一块万一以前是冒号块，_缓存边界 会拿旧值骗人
-                数据.区头文本 = None
-                数据.区止块 = None
-                数据.区界块 = None
-            return 止
-        return None
-
-    def _三引号区(self, 块, 文本):
-        """本行开了三引号却没关 → 返回折叠区最后一行号；否则 None。
-
-        形如「x = 核 后接三个双引号」的头行可折叠，中间每一行收进折叠区，
-        纯收尾行（单独一行只有三个双引号）留在外面，跟括号块一个规矩：
-
-            头行     x = 核 加三个双引号      ← 可折
-            中间1        甲                  ← 折起来的
-            中间2        乙                  ←
-            收尾     三个双引号              ← 纯收尾行露在外面
-
-        收尾规则与括号块一致（`_是纯收尾行`）：单独一行的收尾引号留在外面，
-        折起来还能看出这段是什么结束的；收尾引号与内容同行（`乙` 后紧跟
-        三个双引号）时，那一行整个纳入折叠区。
-
-        本行若从上一行的串内部起步，则它不是「开头」，不产生折叠区。
-        """
-        if self._起始串(块):
-            return None
-        串区, 注释起, 未闭合 = 核.扫描行(文本)
-        # 本行末尾仍未闭合的三引号，就是这一块的开头
-        if not 未闭合 or len(未闭合) != 3:
-            return None
-        # 同一行里后面又被注释截了？`扫描行` 遇注释就不再报未闭合，无需处理
-        _ = 串区, 注释起
-        止 = self._算三引号区(块, 未闭合)
-        if 止 is None or 止 <= 块.blockNumber():
-            return None
-        return 止
-
-    def _算三引号区(self, 块, 引号):
-        """向下找到闭合这个三引号串的那一行，返回折叠区最后一行号（含）。"""
-        止 = 块.blockNumber()
-        当前 = 块.next()
-        while 当前.isValid():
-            文本 = 当前.text()
-            _, _, 未闭合 = 核.扫描行(文本, 引号)
-            if not 未闭合:
-                # 就在这一行闭合了：纯收尾行让出去，否则整行算进区域
-                if self._是纯收尾行(文本):
-                    return 止 if 止 > 块.blockNumber() else None
-                return 当前.blockNumber()
-            if 文本.strip():
-                止 = 当前.blockNumber()
-            当前 = 当前.next()
-        # 一直没闭合（写了一半）：折到文末
-        return 止 if 止 > 块.blockNumber() else None
 
 
-    def _冒号块区(self, 块, 文本):
-        """冒号块（缩进行为块体）的折叠区，带缓存。"""
-        # **必须 需要时新建**：以前是 `_数据(块)`（默认不新建），而普通块本来
-        # 就没有 userData —— 于是算出来的区域根本没地方存，每一次 折叠区()
-        # 都从头往下扫一遍。全部折叠 / 应用折叠 会对每一块各调一次，
-        # 一篇 N 行的文件就是 O(N²)：实测 2000 行要 0.4s、8000 行要 7s。
-        # 建一份 折叠数据（几十字节）就能命中缓存，代价可以忽略。
-        数据 = self._数据(块, 需要时新建=True)
-        命中 = self._缓存边界(块, 数据, 文本)
-        if 命中 is not None:
-            return 命中
-        止, 界块 = self._算折叠区(块, 文本)
-        if 数据 is not None:
-            文档 = self.document()
-            数据.区头文本 = 文本
-            数据.区止块 = 文档.findBlockByNumber(止) if 止 is not None else None
-            数据.区界块 = 界块
-        return 止
-
-    def _算括号区(self, 块, 首行净):
-        """向下扫到括号配平，返回区域最后一行号（含）；配不平则算到文末。
-
-        收尾边界停在**纯收尾行的前一行**，让 `]` 留在外面：
-            x = [           ← 头，可折
-                1,          ← 折起来的
-                2,          ←
-            ]               ← 露在外面
-        和 PyCharm 一致：折起来还能看出「这段是什么结束的」。
-        收尾括号与最后一项同行（`2]`）时，那一行整个留在外面。
-
-        跨行三引号串里的括号不算数 —— 逐行带上 起始引号 续扫，
-        和 核.扫描行 的口径保持一致。
-        """
-        净 = 首行净
-        止 = 块.blockNumber()
-        起始引号 = None
-        当前 = 块.next()
-        while 当前.isValid():
-            文本 = 当前.text()
-            串区, 注释起, 未闭合 = 核.扫描行(文本, 起始引号)
-            起始引号 = 未闭合
-
-            def 在串里(位, _区=串区):
-                return any(起 <= 位 < 止 for 起, 止 in _区)
-
-            行净 = 0
-            到 = 注释起 if 注释起 >= 0 else len(文本)
-            for 位 in range(到):
-                if 在串里(位):
-                    continue
-                行净 += self._括号方向(文本[位])
-            净 += 行净
-            if 净 <= 0:
-                # 配平落在这一行：纯收尾行就让出去，否则这一行也算进区域
-                if self._是纯收尾行(文本):
-                    return 止 if 止 >= 块.blockNumber() else None
-                return 当前.blockNumber()
-            if 文本.strip():
-                止 = 当前.blockNumber()
-            当前 = 当前.next()
-        return 止 if 止 >= 块.blockNumber() else None
-
-    def _是纯收尾行(self, 文本):
-        """这一行除了闭括号（和可能的尾逗号、注释）没有别的内容？
-
-            ]           ← 是
-            ],          ← 是
-            ] 核核 注    ← 是
-        2]              ← 否（有内容，整行留下才有意义）
-
-        只有「是」的那些才让出折叠区，露在折起来的外面。
-        """
-        串区, 注释起, _ = 核.扫描行(文本)
-
-        def 在串里(位):
-            return any(起 <= 位 < 止 for 起, 止 in 串区)
-
-        到 = 注释起 if 注释起 >= 0 else len(文本)
-        有内容 = False
-        for 位 in range(到):
-            c = 文本[位]
-            if c.isspace() or 在串里(位):
-                continue
-            if self._括号方向(c) < 0 or c == ",":
-                continue
-            有内容 = True
-            break
-        return not 有内容
 
 
-    def _缓存边界(self, 块, 数据, 文本):
-        """缓存仍成立时返回缓存的止行号；不成立返回 None。"""
-        if 数据 is None or 数据.区头文本 != 文本 or 数据.区止块 is None:
-            return None
-        if not 数据.区止块.isValid():
-            return None
-        编辑 = getattr(self, "_编辑位置", -1)
-        if 编辑 < 0:
-            # 没记到改动位置（_文本变化 从没跑过、或改走置文本）——
-            # 按 _文本变化 里写的口径「拿不到就别用缓存」一律判失效。
-            # 不能只写 `编辑 < 块.position()`：-1 也满足它，
-            # 于是第一块（position 0）会拿旧缓存去骗人。
-            return None
-        if 编辑 < 块.position():
-            # 改动在本行之前：本行自己的区域没有任何理由改变
-            return 数据.区止块.blockNumber()
-        界块 = 数据.区界块
-        if 界块 is None:
-            # 区域一直延伸到文末，只要本行之后被改过就不敢复用
-            return None
-        if not 界块.isValid():
-            return None
-        # 边界那一行**自己**被改过也要重算（本轮补）。
-        #
-        # 以前只判 `编辑 < 界块.position()`，于是「在边界行行首敲一个空格」
-        # （编辑位置 = 界起+1）会被当成「改动在区域之外」直接复用旧值：
-        # 边界行缩进变深、本该并进折叠区，却要等下一次别的改动才更新。
-        # 现在把「边界行整行的字符区间」都算作失效区，代价只是
-        # 编辑边界行时多扫一次（本来就少见），换来折叠区永远跟手。
-        界起 = 界块.position()
-        界末 = 界起 + max(0, 界块.length() - 1)
-        if 编辑 <= 界末:
-            # 改动落在区域内、尾随空行里，或边界这一行上 —— 结论可能变
-            return None
-        return 数据.区止块.blockNumber()
 
-    def _算折叠区(self, 块, 文本):
-        """真正向下扫一遍，返回 (止行号或 None, 界块或 None)。"""
-        # 制表宽跟着实例走（用户可在设置里改）—— 折叠判定、屏幕显示、
-        # Python 解析（行首 Tab 折成 4 空格）三处用同一个宽度。
-        制表宽 = max(1, int(getattr(self, "制表宽", 4) or 4))
-        缩进 = self.缩进数(文本, 制表宽)
-        起 = 块.blockNumber() + 1
-        止 = -1
-        当前 = self.document().findBlockByNumber(起)
-        while 当前.isValid():
-            行 = 当前.text()
-            if not 行.strip():
-                # 空行先跳过，但只有它后面还有更深缩进的行时才纳入范围
-                下一 = 当前.next()
-                while 下一.isValid() and not 下一.text().strip():
-                    下一 = 下一.next()
-                # 用「是否不大于」而不是「缩进数 >」：语义等价，但深缩进时
-                # 不必把一个 1000 空格的行首数完（见 缩进是否不大于 的说明）。
-                if 下一.isValid() and not self.缩进是否不大于_快(
-                        下一.text(), 缩进, 制表宽):
-                    止 = 当前.blockNumber()
-                    当前 = 当前.next()
-                    continue
-                return (止 if 止 >= 起 else None), (下一 if 下一.isValid() else None)
-            if self.缩进是否不大于_快(行, 缩进, 制表宽):
-                return (止 if 止 >= 起 else None), 当前
-            止 = 当前.blockNumber()
-            当前 = 当前.next()
-        return (止 if 止 >= 起 else None), None
 
-    def 可折叠(self, 块):
-        return self.折叠区(块) is not None
 
-    def _数据(self, 块, 需要时新建=False):
-        """取块上的折叠数据（可选地在没有时创建）。"""
-        if 块 is None or not 块.isValid():
-            return None
-        数据 = 块.userData()
-        if 数据 is None and 需要时新建:
-            数据 = 折叠数据()
-            块.setUserData(数据)
-        return 数据
 
-    def 已折叠(self, 块):
-        数据 = self._数据(块)
-        return bool(数据 is not None and 数据.折叠)
 
-    def 切换折叠(self, 块):
-        """展开/折起这一块。"""
-        if not self.可折叠(块):
-            return
-        if self.已折叠(块):
-            self._数据(块).折叠 = False
-        else:
-            self._数据(块, 需要时新建=True).折叠 = True
-            # 折叠前先把光标移出这一块，否则光标会停在看不见的行上
-            self.移出折叠区(块)
-        self.应用折叠()
-        self.行号.update()
-        self.viewport().update()
 
-    def 移出折叠区(self, 开头块):
-        """若光标正落在即将折起的范围内，把它挪到块开头那一行。"""
-        止 = self.折叠区(开头块)
-        if 止 is None:
-            return
-        游 = self.textCursor()
-        行 = 游.blockNumber()
-        if 开头块.blockNumber() < 行 <= 止:
-            新 = QTextCursor(开头块)
-            新.movePosition(QTextCursor.EndOfBlock)
-            self.setTextCursor(新)
 
-    def 全部展开(self):
-        """把所有折叠都展开。"""
-        块 = self.document().firstBlock()
-        改了 = False
-        while 块.isValid():
-            数据 = 块.userData()
-            if 数据 is not None and getattr(数据, "折叠", False):
-                数据.折叠 = False
-                改了 = True
-            块 = 块.next()
-        if 改了:
-            self.应用折叠()
-            self.行号.update()
-            self.viewport().update()
-        else:
-            self._折叠数 = 0
 
-    def 全部折叠(self):
-        """把所有可折叠的块都折起来。"""
-        块 = self.document().firstBlock()
-        有 = False
-        while 块.isValid():
-            if self.可折叠(块):
-                self._数据(块, 需要时新建=True).折叠 = True
-                有 = True
-            块 = 块.next()
-        if 有:
-            # 光标可能落在被折起的行上，先挪到文末（可见）
-            游 = self.textCursor()
-            游.movePosition(QTextCursor.End)
-            self.setTextCursor(游)
-            self.应用折叠()
-            # 文末那一块本身也可能被折起来（文件末尾没有换行时尤其常见），
-            # 那样光标就停在隐藏块上了（P1-16）——再挪到最近的可见块。
-            self._挪到可见块()
-            self.行号.update()
-            self.viewport().update()
 
-    def 应用折叠(self):
-        """按每块的折叠标记重新设置可见性。
 
-        先假定全部可见再逐块隐藏：折叠区域在编辑后会变（缩进改了、
-        冒号删了），只往里加不往外放的话，展开之后那些行仍然是隐藏的。
 
-        **性能**：折叠范围缓存在块上（见 折叠区），所以本函数的成本就剩
-        一次遍历。遍历本身没法省（每一块的可见性都要确认），但
-        `_文档重排`（markContentsDirty 全文 + 重排）只在可见性**真的变了**
-        时才做 —— 以前每敲一键都无条件要求整篇重排，这是最贵的一环。
-        注意不能用 QTextBlock.isVisible() 判断「当前是什么状态」：
-        控件自身隐藏时它会一律返回 False，拿它比对会把每次都判成「变了」，
-        反而让所有块被重新设一遍；所以自己留一份上次的结果（_可见表）。
-        """
-        文档 = self.document()
-        块 = 文档.firstBlock()
-        折叠中 = 0          # 还需要隐藏到第几块
-        个数 = 0
-        新表 = []
-        while 块.isValid():
-            号 = 块.blockNumber()
-            if 折叠中 and 号 > 折叠中:
-                折叠中 = 0
-            要藏 = bool(折叠中)
-            if not 要藏:
-                数据 = 块.userData()
-                if 数据 is not None and getattr(数据, "折叠", False):
-                    止 = self.折叠区(块)
-                    if 止 is not None:
-                        折叠中 = 止
-                        个数 += 1
-                    else:
-                        # 已经不是一个块开头了（比如冒号被删了），清掉标记
-                        数据.折叠 = False
-            可见 = not 要藏
-            新表.append(可见)
-            块.setVisible(可见)
-            块 = 块.next()
-        self._折叠数 = 个数
-        if 新表 != getattr(self, "_可见表", None):
-            self._可见表 = 新表
-            self._文档重排()
 
-    def _文档重排(self):
-        """让 Qt 按新的可见性重新排版。
 
-        setVisible 只改标记，不会自动重算文档高度 —— 不通知的话
-        被折起来的行仍然占着位置（或者反过来，展开后不占位）。
-        """
-        文档 = self.document()
-        try:
-            文档.markContentsDirty(0, 文档.characterCount())
-        except (AttributeError, TypeError):
-            pass
-        框 = self.viewport()
-        框.update()
-        self._更新行号宽()
 
-    def _块在y(self, y):
-        """行号栏里这个 y 坐标对应哪个块（用于命中测试）。"""
-        编辑器 = self
-        块 = 编辑器.firstVisibleBlock()
-        偏移 = 编辑器.viewport().y() - self.y()
-        # 文末以下的空白先 O(1) 判掉（本轮补）。
-        #
-        # 以前这里只靠循环里跳块，坐标落在文末下方时（行号栏底部那片空）
-        # 会从当前可见块一路扫到文末才能确认「没有块」——2 万行的文件
-        # 一次 35ms，mouseMove 每动一下都卡一下。现在先拿**末块**的
-        # 位置比一下：越过它就直接判空，循环只剩正常命中路径。
-        末块 = 编辑器.document().lastBlock()
-        if 末块.isValid():
-            末顶 = (
-                int(
-                    编辑器.blockBoundingGeometry(末块)
-                    .translated(编辑器.contentOffset())
-                    .top()
-                )
-                + 偏移
-            )
-            if y >= 末顶 + max(0, int(编辑器.blockBoundingRect(末块).height())):
-                return None
-        顶 = (
-            int(
-                编辑器.blockBoundingGeometry(块)
-                .translated(编辑器.contentOffset())
-                .top()
-            )
-            + 偏移
-        )
-        安全 = 0
-        while 块.isValid() and 安全 < 20000:
-            高 = int(编辑器.blockBoundingRect(块).height())
-            下 = 顶 + max(高, 0)
-            if 顶 <= y < 下:
-                return 块
-            # 已经越过 y 就收工（本轮补）。块顶坐标只增不减，
-            # 一行行往下扫到文末毫无意义 —— 鼠标停在行号栏下方那片
-            # **空白区**时，以前会把从首行到文末的所有块全扫一遍
-            # （大文件里每次 mouseMove 都扫几万个块，移到空白处就卡）。
-            if 顶 > y:
-                break
-            # 被折起来的块高度为 0，跳过时不算命中也别死循环
-            顶 = 下
-            块 = 块.next()
-            安全 += 1
-        return None
+
+
 
     # —— 行号 ——
 
-    def _更新行号宽(self, _=None):
-        # 行数变多时把行号栏加宽，避免正文被挤在行号下面
-        try:
-            self.行号.按行号调整宽度(self.blockCount())
-        except (AttributeError, RuntimeError):
-            pass
-        # 用「是否被隐藏」判断，不能用 isVisible()：
-        # 编辑器还没显示到屏幕上时 isVisible() 是 False，会算出左边距 0，
-        # 结果正文贴着最左边画、和行号栏重叠（看起来就是「行首被吞」）。
-        左边距 = 0 if getattr(self, "_行号隐藏", False) else self.行号.宽度
-        self.setViewportMargins(左边距, 0, 0, 0)
 
-    def 重设行号边距(self):
-        """样式表一改，Qt 会把 viewportMargins 重置掉，必须重新设一次。
 
-        现象：换主题后文字突然贴到最左边、和行号栏叠在一起，
-        看起来像每行开头被切掉了几个字（用户报的「每行吞字」）。
-        """
-        self._更新行号宽()
-        try:
-            区 = self.contentsRect()
-            self.行号.setGeometry(
-                QRect(区.left(), 区.top(), self.行号.宽度, 区.height())
-            )
-        except (AttributeError, RuntimeError):
-            pass
-
-    def _更新行号区(self, 矩形, 滚动):
-        if 滚动:
-            self.行号.scroll(0, 滚动)
-        else:
-            self.行号.update(0, 矩形.y(), self.行号.width(), 矩形.height())
 
     def resizeEvent(self, 事件):
         super().resizeEvent(事件)
@@ -1593,108 +413,12 @@ class 编辑器(QPlainTextEdit):
         区 = self.contentsRect()
         self.行号.setGeometry(QRect(区.left(), 区.top(), self.行号.宽度, 区.height()))
 
-    def 当前行号(self):
-        """光标所在块的**块号（0 起）**，不是给人看的行号。
-
-        名字有坑：`当前行列()` 返回的是 1 起的行/列（给状态栏用），
-        这个返回的是 QTextCursor.blockNumber()，直接喂 findBlockByNumber
-        才对。给它减 1 会整行错位（补当前行高亮边时踩过）。
-        """
-        return self.textCursor().blockNumber()
 
     # —— 当前行高亮 + 缩进参考线 ——
 
-    def _当前行变化(self):
-        色 = self.主窗.主题
-        选区 = QTextEdit.ExtraSelection()
-        选区.format.setBackground(QColor(色["当前行"]))
-        # 整行填充（而不是只给字上底色）。
-        # ⚠️ 这里以前写的是魔数 0x100000（=1048576），那是**错的**：
-        # QTextFormat.FullWidthSelection 的真实值是 24576（0x6000）。
-        # 查不到的属性 Qt 直接忽略，于是当前行高亮只剩「文字背景色」——
-        # 采样实测整行像素全是编辑器底色，等于完全没有这个功能。
-        # 用枚举本身，别再抄魔数。
-        选区.format.setProperty(QTextFormat.FullWidthSelection, True)
-        选区.cursor = self.textCursor()
-        选区.cursor.clearSelection()
-        self._当前行选区 = 选区
-        self._刷新额外选区()
-        # 安全网：光标万一落到被折起来的行上（Ctrl+End、查找定位、
-        # 撤销都可能），就把那一块展开 —— 绝不能让人在看不见的行上打字。
-        self._展开光标处的折叠()
-        self.光标移动.emit()
 
-    def _展开光标处的折叠(self):
-        if not getattr(self, "_折叠数", 0):
-            return
-        块 = self.textCursor().block()
-        if 块.isValid() and not 块.isVisible():
-            self._展开含此块的折叠(块.blockNumber())
 
-    def _展开含此块的折叠(self, 行号):
-        """把**所有**覆盖了这一行的折叠都展开（P1-16）。
 
-        折叠可以嵌套：先折内层、再折外层，光标落到内层那些行上时，
-        只展开第一个覆盖它的折叠是不够的 —— 外层展开之后内层仍然折着，
-        目标行还是看不见，光标停在不可见行上。
-
-        以前这里 `return` 在第一个命中的折叠上。现在一直展开到
-        「这一行在所有折叠之外」为止；展开会互相影响（外层展开后
-        内层的 折叠区 才会被重新计算），所以每展开一个就重新扫一遍。
-        """
-        安全 = 0
-        while 安全 < 64:
-            安全 += 1
-            展开了一个 = False
-            块 = self.document().firstBlock()
-            while 块.isValid():
-                数据 = 块.userData()
-                if (
-                    数据 is not None
-                    and getattr(数据, "折叠", False)
-                    and 块.blockNumber() < 行号
-                ):
-                    止 = self.折叠区(块)
-                    if 止 is not None and 行号 <= 止:
-                        数据.折叠 = False
-                        self.应用折叠()
-                        self.行号.update()
-                        展开了一个 = True
-                        break
-                块 = 块.next()
-            if not 展开了一个:
-                return
-
-    def _挪到可见块(self):
-        """把光标挪到最近的可见块上（P1-16）。
-
-        全部折叠 之后，文末的最后一块可能正好被折起来 —— 以前是把光标
-        移到 `End`，于是停在一个**看不见的行**上：用户接着打字，
-        字打进了被折叠的区域，屏幕上什么也看不到。
-        """
-        可见表 = getattr(self, "_可见表", None)
-        文档 = self.document()
-        if not 可见表 or len(可见表) != 文档.blockCount():
-            return
-        游 = self.textCursor()
-        号 = 游.blockNumber()
-        if 0 <= 号 < len(可见表) and 可见表[号]:
-            return
-        # 往上找最近的可见块；找不到就往下找；都没有就回文首
-        目标 = None
-        for i in range(号, -1, -1):
-            if 可见表[i]:
-                目标 = i
-                break
-        if 目标 is None:
-            for i in range(号, len(可见表)):
-                if 可见表[i]:
-                    目标 = i
-                    break
-        if 目标 is None:
-            目标 = 0
-        新 = QTextCursor(文档.findBlockByNumber(目标))
-        self.setTextCursor(新)
 
     def _文本变化(self):
         """文本变了。这里只做最轻的记账，重的 UI 更新一律延后。
@@ -1808,161 +532,10 @@ class 编辑器(QPlainTextEdit):
         if getattr(self, "_缩进线开", getattr(self.主窗, "显示缩进线", True)):
             self._画缩进线()
 
-    def _建占位层(self):
-        """初始化占位层（真正干活在 _画占位提示 里）。"""
-        self._画占位提示()
 
-    def _摆占位层(self):
-        """视口大小变了，重新摆占位层。"""
-        self._画占位提示()
 
-    def _刷新占位(self):
-        """文档内容变了，重新算占位层显隐。"""
-        self._画占位提示()
 
-    def _画占位提示(self):
-        """占位提示 —— 用覆盖层 QLabel，不用 QPainter。
 
-        **为什么不用 QPainter 在 paintEvent 里画**（试了十几次，教训）：
-          · 画完会被 Qt 后续的重绘盖掉（`super().paintEvent()` 之后
-            Qt 还有排队的绘制事件：滚动条同步、行号栏 update 等）
-          · 用 `QTimer.singleShot` 补画 → 变成两处代码打架，
-            坐标互相覆盖，扫描偏移量时实测位置**永远不变**
-          · 在 14px 的 `cursorRect` 里居中 14px 的字 = 零留白
-
-        **为什么 QLabel 可以**：它是独立的子控件，Qt 不会去盖它，
-        位置由 `move()` 说了算。0.3.6 那版偏下，是因为当时用
-        `contentOffset().y() + 1` 猜位置 —— 没减视口偏移、
-        也没用块的真实高度。
-
-        定位（照抄行号栏那套，它修过两次是对的）：
-            行顶 = blockBoundingGeometry.translated(contentOffset).top()
-                   - viewport().y() / 2      ← 视口平移
-            行高 = blockBoundingRect(块).height()   ← 块的真实高度
-        """
-        占 = getattr(self, "_占位", None)
-        if 占 is None:
-            from PySide6.QtWidgets import QLabel
-            占 = QLabel(self.viewport())
-            占.setObjectName("editorPlaceholder")
-            # 鼠标事件穿透：不设的话点编辑区点不到（点在标签上）
-            占.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            占.setWordWrap(False)
-            占.setMargin(0)
-            self._占位 = 占
-
-        if self.toPlainText():
-            占.hide()
-            return
-
-        文字 = self.placeholderText()
-        if not 文字:
-            占.hide()
-            return
-
-        块 = self.document().firstBlock()
-        if not 块.isValid():
-            占.hide()
-            return
-
-        # —— 定位（照抄行号栏那套，它修过两次是对的）——
-        #
-        # 实测数据：
-        #   blockBoundingGeometry.translated(contentOffset).top() = 4
-        #   blockBoundingRect(块).height()                        = 18
-        #   高亮带（逐行数像素）                                   = 21
-        #   viewport().y()                                        = 6
-        #
-        # 高亮带 21 = 块高 18 + Qt 给每行额外分配的 3px 间距。
-        # 要让 QLabel 里的字在高亮带里居中，得：
-        #   ① QLabel 高度 = 字体高度（14）—— 让 QLabel 内部不再二次居中
-        #   ② QLabel 顶 = 块顶 - 视口补偿 + (带高 - 字高) / 2
-        #
-        # 视口补偿取 viewport().y() // 2（=3）：块坐标是内容坐标，
-        # 加 contentOffset 得到视口坐标，还要减掉 setViewportMargins
-        # 造成的平移 —— 实测正好是一半。
-        块顶 = int(self.blockBoundingGeometry(块)
-                  .translated(self.contentOffset()).top())
-        带高 = int(self.blockBoundingRect(块).height()) + 3
-        字高 = self.fontMetrics().height()
-        if 带高 <= 0 or 字高 <= 0:
-            占.hide()
-            return
-        行顶 = 块顶 - self.viewport().y() // 2 + (带高 - 字高) // 2
-        行高 = 字高
-
-        边距 = int(self.document().documentMargin())
-        宽 = max(0, self.viewport().width() - 边距 * 2)
-
-        # 占位提示是界面提示，不是正文：字号钉在 8~13px（小字号时跟着
-        # 正文缩小，否则 8px 行高里塞 13px 字会上下裁掉；20/40 号正文下
-        # 不再跟着变成巨字）。styleSheet 里的 font-size 会盖过 setFont，
-        # 所以必须在这里显式写进去，量宽度也才会用对字体。
-        色 = getattr(self.主窗, "主题", None) or {}
-        占字号 = min(13, max(8, int(getattr(self, "字号", 13))))
-        占.setFont(self.font())
-        占.setStyleSheet(
-            "color: %s; background: transparent; padding: 0px; font-size: %dpx;"
-            % (色.get("次要文本", "#888888"), 占字号))
-
-        # 占位提示只有一行高（下面 setGeometry 用的是字高），不能换行。
-        # 字号调到 40、窗口又窄时，原文案会被视口硬裁成半句话。
-        # **量宽度必须用占位 QLabel 自己的字体度量**：它和正文的 40px
-        # 不是一回事；拿正文字号去量会过度缩短成“代码”。
-        字宽 = 占.fontMetrics().horizontalAdvance(文字)
-        if 宽 > 0 and 字宽 > 宽:
-            短文案 = (
-                "在这里写核语言代码，F5 运行",
-                "写核语言代码，F5 运行",
-                "写核语言代码",
-                "写代码",
-                "代码",
-            )
-            for _短 in 短文案:
-                if 占.fontMetrics().horizontalAdvance(_短) <= 宽:
-                    文字 = _短
-                    break
-            else:
-                # 连两个字都放不下（大字号 + 行号栏吃掉大半视口）：
-                # 宁可不显示，也不要把半句话硬裁在编辑区里。
-                占.hide()
-                return
-
-        占.setText(文字)
-        # QLabel 默认是左对齐 + 顶部偏一点；显式设成垂直居中，
-        # 去掉所有内边距，字才会在 21px 的行高里严格居中。
-        占.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        占.setMargin(0)
-        占.setIndent(0)
-        # 标签高度 = 行高，QLabel 内部按 fontMetrics 垂直居中
-        占.setGeometry(边距, 行顶, 宽, 行高)
-        占.show()
-
-    def _补当前行边(self):
-        """把当前行高亮带补到视口左右两端，让它和行号栏那条接上。
-
-        ExtraSelection 的 FullWidthSelection 只铺到**文档边距内侧**，
-        左右各留 documentMargin（4px）的底色。行号栏那边现在整条铺满了，
-        中间就多出两道 4px 的断口，看着像高亮带被切了一刀。
-        这两条边距里没有字形，补色不会盖住正文。
-        横向滚动过之后左边距里可能有字，那时只补右边。
-        """
-        边 = int(self.document().documentMargin())
-        if 边 <= 0:
-            return
-        块 = self.document().findBlockByNumber(self.当前行号())
-        if not 块.isValid() or not 块.isVisible():
-            return
-        矩 = self.blockBoundingGeometry(块).translated(self.contentOffset())
-        顶, 高 = int(矩.top()), int(矩.height())
-        if 高 <= 0:
-            return
-        色 = QColor(self.主窗.主题["当前行"])
-        宽 = self.viewport().width()
-        绘 = QPainter(self.viewport())
-        if self.horizontalScrollBar().value() == 0:
-            绘.fillRect(0, 顶, 边, 高, 色)
-        绘.fillRect(max(0, 宽 - 边), 顶, 边, 高, 色)
 
     def _画缩进线(self):
         """按行画缩进参考线。
@@ -2016,31 +589,6 @@ class 编辑器(QPlainTextEdit):
                         绘.drawLine(x, 顶, x, 顶 + 高)
             块 = 块.next()
 
-    @staticmethod
-    def 行首列数(文本, 制表宽=4):
-        """这一行开头连续空白占多少**显示列**。
-
-        一个口径只写一处：缩进参考线（_画缩进线）与行首空白的其它处理
-        都用它，别再各写一份 for 循环。规则：
-          · 半角空格 = 1 列；
-          · 制表符 = 补到下一个制表位（`宽 - 列 % 宽`），和编辑器实际显示一致；
-          · 全角空格（U+3000）= 2 列，与 缩进数 / 作用域.缩进层级 同一口径。
-
-        以前 _画缩进线 里只认 " " 和 "\\t"，全角缩进的行直接 break ——
-        中文输入法敲出来的缩进整段没有参考线，而同一份文件的半角缩进却有。
-        """
-        宽 = max(1, int(制表宽 or 4))
-        列 = 0
-        for 字 in 文本:
-            if 字 == " ":
-                列 += 1
-            elif 字 == "\t":
-                列 += 宽 - (列 % 宽)
-            elif 字 == "\u3000":
-                列 += 2
-            else:
-                break
-        return 列
 
     # —— 键盘行为 ——
 
@@ -2293,48 +841,6 @@ class 编辑器(QPlainTextEdit):
             return
         super().wheelEvent(事件)
 
-    def _自动配对(self, 左, 右):
-        """插入一对括号；若选中了文字，则把选区包起来。
-
-        包住选区的做法：先在选区起止各插一个符号（从后往前插，
-        这样前面的偏移不受影响），再恢复原来的选区。
-        """
-        游 = self.textCursor()
-        if 游.hasSelection():
-            起 = 游.selectionStart()
-            止 = 游.selectionEnd()
-            文档 = self.document()
-            # 两个符号算**一次**编辑：不加 edit block 的话，Ctrl+Z 只撤掉
-            # 后插的那一个，用户按一次撤销得到的是半个括号。
-            游.beginEditBlock()
-            # 先插右边，再插左边，位置才不会互相影响
-            尾 = QTextCursor(文档)
-            尾.setPosition(止)
-            尾.insertText(右)
-            头 = QTextCursor(文档)
-            头.setPosition(起)
-            头.insertText(左)
-            游.endEditBlock()
-            # 恢复选中中间那段
-            新 = QTextCursor(文档)
-            新.setPosition(起 + 1)
-            新.setPosition(止 + 1, QTextCursor.KeepAnchor)
-            self.setTextCursor(新)
-            return
-        # 右半边带上「这是编辑器插的」标记，退格时靠它判断能不能连左半边一起删。
-        # 标记只打在**右边**：打左边的话，用户在括号里继续输入时
-        # 新字符会从左边继承格式，标记就污染到正常文字上了。
-        标记 = QTextCharFormat()
-        标记.setProperty(self._配对标记, 1)
-        # 一对括号 = 一次撤销。以前两次 insertText 是两个撤销步，
-        # 实测 `甲 = ` 按 ( 得到 `甲 = ()`，Ctrl+Z 之后剩 `甲 = (` ——
-        # 孤零零半个括号，还得再按一次才干净。
-        游.beginEditBlock()
-        游.insertText(左)
-        游.insertText(右, 标记)
-        游.endEditBlock()
-        游.movePosition(QTextCursor.Left)
-        self.setTextCursor(游)
 
     def _自动缩进(self, 事件):
         """回车时保持缩进；若上一行以冒号结尾再缩进一级。
@@ -2373,55 +879,6 @@ class 编辑器(QPlainTextEdit):
             游.insertText(缩进)
             self.setTextCursor(游)
 
-    def _缩进选中行(self, 方向):
-        光标 = self.textCursor()
-        起 = self.document().findBlock(光标.selectionStart()).blockNumber()
-        止位 = 光标.selectionEnd()
-        止块 = self.document().findBlock(止位)
-        止 = 止块.blockNumber()
-        # 选区正好停在某一行**行首**时，那一行其实一个字都没被选中。
-        # 而「Shift+↓ 选中一整行」得到的选区恰恰就是这种形状 ——
-        # 以前把它也算进去，用户想缩进第 1 行，结果第 1、2 行一起缩了。
-        # 只有选区确实跨了行才退让，光标停在行首的单击不算。
-        if 光标.hasSelection() and 止 > 起 and 止位 == 止块.position():
-            止 -= 1
-        游标 = self.textCursor()
-        游标.beginEditBlock()
-        空格 = " " * self.制表宽
-        for 行 in range(起, 止 + 1):
-            块 = self.document().findBlockByNumber(行)
-            游 = QTextCursor(块)
-            if 方向 > 0:
-                游.insertText(空格)
-                continue
-            # 退缩进：按**显示列**退掉最多一级，而不是只认「正好 4 个空格」
-            # 或「正好一个制表符」。以前不足一级的缩进（粘来的 2 空格代码、
-            # 手打不齐的 1/3 个空格）、全角空格、空格+制表符混排，
-            # Shift+Tab 一律没反应，用户只能手工删。
-            文 = 块.text()
-            删 = 0
-            列 = 0
-            for 字 in 文:
-                if 字 == "\t":
-                    宽 = self.制表宽 - (列 % self.制表宽)
-                elif 字 == " ":
-                    宽 = 1
-                elif 字 == "\u3000":
-                    宽 = 2
-                else:
-                    break
-                # 已经退掉一些、再退就超过一级了 → 到此为止。
-                # 制表符不能只删半个，所以整颗要么退要么留。
-                if 删 and 列 + 宽 > self.制表宽:
-                    break
-                列 += 宽
-                删 += 1
-                if 列 >= self.制表宽:
-                    break
-            if 删:
-                游.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor, 删)
-                游.removeSelectedText()
-        游标.endEditBlock()
 
     # —— 注释切换 ——
 
@@ -2430,367 +887,123 @@ class 编辑器(QPlainTextEdit):
     #: 英文 # 注释行永远被当成「没注释」，在混排文件里行为不一致。
     注释前缀 = ("核核 ", "#", "# ")
 
-    @classmethod
-    def _取注释前缀(cls, 文):
-        """这一行的注释前缀（去掉缩进后看）；不是注释行则返回 None。
 
-        「核核」到底算不算注释，**直接问内核**（核.是核核注释），不再
-        自己写一套「后面必须不是标识符字符」的近似判据：
-        两套判据必然漂移 —— `核核这是一条注释`（中文注释常不带空格）
-        内核按注释处理，编辑器却认不出来，于是切换注释时给它**再套一层**
-        `核核 核核这是…`；反过来 `核核甲 = 1` 内核当变量，编辑器早就不该
-        当注释。同一个文件两种说法，用户来回切注释就看到越套越深。
-        """
-        剥 = 文.lstrip()
-        if 剥.startswith("核核"):
-            if 核.是核核注释(剥, 0):
-                return "核核"
-        if 剥.startswith("#"):
-            return "#"
-        return None
 
-    def 切换注释(self):
-        """给选中的行加/去注释。
-
-        两条硬规矩 —— 破坏代码的两条路：
-
-        1. **跨行字符串里的内容不能动**。多行三引号串的中间几行在语法上
-           是字符串的一部分，在那里插一个「核核 」会直接改掉程序的输出。
-           实测：
-               核说(\"\"\"第一行
-               # 井号行
-               第三行\"\"\")
-           切一次就变成「核核 第三行\"\"\"」—— 程序输出当场变了。
-           所以整行注释只对「不落在跨行串里、也不在行尾留下未闭合引号」
-           的行做（见 _标出字符串的块）；单行字符串整行加/去注释不会改动
-           字符串本身，照常可用。
-
-        2. **已经是注释的行不要套第二层**。「核核 已有」再加一次会变成
-           「核核 核核 已有」，之后再也去不掉。
-
-        注释前缀统一用「核核 」（核语言自己的写法），不再按行混用 # ——
-        同一个文件里有的行是 #、有的行是 核核，来回切注释就会漂移。
-        """
-        光标 = self.textCursor()
-        起 = self.document().findBlock(光标.selectionStart()).blockNumber()
-        止位 = 光标.selectionEnd()
-        止块 = self.document().findBlock(止位)
-        止 = 止块.blockNumber()
-        # 和 _缩进选中行 同一条规矩：选区正好停在下一行行首时，那一行
-        # 一个字都没被选中。Shift+↓ 选中一整行就是这个形状，以前会把
-        # 下一行也一起注释掉 —— 用户只选了一行，却看到两行变了。
-        if 光标.hasSelection() and 止 > 起 and 止位 == 止块.position():
-            止 -= 1
-        块们 = [self.document().findBlockByNumber(i) for i in range(起, 止 + 1)]
-        有内容 = [b for b in 块们 if b.text().strip()]
-        if not 有内容:
-            return
-        # 先算每一行「哪些字符在字符串里」。
-        # 多行三引号串会跨块，所以要按块序号记住「上一块结束时字符串还没闭合」。
-        串行 = self._标出字符串的块(块们)
-        # 被字符串保护、一个字符都不许动的行，**不参与「是否全是注释」的判定**。
-        #
-        # 以前这里给它们记了个 None 并算进 all()：
-        #   前缀们 = [None if 串行.get(号) else self._取注释前缀(文) ...]
-        #   全注释 = all(p is not None for p in 前缀们)
-        # 只要有**一行**被保护，全注释就恒为 False —— 永远走「加注释」分支，
-        # 而「已经注释的行不再套第二层」那条规矩又把加过的行跳过。
-        # 结果就是：能加上注释，却再也去不掉。
-        # 实测选区含 `核说("hi")` 这类字符串行时，连切三次内容一动不动。
-        受保护 = [b.blockNumber() in 串行 for b in 有内容]
-        前缀 = [
-            None if 保护 else self._取注释前缀(b.text())
-            for b, 保护 in zip(有内容, 受保护)
-        ]
-        # 全注释 = 每一行**能动**的都已经是注释行。
-        #   · 被保护的行不算（它们本来就动不了，算进来会锁死上面那种状态）；
-        #   · 全部行都被保护时，可动集合是空的 —— all(空) 为 True，
-        #     走「去注释」分支，而那里每一行都会被 continue 跳过，等于什么都没做。
-        #     这正好是我们要的：整段都是字符串时，切换注释是个安全的空操作。
-        # 另外「以前只判全是同一种前缀」的旧毛病也要保住：
-        #   核说(1)          ← 代码
-        #   核核 已有         ← 已经是注释
-        # 这种混合块会被当成「要加注释」，给已经有注释的那行**再加一层** ——
-        # 变成「核核 核核 已有」，第二次切换又只去掉一个，注释再也去不掉。
-        可动前缀 = [p for p, 保护 in zip(前缀, 受保护) if not 保护]
-        全注释 = all(p is not None for p in 可动前缀)
-        游标 = self.textCursor()
-        游标.beginEditBlock()
-        for 块 in 块们:
-            文 = 块.text()
-            if not 文.strip():
-                continue
-            编号 = 块.blockNumber()
-            if 编号 in 串行:
-                # 这一行在字符串里：一个字符都不能动
-                continue
-            缩进 = len(文) - len(文.lstrip())
-            体 = 文[缩进:]
-            游 = QTextCursor(块)
-            if 全注释:
-                # 去掉注释前缀。原来是「核核 abc」就只去掉「核核 」，
-                # 原来是「# abc」就只去掉「#」和它后面那个空格。
-                去掉 = 体
-                if 去掉.startswith("核核"):
-                    去掉 = 去掉[2:]
-                    if 去掉.startswith(" "):
-                        去掉 = 去掉[1:]
-                elif 去掉.startswith("#"):
-                    去掉 = 去掉[1:]
-                    if 去掉.startswith(" "):
-                        去掉 = 去掉[1:]
-                新文 = 文[:缩进] + 去掉
-                游.movePosition(QTextCursor.StartOfBlock)
-                游.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
-                游.insertText(新文)
-            else:
-                # 已经是注释的行不动 —— 再套一层就再也去不掉了。
-                if self._取注释前缀(体) is not None:
-                    continue
-                游.movePosition(QTextCursor.StartOfBlock)
-                游.movePosition(QTextCursor.Right, QTextCursor.MoveAnchor, 缩进)
-                游.insertText("核核 ")
-        游标.endEditBlock()
-
-    def _标出字符串的块(self, 块们):
-        """返回 {块号: 该块一整行都不能加/去注释}。
-
-        整行注释是在缩进后、行首前插「核核 」，所以只要这一行不是从
-        上一行留下的三引号串里面开始、也不在本行留下未闭合的三引号，
-        就不会改动任何字符串内容 —— 单行字符串（如 核说("hi")）也可以
-        照常整行注释。跨行三引号串的开头行、中间行、结尾行都要保护：
-        只给开头行加注释会把后面的串内容露成代码；给中间行插注释则
-        直接把字符串内容改了。
-
-        用内核自己的扫描器（核.扫描行），跨块状态接着上一块往下传 ——
-        与语法高亮、转译器用的是同一套判定。
-        """
-        结果 = {}
-        # **起点不能假设是 None**：用户可能只选中三引号串中间的一行，
-        # 那一块的「开头」其实已经在字符串里了。以前从 None 起扫，
-        # 这一行就被当成普通代码 —— 切一次注释会往字符串里插
-        # 「核核 」，直接把程序输出改掉（实测）。
-        # `_串态表()` 本来就是「每块开头所处的三引号」，按它取起点。
-        表 = self._串态表()
-        起始 = None
-        if 块们:
-            号 = 块们[0].blockNumber()
-            if 0 <= 号 < len(表):
-                起始 = 表[号]
-        核 = self.主窗.内核
-        for 块 in 块们:
-            文本 = 块.text()
-            开头在串里 = 起始 is not None
-            _, _, 未闭合 = 核.扫描行(文本, 起始)
-            if 开头在串里 or 未闭合:
-                结果[块.blockNumber()] = True
-            起始 = 未闭合
-        return 结果
 
     # —— 查找 ——
 
-    def 查找下一个(self, 词, 区分大小写=False):
-        """从当前光标往下找；找不到就绕回文首再找一次。
 
-        绕回时**不能**把光标留在文首 —— 以前是 movePosition(Start) 之后
-        接着 find()，find 失败时光标就停在文件开头了。用户在第 500 行
-        搜一个不存在的词，会看到文档「嗖」地滚回顶部、当前行高亮跳到第一行，
-        像是搜索把编辑器重置了。真正找到才该移动光标。
-        """
-        if not 词:
-            return False
-        旗 = QTextDocument.FindFlag(0)
-        if 区分大小写:
-            旗 = QTextDocument.FindCaseSensitively
-        if self.find(词, 旗):
-            return True
-        # 绕回文首再试：先记下原位置，找不到就还原。
-        原位 = self.textCursor().position()
-        游 = self.textCursor()
-        游.movePosition(QTextCursor.Start)
-        self.setTextCursor(游)
-        if self.find(词, 旗):
-            return True
-        # 没找到：把光标挪回原处，别留下「跳到文首」的副作用。
-        回 = self.textCursor()
-        回.setPosition(原位)
-        self.setTextCursor(回)
-        return False
 
-    def 替换当前(self, 查找词, 替换词, 区分大小写=False):
-        """替换当前选中的匹配项（没有选中就先找一个）。
 
-        区分大小写必须一路传下来：查找用精确旗标定位、替换却按
-        不敏感口径认选中项，两边口径不一致，替换会换掉用户没看到的词。
-        """
-        游 = self.textCursor()
-        选中 = 游.selectedText()
-        符合 = (选中 == 查找词) if 区分大小写 else (选中.casefold() == 查找词.casefold())
-        if not 游.hasSelection() or not 符合:
-            if not self.查找下一个(查找词, 区分大小写):
-                return False
-            游 = self.textCursor()
-        游.insertText(替换词)
-        self.setTextCursor(游)
-        return True
 
-    def 全部替换(self, 查找词, 替换词, 区分大小写=False):
-        """替换全部匹配项，返回替换次数。
-
-        实现要点：**循环里不调 setTextCursor**。
-        以前每找一个就把游标设给编辑器，于是 500 处替换会触发 500 次
-        「当前行变化 → 整行高亮重算 → 光标移动信号 → 状态栏刷新」，
-        界面还会一路跟着滚到底 —— 替换期间整个窗口都在抖。
-        QPlainTextEdit.find() 是从**自己的 textCursor** 往后找的，
-        所以只需要在开始前设一次游标，之后用 find 的返回值自己维护位置。
-        """
-        if not 查找词:
-            return 0
-        旗 = QTextDocument.FindFlag(0)
-        if 区分大小写:
-            旗 = QTextDocument.FindCaseSensitively
-        次数 = 0
-        # 原位置要存成**整数**。以前存的是 QTextCursor 对象 —— 它跟着
-        # 文档一起动，替换完之后读它的 position() 拿到的已经是被推走的
-        # 新位置，「放回原处」等于没放（实测光标 4 → 5）。
-        原位置 = self.textCursor().position()
-        # 整段替换合成一个撤销步骤：用户按一次 Ctrl+Z 就该全部还原，
-        # 而不是撤销 N 次。
-        编辑 = self.textCursor()
-        编辑.beginEditBlock()
-        try:
-            起点 = QTextCursor(self.document())
-            起点.movePosition(QTextCursor.Start)
-            self.setTextCursor(起点)
-            while self.find(查找词, 旗):
-                游 = self.textCursor()
-                游.insertText(替换词)
-                次数 += 1
-        finally:
-            编辑.endEditBlock()
-        # 替换完把光标放回原处（找不到就放文首，避免停在半个词中间）。
-        回收 = self.textCursor()
-        try:
-            # 文档位置按 UTF-16 代码单元计，不能用 len(toPlainText())（Python
-            # 码点数）：有 emoji/扩展区汉字时两者差 1，会把光标夹到前面去。
-            最大位置 = max(0, self.document().characterCount() - 1)
-            回收.setPosition(min(原位置, 最大位置))
-        except (ValueError, TypeError):
-            回收.movePosition(QTextCursor.Start)
-        self.setTextCursor(回收)
-        return 次数
-
-    def 跳到行(self, 行号):
-        """跳到指定行（1 起）。行号非法或超出范围返回 False。"""
-        try:
-            号 = int(行号)
-        except (TypeError, ValueError):
-            return False
-        # 0 和负数不是合法行号。以前 max(0, 号-1) 把它们一律当成第 1 行，
-        # 用户输 0 也「跳成功」了，等于悄悄改了用户的要求。
-        if 号 < 1:
-            return False
-        # 先和总行数比：用户粘贴一个几十位的数字时，直接把 号-1 传给
-        # QTextDocument.findBlockByNumber 会溢出 C++ 的 int（PySide 抛
-        # OverflowError），而调用方只处理 False —— 「转到行」直接崩。
-        # 超出末行的行号本来也返回 False，提前挡掉不影响语义。
-        总 = self.document().blockCount()
-        if 号 > 总:
-            return False
-        块 = self.document().findBlockByNumber(号 - 1)
-        if not 块.isValid():
-            return False
-        # 跳转把光标搬到了别处，弹在旧位置的候选列表必须收起，
-        # 否则回车会拿旧候选替换新行上的前缀。
-        self.隐藏补全()
-        游 = QTextCursor(块)
-        self.setTextCursor(游)
-        self.centerCursor()
-        self.setFocus()
-        return True
-
-    def 当前行列(self):
-        """返回 (行, 列)，都从 1 起。"""
-        游 = self.textCursor()
-        块文 = 游.block().text()
-        return 游.blockNumber() + 1, self._码点列(块文, 游.positionInBlock()) + 1
 
     # —— 文件 ——
 
-    def 取文本(self):
-        # 会话恢复的延迟标签：任何要读全文的路径（保存/运行/查找/补全/大纲）
-        # 先确保内容已从磁盘载入，调用方不需要知道延迟装载的存在。
-        if getattr(self, "_延迟载入路径", None):
-            主窗 = getattr(self, "主窗", None)
-            确保 = getattr(主窗, "_确保文档已载入", None)
-            if 确保 is not None:
-                确保(self)
-        return self.toPlainText()
 
-    def 置文本(self, 文本, 标记已改=False):
-        """替换全部文本。
-
-        `标记已改` 默认为 False（用于刚从磁盘加载完文件）；
-        程序内部改写内容时应传 True，否则会误以为文件没变，
-        后续保存/运行就会用磁盘上的旧内容。
-        """
-        self.隐藏补全()
-        self._取消高亮调度()
-        self._高亮待刷新 = False
-        self.高亮.挂起 = True
-        self._载入中 = True
-        try:
-            self.setPlainText(文本)
-        finally:
-            # try/finally 而不是顺序执行：setPlainText 万一抛异常
-            # （超大文本内存不足之类），_载入中 会永远停在 True ——
-            # 之后 _文本变化 被这道闸挡住，用户打字不再被算作「已修改」，
-            # 保存按钮一直是灰的、关标签也不提示保存。
-            self._载入中 = False
-        # 内容版本推进：旧缓存（符号/大纲）整份作废，由版本号自然失效。
-        self._内容版本 = getattr(self, "_内容版本", 0) + 1
-        self._符号缓存 = None
-        self._符号缓存版本 = -1
-        self._大纲缓存 = None
-        self._大纲缓存版本 = -1
-        self._大纲缓存宽 = None
-        # 整份文本换了，旧的出错行高亮也不再有意义
-        self.清除错误行()
-        # 整份文本都换了，旧的折叠状态没有意义（userState 也随旧块一起没了）
-        self._折叠数 = 0
-        # 同理，**三引号状态缓存必须整份作废**（0.2.7 修）。
-        # _串态表 的增量重算是靠 _编辑块 决定「从哪一块往后重扫」的，
-        # 而 置文本 期间 _文本变化 被 _载入中 挡住、_编辑块 停在旧值上。
-        # 若新文本块数**恰好与旧文本相同**（比如重新加载一份同样行数的
-        # 文件、或把整篇换成行数一致的另一篇），增量会从错误的位置开始，
-        # 前面那些块继续用旧内容的引号结论 —— 表现为折叠区错乱、
-        # 或本该能折的三引号串折不了（反之亦然）。
-        self._串态缓存 = None
-        # 缓存整份作废：脏起也要一起复位，否则下一趟会拿旧的脏点当起点
-        # （水位机制下「脏起=None」表示整表有效，必须先标成全脏）。
-        self._串态脏起 = 0
-        self._编辑块 = 0
-        # 「整份文本从第 0 个字符起被换过」——折叠缓存的失效判定要用它。
-        # 不设的话 _编辑位置 停在未定义（-1），_缓存边界 会把每一块都判成
-        # 「改动位置不明、不敢复用」，整份文档的折叠区每次调用都重扫一遍。
-        self._编辑位置 = 0
-        self.应用折叠()
-        self.已改 = bool(标记已改)
-        # 文档的 modified 位要跟 已改 对齐：_文本变化 靠 isModified()
-        # 区分「用户改了内容」和「只是重新高亮/重排」，
-        # 如果整份文本换掉之后 modified 还停在 True，后面任何一次
-        # 自动高亮都会把这份新载入的文档又标成已改。
-        self.document().setModified(bool(标记已改))
-        # 全文装好后再安排高亮：小文档同步染完，大文档分批染，
-        # 期间文档保持未修改（_高亮刷新中 闸门）。
-        self._安排全文高亮()
-        if hasattr(self, "主窗") and self.主窗 is not None:
-            self.主窗.刷新标签(self)
-            # 当前文档无论已改与否都要刷标题：重新加载把已改从 True
-            # 置回 False 时，标题里的 ● 得跟着消失。
-            if self.主窗.当前 is self:
-                self.主窗._刷新标题()
 
 
 # 需要 QTextDocument 用于查找旗标
-from PySide6.QtGui import QTextDocument  # noqa: E402
+# 拆分后的职责方法以显式类属性挂回编辑器：公开入口与测试打桩点保持不变。
+from 编辑器补全 import 补全助手  # noqa: E402
+from 编辑器折叠 import 折叠助手  # noqa: E402
+from 编辑器绘制 import 绘制助手  # noqa: E402
+from 编辑器编辑 import 编辑助手  # noqa: E402
+
+
+def _挂载编辑方法(目标, 来源, 名列表):
+    for _名 in 名列表:
+        setattr(目标, _名, 来源.__dict__[_名])
+
+
+_挂载编辑方法(编辑器, 补全助手, [
+    "_码点列",
+    "_UTF16宽",
+    "_建补全层",
+    "设自动补全",
+    "隐藏补全",
+    "_补全可见",
+    "显示补全",
+    "接受补全",
+    "_补全_处理按键",
+    "_补全_按键后刷新",
+    "_补全_排队刷新",
+])
+
+_挂载编辑方法(编辑器, 折叠助手, [
+    "_括号方向",
+    "_本行括号净值",
+    "_起始串",
+    "_串态标脏",
+    "_串态表",
+    "缩进数",
+    "是块开头",
+    "折叠区",
+    "_三引号区",
+    "_算三引号区",
+    "_冒号块区",
+    "_算括号区",
+    "_是纯收尾行",
+    "_缓存边界",
+    "_算折叠区",
+    "可折叠",
+    "_数据",
+    "已折叠",
+    "切换折叠",
+    "移出折叠区",
+    "全部展开",
+    "全部折叠",
+    "应用折叠",
+    "_文档重排",
+    "_块在y",
+    "_更新行号宽",
+    "重设行号边距",
+    "_更新行号区",
+    "当前行号",
+    "_当前行变化",
+    "_展开光标处的折叠",
+    "_展开含此块的折叠",
+    "_挪到可见块",
+])
+
+_挂载编辑方法(编辑器, 绘制助手, [
+    "_排队刷新界面",
+    "设置字体",
+    "_取消高亮调度",
+    "_安排全文高亮",
+    "_高亮下一批",
+    "刷新待刷高亮",
+    "符号名们",
+    "大纲条目",
+    "换主题",
+    "应用设置",
+    "设行号",
+    "设制表宽",
+    "设缩进线",
+    "设自动高亮",
+    "标出错行",
+    "_刷新额外选区",
+    "清除错误行",
+    "_应用错误选区",
+    "_建占位层",
+    "_摆占位层",
+    "_刷新占位",
+    "_画占位提示",
+    "_补当前行边",
+    "行首列数",
+    "_标出字符串的块",
+])
+
+_挂载编辑方法(编辑器, 编辑助手, [
+    "_取注释前缀",
+    "切换注释",
+    "查找下一个",
+    "替换当前",
+    "全部替换",
+    "跳到行",
+    "当前行列",
+    "取文本",
+    "置文本",
+    "释放资源",
+    "_缩进选中行",
+    "_自动配对",
+])

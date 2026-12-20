@@ -80,6 +80,7 @@ import tempfile
 import zipfile
 
 import 库路径
+from 异常边界 import 可恢复异常
 
 #: 索引文件名（放在库目录里，也可以用 --索引 指定别的）
 索引文件名 = "索引.json"
@@ -166,7 +167,7 @@ def 读索引(路径=None):
             原 = json.load(f)
     except FileNotFoundError:
         return {}
-    except Exception as e:
+    except 可恢复异常 as e:
         raise ValueError("索引文件读不出来（%s）：%s" % (路径, e))
     if not isinstance(原, dict):
         raise ValueError("索引文件格式不对（%s）：顶层必须是对象" % 路径)
@@ -197,7 +198,7 @@ def _写JSON原子(路径, 数据):
             os.fsync(f.fileno())
         os.replace(临时, 路径)
         临时 = None
-    except Exception:
+    except 可恢复异常:
         # 写一半失败（磁盘满 / 索引目录只读 / 数据里混进不可序列化对象）
         # 只清理这次自己生成的临时文件，不碰用户原有的同名文件。
         if 临时 is not None:
@@ -219,7 +220,7 @@ def _记录文件损坏(路径):
             原 = json.load(f)
     except FileNotFoundError:
         return False
-    except Exception:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
+    except 可恢复异常:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
         return True
     return not isinstance(原, dict)
 
@@ -286,7 +287,7 @@ def _记录文件锁(路径, 超时=5.0):
             import fcntl
             while True:
                 try:
-                    fcntl.flock(文件.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(文件.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
                     break
                 except OSError:
                     if time.time() >= 截止:
@@ -296,7 +297,7 @@ def _记录文件锁(路径, 超时=5.0):
                 yield
             finally:
                 try:
-                    fcntl.flock(文件.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(文件.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
                 except OSError:
                     pass
     finally:
@@ -317,7 +318,7 @@ def _读记录文件(路径):
             原 = json.load(f)
     except FileNotFoundError:
         return {}
-    except Exception:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
+    except 可恢复异常:  # noqa: BLE001 - 读不出来或 JSON 坏了都算损坏
         return {}
     return 原 if isinstance(原, dict) else {}
 
@@ -537,7 +538,7 @@ def 下载(url, 目标=None):
                 输出 = 临时
             临时 = None
             return 输出
-        except Exception as e:
+        except 可恢复异常 as e:
             if 文件号 is not None:
                 try:
                     os.close(文件号)
@@ -581,7 +582,7 @@ def 下载(url, 目标=None):
             os.replace(临时, 输出)
             临时 = None
         return 输出
-    except Exception:
+    except 可恢复异常:
         if 临时 is not None:
             try:
                 os.remove(临时)
@@ -685,7 +686,7 @@ def 解包(zip路径, 目标目录):
     前面已经写出的文件留在目标目录里（解到一半的脏目录）。写盘阶段
     失败（磁盘满、权限、条目冲突等）同样回滚已写文件和本次新建的目录。
     """
-    已建目录 = []
+    已建目录: list[str] = []
     目标绝对 = os.path.abspath(目标目录)
     # 目标目录本身若是符号链接/目录联接，即使它看起来是空目录也不能写：
     # listdir 会顺着链接看到目标空目录，解出来的文件会落到目标目录之外，
@@ -704,7 +705,7 @@ def 解包(zip路径, 目标目录):
         raise ValueError(
             "目标目录不是空的，拒绝解包（避免覆盖已有文件）：%s" % 目标目录)
     总字节 = 0
-    写入 = []
+    写入: list[str] = []
     计划 = []
 
     def _回滚():
@@ -760,7 +761,7 @@ def 解包(zip路径, 目标目录):
     except zipfile.BadZipFile:
         _回滚()
         raise ValueError("这不是一个有效的 zip 文件")
-    except Exception:
+    except 可恢复异常:
         _回滚()
         raise
     return 写入
@@ -807,7 +808,7 @@ def 装(包名, 版本=None, 本地=None, 索引文件=None, 装依赖=True):
     """
     try:
         return _装(包名, 版本, 本地, 索引文件, 装依赖)
-    except Exception as e:
+    except 可恢复异常 as e:
         return False, "安装失败：%s" % e
 
 
@@ -974,7 +975,7 @@ def _装(包名, 版本, 本地, 索引文件, 装依赖):
                 旧项们.append((候选, 备份))
             _确保目录(os.path.dirname(落点))
             _移目录(源目录, 落点)
-        except Exception:
+        except 可恢复异常:
             # 新包没搬进去 —— 把旧版本挪回来，别让用户两头落空。
             #
             # 跨盘时 `_移目录` 会退化成 shutil.move；复制到一半失败
@@ -1049,7 +1050,7 @@ def _装依赖(包名, 索引文件, 已装=None, 深度=0):
     已装.add(包名)
     try:
         索引 = 读索引(索引文件)
-    except Exception:
+    except 可恢复异常:
         return ""
     条目 = 索引.get(包名)
     if not isinstance(条目, dict):
@@ -1228,7 +1229,7 @@ def pip命令():
         try:
             if importlib.util.find_spec("pip") is not None:
                 return [sys.executable, "-m", "pip"]
-        except Exception:  # noqa: BLE001 - 探测失败就退回 PATH
+        except 可恢复异常:  # noqa: BLE001 - 探测失败就退回 PATH
             pass
 
     for 名 in ("pip", "pip3"):
@@ -1273,7 +1274,7 @@ def 装PyPI(包名, 升级=False, 超时=900):
         import pypi映射
 
         包名 = pypi映射.安装名(包名) or 包名
-    except Exception:  # noqa: BLE001 - 映射表不在也要能装包
+    except 可恢复异常:  # noqa: BLE001 - 映射表不在也要能装包
         pass
 
     # 标准库先拦一道：`核 安装 re --pip` / `核 安装 json --pip` 以前会真的
@@ -1289,7 +1290,7 @@ def 装PyPI(包名, 升级=False, 超时=900):
                 "「%s」是 Python 自带的标准库，不用装 —— 直接 "
                 "`import %s`（核语言里写 `核导入 …`，若有中文名）就能用。"
                 % (包名, 包名))
-    except Exception:  # noqa: BLE001 - 映射表不在也要能装包
+    except 可恢复异常:  # noqa: BLE001 - 映射表不在也要能装包
         pass
 
     命令 = pip命令()
@@ -1357,7 +1358,7 @@ def 卸PyPI(包名, 超时=300):
         import pypi映射
 
         包名 = pypi映射.安装名(包名) or 包名
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         pass
     命令 = pip命令()
     if 命令 is None:

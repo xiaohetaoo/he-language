@@ -29,6 +29,7 @@ Python 库本身没有中文名，核语言要能用它们就得有个映射。
 改了就等于把别人的程序弄坏。要废弃一个名字应该保留它、指向新名字。
 """
 import sys
+from 异常边界 import 可恢复异常
 
 
 def 准备控制台():
@@ -59,7 +60,7 @@ def 准备控制台():
                 流.reconfigure(errors="replace")
             else:
                 流.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 - 输出编码修不好也不该影响功能
+        except 可恢复异常:  # noqa: BLE001 - 输出编码修不好也不该影响功能
             pass
 
 #: 中文名 → PyPI 包名。只放**常用**的，别贪多。

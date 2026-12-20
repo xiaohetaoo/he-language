@@ -12,6 +12,7 @@
 
 import os
 import sys
+from 异常边界 import 可恢复异常
 
 
 def _资源目录():
@@ -149,7 +150,7 @@ def _自检界面(参数):
 
             tk.PhotoImage(file=核工坊.图标PNG, master=根)
             欢迎失败 = "PhotoImage 能加载，但窗口里没有欢迎图"
-        except Exception:
+        except 可恢复异常:
             欢迎失败 = "加载图标失败：" + traceback.format_exc().splitlines()[-1]
 
     报告 = {
@@ -331,7 +332,7 @@ def _截自己(窗口, 输出):
                 u.ReleaseDC(句柄, 屏幕)
             根.attributes("-topmost", False)
         return {"路径": 输出, "宽": 宽, "高": 高}
-    except Exception as e:  # noqa: BLE001
+    except 可恢复异常 as e:  # noqa: BLE001
         return {"错误": "%s: %s" % (type(e).__name__, e)}
 
 
@@ -460,7 +461,7 @@ def _内核版本():
         import 核
 
         return 核.版本
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         return "未知"
 
 

@@ -24,6 +24,7 @@
 import os
 import re
 import sys
+from 异常边界 import 可恢复异常
 
 # 这个文件就在仓库根目录（不在 测试/ 里），所以只退一层。
 # 以前写成 dirname(dirname(...)) → 多退一层 → 找的是 D:\dsh\核.py。
@@ -85,7 +86,7 @@ def _建成员索引():
     """
     import importlib
 
-    索引 = {}
+    索引: dict[str, list[tuple[str, str]]] = {}
 
     def 收(名, 顶层, 默认表):
         if 名.startswith("_"):
@@ -110,13 +111,13 @@ def _建成员索引():
 
         for 名 in dir(builtins):
             收(名, "builtins", "函数表")
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         pass
 
     for 模 in 内置模块:
         try:
             模块 = importlib.import_module(模)
-        except Exception:  # noqa: BLE001 - 某个模块导入失败不影响别的
+        except 可恢复异常:  # noqa: BLE001 - 某个模块导入失败不影响别的
             continue
         顶层 = 模.split(".")[0]
         for 名 in dir(模块):
@@ -233,10 +234,10 @@ def _从正向表派生():
     一个英文可能对应多个中文（`print` → `核说` 和 `说核`），
     取**最短的** —— 短名字更好记，通常也是主名字。
     """
-    出 = {}
+    出: dict[str, str] = {}
     try:
         import 核
-    except Exception:  # noqa: BLE001
+    except 可恢复异常:  # noqa: BLE001
         return 出
     for 表名 in ("函数表", "方法表", "库成员表", "参数表", "异常表",
                  "模块表", "关键词表"):
@@ -285,7 +286,7 @@ def 读清单(路径):
     固定按 UTF-8 读会直接抛 UnicodeDecodeError，走内核 读源码 的
     多编码探测。
     """
-    条目们 = []
+    条目们: list[tuple[str, str, int]] = []
     if not 路径 or not os.path.isfile(路径):
         return 条目们
     import 核
@@ -507,7 +508,7 @@ def 跑自检():
             [sys.executable, 脚本], capture_output=True, text=True,
             encoding="utf-8", errors="replace", cwd=根目录, timeout=120,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception as e:  # noqa: BLE001
+    except 可恢复异常 as e:  # noqa: BLE001
         return True, "自检跑不起来（%s），跳过" % e
     输出 = ((结果.stdout or "") + (结果.stderr or "")).strip()
     return 结果.returncode == 0, 输出
@@ -525,7 +526,7 @@ def 刷新对照表():
             [sys.executable, 脚本], capture_output=True, text=True,
             encoding="utf-8", errors="replace", cwd=根目录, timeout=180,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception as e:  # noqa: BLE001
+    except 可恢复异常 as e:  # noqa: BLE001
         return False, "生成对照表失败：%s" % e
     if 结果.returncode != 0:
         return False, "生成对照表失败：%s" % (结果.stderr or "")[:300]

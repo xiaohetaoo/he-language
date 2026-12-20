@@ -12,6 +12,7 @@
 
 import os
 from typing import Any, Protocol
+from 异常边界 import 可恢复异常
 
 
 class 快速打开宿主(Protocol):
@@ -236,7 +237,7 @@ def _已取消(取消):
         return bool(取消.is_set())
     try:
         return bool(取消())
-    except Exception:  # noqa: BLE001 - 取消回调坏了不该让扫描崩
+    except 可恢复异常:  # noqa: BLE001 - 取消回调坏了不该让扫描崩
         return False
 
 
@@ -257,7 +258,7 @@ def 按拼音排(条目们):
                 continue
         else:
             键 = None
-    except Exception:  # noqa: BLE001 - locale 不可用不该让界面崩
+    except 可恢复异常:  # noqa: BLE001 - locale 不可用不该让界面崩
         键 = None
     if 键 is None:
         return sorted(条目们)
@@ -270,7 +271,7 @@ def 收集项目文件(根, 取消=None):
     只做纯文件系统遍历，不碰 Qt/Tk；`取消` 可以是 threading.Event
     或返回 bool 的函数。返回 [(相对路径, 绝对路径), …]，按拼音排。
     """
-    结果 = []
+    结果: list[tuple[str, str]] = []
     if not 根 or not os.path.isdir(根):
         return 结果
     for 目录, 子目录, 文件 in os.walk(根):

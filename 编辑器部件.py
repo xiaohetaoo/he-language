@@ -6,8 +6,19 @@
 """
 
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QTextBlockUserData
+from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPen, QTextBlockUserData
 from PySide6.QtWidgets import QWidget
+
+import 主题
+
+
+def 挑等宽字体():
+    """挑一个系统里有的等宽字体。"""
+    已有 = set(QFontDatabase.families())
+    for 名 in 主题.等宽候选:
+        if 名 in 已有:
+            return 名
+    return "Courier New"
 
 
 class 折叠数据(QTextBlockUserData):

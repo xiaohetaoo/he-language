@@ -11,6 +11,7 @@ import threading
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 import 版本控制
+from 异常边界 import 可恢复异常
 
 
 class _版本任务(QRunnable):
@@ -25,10 +26,10 @@ class _版本任务(QRunnable):
     def run(self):
         try:
             状态 = 版本控制.状态(self._目录)
-        except Exception as e:  # noqa: BLE001 - 查询失败也必须回一个结果
+        except 可恢复异常 as e:  # noqa: BLE001 - 查询失败也必须回一个结果
             try:
                 状态 = dict(版本控制.状态(""))
-            except Exception:  # noqa: BLE001 - 连兜底都失败也要走完成回调
+            except 可恢复异常:  # noqa: BLE001 - 连兜底都失败也要走完成回调
                 状态 = {
                     "可用": False, "原因": "", "分支": "", "改动": [],
                     "领先": 0, "落后": 0, "有上游": False, "改动读失败": False,

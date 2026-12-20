@@ -9,6 +9,7 @@ import sys
 import traceback
 
 from 核对照表 import 函数表, 异常说明, 关键词表, 模块名反查, 库成员反查
+from 异常边界 import 可恢复异常
 
 #: 「关键词和后面的名字黏在一起」的检测表。
 #:
@@ -298,9 +299,10 @@ def 显示运行错误(e, 源码, 文件名, 流=None):
     流 = 流 or sys.stderr
     类型 = type(e).__name__
     流.write("运行出错：%s：%s\n" % (类型, e))
+    帧列表: list[traceback.FrameSummary]
     try:
         帧列表 = traceback.extract_tb(e.__traceback__)
-    except Exception:
+    except 可恢复异常:
         帧列表 = []
     源行 = 源码.splitlines()
     相关 = [f for f in 帧列表 if f.filename == 文件名]
@@ -350,7 +352,7 @@ def _模块找不到的线索(e):
             import pypi映射
 
             英文 = pypi映射.英文名(缺) or ""
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:  # noqa: BLE001
             pass
         if 英文:
             # 中文名在映射表里、只是对应库没装：别再说「不在 pypi映射 表里」。
@@ -414,7 +416,7 @@ def _覆盖内置的线索(e, 源码):
         行号 = 帧.lineno or 0
         行集 = 源码.splitlines()
         引用行 = 行集[行号 - 1] if 0 < 行号 <= len(行集) else ""
-    except Exception:  # noqa: BLE001 - 没有 traceback 时退回不提示
+    except 可恢复异常:  # noqa: BLE001 - 没有 traceback 时退回不提示
         引用行 = ""
 
     for 中, 英 in 函数表.items():

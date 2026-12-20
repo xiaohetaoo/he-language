@@ -50,6 +50,7 @@ import tempfile
 sys.path.insert(0, 根目录)
 
 import 核  # noqa: E402
+from 异常边界 import 可恢复异常
 
 
 #: 包装脚本的模板。
@@ -97,7 +98,7 @@ def 准备输出():
                 流.reconfigure(encoding="utf-8", errors="replace")
             else:
                 流.reconfigure(errors="replace")
-        except Exception:
+        except 可恢复异常:
             pass
 
 
@@ -113,7 +114,7 @@ def 准备输入():
         编码 = 编码.replace("-", "").replace("_", "")
         if 编码 != "utf8":
             流.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except 可恢复异常:
         pass
 
 
@@ -147,7 +148,7 @@ def 转译(源码, 文件名="<编译>"):
     """转译成 Python 源码。转译出错就抛 编译错误。"""
     try:
         return 核.转译(源码, 文件名)
-    except Exception as e:  # noqa: BLE001
+    except 可恢复异常 as e:  # noqa: BLE001
         raise 编译错误("转译失败：%s" % e)
 
 

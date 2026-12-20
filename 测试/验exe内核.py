@@ -4,11 +4,24 @@ from 测试工具 import 临时目录  # noqa: E402
 import os
 import subprocess
 import sys
-import tempfile
 
 这里 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 这里)
-exe = os.path.join(这里, "dist", "核工坊Qt.exe")
+
+
+def _exe路径():
+    """默认 distribution 是 onedir（dist/核工坊Qt/核工坊Qt.exe），也兼容单文件。"""
+    候选 = (
+        os.path.join(这里, "dist", "核工坊Qt", "核工坊Qt.exe"),
+        os.path.join(这里, "dist", "核工坊Qt.exe"),
+    )
+    for 路径 in 候选:
+        if os.path.isfile(路径):
+            return 路径
+    return 候选[0]
+
+
+exe = _exe路径()
 
 失败 = []
 

@@ -1,4 +1,8 @@
-# 开发依赖：只在跑回归、提交前静态检查时需要，运行核语言本身不需要。
+# 开发依赖：只在跑回归、提交前静态检查、打包冒烟时需要，运行核语言本身不需要。
 # 安装：py -3 -m pip install -r requirements-dev.txt
 -r requirements.txt
 pyflakes==4.1.0
+mypy==1.14.1
+coverage==7.6.10
+pyinstaller==6.22.3
+pillow==12.3.0

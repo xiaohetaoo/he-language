@@ -6,6 +6,7 @@
 """
 
 import re
+from 异常边界 import 可恢复异常
 
 # ---------------------------------------------------------------------------
 # 一、对照表
@@ -749,7 +750,7 @@ _导入别名 = re.compile(
 def _建库成员反查():
     import importlib
 
-    模块实例 = {}
+    模块实例: dict[str, object] = {}
     for 模块英 in 模块表.values():
         if 模块英 in 模块实例:
             continue
@@ -758,9 +759,9 @@ def _建库成员反查():
         # 那等于「少一个提示」把整个语言废掉。缺了就跳过，反查表少几条而已。
         try:
             模块实例[模块英] = importlib.import_module(模块英)
-        except Exception:  # noqa: BLE001 - 导入失败只影响提示，不影响功能
+        except 可恢复异常:  # noqa: BLE001 - 导入失败只影响提示，不影响功能
             模块实例[模块英] = None
-    归属 = {}
+    归属: dict[str, tuple[str, str]] = {}
     for 模块中, 模块英 in 模块表.items():
         # 只认带「核」的全称，省写（数学库 / 随机库）不重复记一遍
         if not 模块中.startswith("核"):
@@ -792,7 +793,7 @@ def _建库成员反查():
 #: `甲 = 核数学库` 报出来的是 `NameError: name '核数学库' is not defined` ——
 #: 反查表只认英文名的话，这条就漏成泛泛提示了。
 #: 同样由 模块表 推导，不手写第二份。
-模块名反查 = {}
+模块名反查: dict[str, str] = {}
 for _中, _英 in 模块表.items():
     全称 = _中 if _中.startswith("核") else "核" + _中
     模块名反查.setdefault(_英, 全称)

@@ -89,3 +89,9 @@ desktop.ini
 # 通用约定副本与更新历史：按约定仅本地保留、不上传网络，不进仓库
 /通用约定.txt
 /更新历史.md
+
+# 覆盖率采集产物（本地生成，不入库）
+.coverage
+.coverage.*
+htmlcov/
+coverage.json

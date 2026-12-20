@@ -1,0 +1,20 @@
+[run]
+branch = True
+parallel = True
+source = .
+include = *.py
+disable_warnings = couldnt-parse
+omit =
+    测试/*
+    核工坊.py
+    设置窗口.py
+    拖放.py
+    圆角.py
+    shibokensupport/*
+    signature_bootstrap.py
+    pyscript
+
+[report]
+precision = 1
+show_missing = True
+ignore_errors = True

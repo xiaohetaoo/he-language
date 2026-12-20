@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QTreeWidgetItem
 import 界面核心
 from 界面核心 import 可打开后缀
 from 工坊Qt部件 import 画图标
+from 异常边界 import 可恢复异常
 
 
 class 项目树宿主(Protocol):
@@ -354,11 +355,11 @@ class 项目树助手:
                 状态["结果"] = 收集[:self.显示条目上限]
             except (OSError, ValueError) as e:
                 状态["错误"] = getattr(e, "strerror", None) or str(e)
-            except Exception as e:  # noqa: BLE001 - 后台线程异常要落到状态里
+            except 可恢复异常 as e:  # noqa: BLE001 - 后台线程异常要落到状态里
                 try:
                     import 错误记录
                     错误记录.记录("项目树后台扫描", e)
-                except Exception:  # noqa: BLE001
+                except 可恢复异常:  # noqa: BLE001
                     pass
                 状态["错误"] = str(e)
             finally:

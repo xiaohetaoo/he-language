@@ -24,6 +24,7 @@ import 后台任务
 import 主题
 import 界面核心
 import 版本控制
+from 异常边界 import 可恢复异常
 
 
 def 等宽字体():
@@ -552,7 +553,7 @@ class 版本控制窗口(QDialog):
             return
         try:
             os.startfile(self.目录)
-        except Exception as e:  # noqa: BLE001
+        except 可恢复异常 as e:  # noqa: BLE001
             self.主窗.状态("打不开目录：%s" % e)
 
     def _停后台(self):

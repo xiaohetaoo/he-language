@@ -16,6 +16,7 @@ frozen 环境里 run_path 跑 核工坊Qt.py 会在标准库导入上出问题�
 import os
 import subprocess
 import sys
+from 异常边界 import 可恢复异常
 
 
 def _解释器合格(候选):
@@ -69,7 +70,7 @@ def _报错对话框(标题, 内容):
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, 内容, 标题, 0x00000010)
-    except Exception:
+    except 可恢复异常:
         pass
 
 

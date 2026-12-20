@@ -8,6 +8,7 @@
 import codeop
 import os
 import sys
+from 异常边界 import 可恢复异常
 
 
 def _核():
@@ -84,14 +85,14 @@ def 交互模式():
     报告 = _核().取报告(报告路径)
     全局 = {"__name__": "__main__"}
     编译命令 = codeop.CommandCompiler()
-    缓冲 = []
+    缓冲: list[str] = []
     # 交互会话里之前已经执行过的源码行。翻译当前这一行时，绑定名必须
     # 连历史一起扫：否则第一行写 `核正弦 = 5`、第二行写 `核说(核正弦)`，
     # 第二行单独扫不到赋值，会把 核正弦 译回 sin，运行时报中文名 NameError。
     # 只累计**真正执行过**的行；语法错误/还没写完的缓冲不算。
-    历史 = []
+    历史: list[str] = []
     # 缓冲每次重译都要重算一遍，不能直接往 报告 里累加 —— 见 并入快照
-    已计 = {}
+    已计: dict[str, int] = {}
     print("%s %s" % (_核().程序名, _核().版本))
     print("交互模式：输入 核退出 结束\n")
     while True:
@@ -131,7 +132,7 @@ def 交互模式():
                 缓冲 = []
                 已计 = {}
                 break
-            except Exception as e:  # noqa: BLE001
+            except 可恢复异常 as e:  # noqa: BLE001
                 print("无法转译：%s" % e)
                 缓冲 = []
                 已计 = {}
@@ -211,15 +212,18 @@ def 准备输出():
         try:
             if 流 is None:
                 continue
+            重配 = getattr(流, "reconfigure", None)
+            if not callable(重配):
+                continue
             if 流.isatty():
-                流.reconfigure(errors="replace")
+                重配(errors="replace")
                 continue
             编码 = (getattr(流, "encoding", "") or "").lower().replace("-", "").replace("_", "")
             if 编码 != "utf8":
-                流.reconfigure(encoding="utf-8", errors="replace")
+                重配(encoding="utf-8", errors="replace")
             else:
-                流.reconfigure(errors="replace")
-        except Exception:
+                重配(errors="replace")
+        except 可恢复异常:
             pass
 
 
@@ -244,7 +248,7 @@ def 准备输入():
         编码 = (getattr(流, "encoding", "") or "").lower().replace("-", "").replace("_", "")
         if 编码 != "utf8":
             流.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except 可恢复异常:
         pass
 
 
@@ -266,7 +270,7 @@ def 命令行(argv):
         # 用户会把旧版的缺陷当成新版的缺陷报回来。旧版保留成 工坊旧。
         try:
             import 核工坊Qt
-        except Exception as e:  # noqa: BLE001 - 缺 Qt/缺 DLL 都要能退回旧界面
+        except 可恢复异常 as e:  # noqa: BLE001 - 缺 Qt/缺 DLL 都要能退回旧界面
             return _开旧工坊(argv[1:], "Qt 界面打不开（%s）" % e)
         return 核工坊Qt.启动(argv[1:])
 
@@ -466,7 +470,7 @@ def _跑安装(参数):
             装名 = pypi映射.安装名(英文)
             if 装名 != 包名:
                 print("「%s」对应的 PyPI 包是 %s，装它。" % (包名, 装名))
-        except Exception:  # noqa: BLE001
+        except 可恢复异常:  # noqa: BLE001
             pass
         好, 说明 = 包管理器.装PyPI(装名, 升级=升级)
     else:
@@ -502,7 +506,7 @@ def _跑安装(参数):
                         if 英 == 导入名:
                             中文名 = 中
                             break
-            except Exception:  # noqa: BLE001 - 映射表不在就按装名提示
+            except 可恢复异常:  # noqa: BLE001 - 映射表不在就按装名提示
                 导入名 = 装名
             if 中文名:
                 print("提示：写「import %s」或「核导入 %s」都能用它了。"
@@ -904,7 +908,7 @@ def _跑编译(参数):
     # 一条 traceback 对用户毫无用处，换成一句话说清楚。
     try:
         好, 说明 = 编译exe.编译(源, 输出, 控制台=控制台, 带库=带库)
-    except Exception as e:  # noqa: BLE001 - 命令行兜底，别甩 traceback
+    except 可恢复异常 as e:  # noqa: BLE001 - 命令行兜底，别甩 traceback
         print("编译失败：%s" % e, file=sys.stderr)
         print("      目标 exe 是不是正开着？先关掉它再试。", file=sys.stderr)
         return 1
@@ -1046,7 +1050,7 @@ def _跑卸载(参数):
                 # 与 安装 同一个口径：中文名 → 英文导入名 → pip 发行包名。
                 # 否则 `核 卸载 核配置库 --pip` 会去卸一个叫「核配置库」的包。
                 装名 = pypi映射.安装名(pypi映射.英文名(名) or 名)
-            except Exception:  # noqa: BLE001
+            except 可恢复异常:  # noqa: BLE001
                 pass
             好, 说明 = 包管理器.卸PyPI(装名)
         else:
@@ -1093,7 +1097,7 @@ def _跑包列表(参数):
         print("（目录里有但没记录：%s —— 可能被手工拷进去的）" % "、".join(孤儿))
     try:
         索引包们 = 包管理器.读索引(索引)
-    except Exception as e:
+    except 可恢复异常 as e:
         索引包们 = {}
         print("（索引读不出来：%s）" % e)
     if 索引包们:
@@ -1117,7 +1121,7 @@ def _开旧工坊(参数, 原因):
         print("        py -3 -m pip install PySide6-Essentials", file=sys.stderr)
     try:
         import 核工坊
-    except Exception as e:  # noqa: BLE001 - 缺 tkinter/DLL 也要给中文提示
+    except 可恢复异常 as e:  # noqa: BLE001 - 缺 tkinter/DLL 也要给中文提示
         print("打不开图形界面：%s" % e, file=sys.stderr)
         print(
             "请确认 核工坊Qt.py / 核工坊.py 与 核.py、核命令行.py 等内核文件在同一个文件夹。",

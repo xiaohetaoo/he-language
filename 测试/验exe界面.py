@@ -6,7 +6,21 @@ import sys
 import time
 
 这里 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-exe = os.path.join(这里, "dist", "核工坊Qt.exe")
+
+
+def _exe路径():
+    """默认 distribution 是 onedir（dist/核工坊Qt/核工坊Qt.exe），也兼容单文件。"""
+    候选 = (
+        os.path.join(这里, "dist", "核工坊Qt", "核工坊Qt.exe"),
+        os.path.join(这里, "dist", "核工坊Qt.exe"),
+    )
+    for 路径 in 候选:
+        if os.path.isfile(路径):
+            return 路径
+    return 候选[0]
+
+
+exe = _exe路径()
 
 程序 = subprocess.Popen([exe], cwd=这里,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+from 异常边界 import 可恢复异常
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 
@@ -34,7 +35,7 @@ def 配置路径():
 #: 上一次 读配置() 清洗掉的坏字段：[(字段名, 原因), …]。
 #: 界面启动后读一次，把「有设置被重置成默认」这件事告诉用户 ——
 #: 静默回退默认会让人以为设置莫名其妙丢了，却查不出原因。
-上次问题 = []
+上次问题: list[tuple[str, str]] = []
 
 
 def _可转整数(值):
@@ -259,7 +260,7 @@ def 读配置():
             原 = json.load(f)
     except FileNotFoundError:
         return {}
-    except Exception:
+    except 可恢复异常:
         上次问题 = [("(整个文件)", "读不出来或不是合法 JSON")]
         return {}
     净, 问题 = _清洗配置(原)
@@ -299,7 +300,7 @@ def 存配置(配置):
             os.fsync(f.fileno())
         os.replace(临时, 路径)
         临时 = None
-    except Exception:
+    except 可恢复异常:
         # 写不进去也不能让界面崩掉；只清掉这次自己生成的临时文件。
         if 临时 is not None:
             try:

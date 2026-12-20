@@ -32,6 +32,7 @@
 import os
 import re
 import tempfile
+from 异常边界 import 可恢复异常
 
 
 #: 依赖文件名（放在项目根目录）
@@ -127,7 +128,7 @@ def 写依赖(目录, 条目们, 说明=None):
             os.fsync(f.fileno())
         os.replace(临时, 路径)
         临时 = None
-    except Exception:
+    except 可恢复异常:
         # 写一半失败 / 目标被占用时不要留下 .tmp：下次写依赖前
         # 看到同名临时文件会让人误以为上一次写成功了。
         if 临时 is not None:

@@ -31,6 +31,11 @@ def 确保离屏():
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
 
+def 计时倍率():
+    """覆盖率插桩会按 3~10 倍拖慢 Python 循环：计时类断言按倍率放宽。"""
+    return 8.0 if os.environ.get("COVERAGE_PROCESS_START") else 1.0
+
+
 def 临时目录(prefix="核测试_", dir=None):
     """创建独立临时目录，返回绝对路径；调用方用 清理目录 收尾。
 

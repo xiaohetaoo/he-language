@@ -18,6 +18,7 @@ Qt 信号回到 GUI 线程。调用方负责在回调里检查窗口是否还活
 """
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from 异常边界 import 可恢复异常
 
 
 def _已取消(取消):
@@ -27,7 +28,7 @@ def _已取消(取消):
         return bool(取消.is_set())
     try:
         return bool(取消())
-    except Exception:  # noqa: BLE001 - 取消回调坏了不该让后台任务崩
+    except 可恢复异常:  # noqa: BLE001 - 取消回调坏了不该让后台任务崩
         return False
 
 
@@ -67,13 +68,13 @@ class 函数任务(QRunnable):
             return
         try:
             结果 = self._函数()
-        except Exception as e:  # noqa: BLE001 - 后台错误必须回主线程，不能静默消失
+        except 可恢复异常 as e:  # noqa: BLE001 - 后台错误必须回主线程，不能静默消失
             # 扫描跑到一半被新查询/关窗作废时，函数会抛异常退出；这时任务
             # 已经作废，不能再把空异常文本当「失败」回调给界面。
             if _已取消(self._取消):
                 self._发("取消", self._任务号)
             else:
-                self._发("失败", self._任务号, str(e))
+                self._发("失败", self._任务号, "%s: %s" % (type(e).__name__, e))
         else:
             # 函数返回前也可能刚被取消（扫描循环发现取消后正常返回）：
             # 这时不能再把结果交给已经作废的调用方，按取消收尾并清掉回调。
@@ -137,4 +138,10 @@ class 后台池(QObject):
 
     def 等(self, 毫秒=3000):
         """退出时等后台任务收尾；返回值同 QThreadPool.waitForDone。"""
+        return self._池.waitForDone(毫秒)
+
+    def 关闭(self, 毫秒=1000):
+        """统一关闭：先清空回调表（作废在途结果），再等线程池收尾。"""
+        self._完成回调.clear()
+        self._失败回调.clear()
         return self._池.waitForDone(毫秒)

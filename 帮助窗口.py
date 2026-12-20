@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 import 主题
 import 界面核心
+from 异常边界 import 可恢复异常
 
 这里 = os.path.dirname(os.path.abspath(__file__))
 版本根 = os.path.join(这里, "版本")
@@ -415,7 +416,7 @@ class 版本历史对话框(QDialog):
             return
         try:
             os.startfile(实际)
-        except Exception as e:  # noqa: BLE001
+        except 可恢复异常 as e:  # noqa: BLE001
             self.主窗.状态("打不开目录：%s" % e)
 
     def _打开记录(self):
@@ -562,5 +563,5 @@ class 关于对话框(QDialog):
     def _打开(self, 地址):
         try:
             os.startfile(地址)
-        except Exception as e:  # noqa: BLE001
+        except 可恢复异常 as e:  # noqa: BLE001
             self.主窗.状态("打不开浏览器：%s" % e)

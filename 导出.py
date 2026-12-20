@@ -29,6 +29,7 @@
 """
 import os
 import sys
+from 异常边界 import 可恢复异常
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -95,7 +96,7 @@ def 导出(源码, 源路径=None, 报告=None):
 
     try:
         译 = 核.转译(源码, 源路径 or "<导出>", 报告)
-    except Exception as e:  # noqa: BLE001 - 语法错误也要给用户看得懂的提示
+    except 可恢复异常 as e:  # noqa: BLE001 - 语法错误也要给用户看得懂的提示
         return False, "转译失败：%s" % e, ""
     if not 译.endswith("\n"):
         译 += "\n"
