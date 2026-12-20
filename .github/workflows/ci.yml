@@ -146,6 +146,49 @@ jobs:
           PYTHONUTF8: '1'
         run: python -u 测试/查覆盖率.py
 
+      - name: 发布准入检查
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
+        run: python -u 测试/查发布准入.py
+
+  supply-chain:
+    name: 供应链审计与 SBOM
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: 依赖漏洞审计
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
+        run: python -m pip_audit -r requirements.txt
+
+      - name: 生成 CycloneDX SBOM
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
+        run: python -u 测试/生成SBOM.py --输出 dist/核语言-sbom.json
+
+      - name: 上传 SBOM 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: dist/核语言-sbom.json
+          if-no-files-found: error
+          retention-days: 30
+
   package-smoke:
     name: 打包与 exe 冒烟
     runs-on: windows-latest

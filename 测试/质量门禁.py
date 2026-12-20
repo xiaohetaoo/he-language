@@ -232,6 +232,12 @@ def _检查工具():
             问题.append("CI 未接入 测试/质量门禁.py")
         if "测试/查覆盖率.py" not in 文本:
             问题.append("CI 未接入 测试/查覆盖率.py")
+        if "测试/查发布准入.py" not in 文本:
+            问题.append("CI 未接入 测试/查发布准入.py")
+        if "测试/生成SBOM.py" not in 文本:
+            问题.append("CI 未接入 测试/生成SBOM.py")
+        if "pip_audit" not in 文本:
+            问题.append("CI 未接入依赖漏洞审计（pip_audit）")
         if "--前台" not in 文本:
             问题.append("CI 真实平台回归未显式传 --前台")
     return 问题
