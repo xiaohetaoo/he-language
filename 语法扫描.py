@@ -194,6 +194,78 @@ def _括号未闭合(文本):
             > 文本.count(")") + 文本.count("）"))
 
 
+def _续导入成员(码, 加):
+    去 = 码.rstrip()
+    有续 = 去.endswith("\\")
+    if 有续:
+        去 = 去[:-1]
+    for 名 in _导入成员名(re.split(r"[;；]", 去, 1)[0]):
+        加(名)
+    return 有续
+
+
+def _续模块成员(码, 加):
+    去 = 码.rstrip()
+    有续 = 去.endswith("\\")
+    if 有续:
+        去 = 去[:-1]
+    for 段 in re.split(r"[,，]", re.split(r"[;；]", 去, 1)[0]):
+        片段 = 段.strip().strip("()（）").strip().split()
+        if not 片段:
+            continue
+        if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
+            名 = 片段[2]
+        else:
+            名 = 片段[0].split(".")[0]
+        加(名)
+    return 有续
+
+
+def _处理成员导入(体, 加):
+    """返回 (待续导入文本, 是否立刻续导入)。"""
+    去 = 体.rstrip()
+    if _括号未闭合(体):
+        return 体, False
+    if 去.endswith("\\"):
+        for 名 in _导入成员名(re.split(r"[;；]", 去[:-1], 1)[0]):
+            加(名)
+        return None, True
+    for 名 in _导入成员名(re.split(r"[;；]", 体, 1)[0]):
+        加(名)
+    return None, False
+
+
+def _处理模块导入(体, 加):
+    """收集模块导入成员，返回是否需要继续读下一行。"""
+    去尾 = 体.rstrip()
+    有续 = 去尾.endswith("\\")
+    首体 = 去尾[:-1] if 有续 else 体
+    for 序, 语句 in enumerate(re.split(r"[;；]", 首体)):
+        语句 = 语句.strip()
+        if 序 > 0 and not re.match(r"^(?:核导入|import)\s+", 语句):
+            continue
+        语句 = re.sub(r"^\s*(?:核导入|import)\s+", "", 语句).strip()
+        for 段 in re.split(r"[,，]", 语句):
+            片段 = 段.strip().strip("()（）").strip().split()
+            if not 片段:
+                continue
+            if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
+                名 = 片段[2]
+            else:
+                名 = 片段[0].split(".")[0]
+            加(名)
+    return 有续
+
+
+def _收待续导入(待续导入, 码, 加):
+    新 = 待续导入 + "\n" + 码
+    if ")" in 码 or "）" in 码 or not _括号未闭合(新):
+        for 名 in _导入成员名(re.split(r"[;；]", 新, 1)[0]):
+            加(名)
+        return None
+    return 新
+
+
 def 文档定义名(文本):
     """当前文档里定义的函数/类名，以及从别处导入的名字。"""
     名们 = []
@@ -216,36 +288,13 @@ def 文档定义名(文本):
             continue
         码 = 行[:注释起] if 注释起 is not None and 注释起 >= 0 else 行
         if 续导入:
-            去 = 码.rstrip()
-            有续 = 去.endswith("\\")
-            if 有续:
-                去 = 去[:-1]
-            for 名 in _导入成员名(re.split(r"[;；]", 去, 1)[0]):
-                加(名)
-            续导入 = 有续
+            续导入 = _续导入成员(码, 加)
             continue
         if 续模块:
-            去 = 码.rstrip()
-            有续 = 去.endswith("\\")
-            if 有续:
-                去 = 去[:-1]
-            for 段 in re.split(r"[,，]", re.split(r"[;；]", 去, 1)[0]):
-                片段 = 段.strip().strip("()（）").strip().split()
-                if not 片段:
-                    continue
-                if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
-                    名 = 片段[2]
-                else:
-                    名 = 片段[0].split(".")[0]
-                加(名)
-            续模块 = 有续
+            续模块 = _续模块成员(码, 加)
             continue
         if 待续导入 is not None:
-            待续导入 += "\n" + 码
-            if ")" in 码 or "）" in 码 or not _括号未闭合(待续导入):
-                for 名 in _导入成员名(re.split(r"[;；]", 待续导入, 1)[0]):
-                    加(名)
-                待续导入 = None
+            待续导入 = _收待续导入(待续导入, 码, 加)
             continue
         命中 = 匹配行首定义(码)
         if 命中:
@@ -253,40 +302,11 @@ def 文档定义名(文本):
             continue
         m = 导入行模式.match(码)
         if m:
-            体 = m.group("名们")
-            去 = 体.rstrip()
-            if _括号未闭合(体):
-                待续导入 = 体
-            elif 去.endswith("\\"):
-                for 名 in _导入成员名(re.split(r"[;；]", 去[:-1], 1)[0]):
-                    加(名)
-                续导入 = True
-            else:
-                for 名 in _导入成员名(re.split(r"[;；]", 体, 1)[0]):
-                    加(名)
+            待续导入, 续导入 = _处理成员导入(m.group("名们"), 加)
             continue
         m = 导入模块行模式.match(码)
         if m:
-            体 = m.group("体")
-            去尾 = 体.rstrip()
-            有续 = 去尾.endswith("\\")
-            首体 = 去尾[:-1] if 有续 else 体
-            for 序, 语句 in enumerate(re.split(r"[;；]", 首体)):
-                语句 = 语句.strip()
-                if 序 > 0 and not re.match(r"^(?:核导入|import)\s+", 语句):
-                    continue
-                语句 = re.sub(r"^\s*(?:核导入|import)\s+", "", 语句).strip()
-                for 段 in re.split(r"[,，]", 语句):
-                    片段 = 段.strip().strip("()（）").strip().split()
-                    if not 片段:
-                        continue
-                    if len(片段) >= 3 and 片段[1] in ("核作为", "as"):
-                        名 = 片段[2]
-                    else:
-                        名 = 片段[0].split(".")[0]
-                    加(名)
-            if 有续:
-                续模块 = True
+            续模块 = _处理模块导入(m.group("体"), 加)
             continue
     if 待续导入 is not None:
         for 名 in _导入成员名(待续导入):

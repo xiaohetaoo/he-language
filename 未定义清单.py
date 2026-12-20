@@ -187,53 +187,30 @@ class 未定义报告:
                 现["最近"] = e["最近"]
         return 新计
 
-    @_加锁
-    def 保存(self):
-        if not self.路径:
-            return
-        # 一条记录都没有、磁盘上也还没有这份清单时，**不要凭空建一个空文件**。
-        # 运行/检查/F9 每次都会在 finally 里调保存，以前哪怕程序完全正常，
-        # 也会在用户每个项目目录里留下一个只有表头的 未定义.txt。
-        if not self.条目 and not os.path.exists(self.路径):
-            return
-        数据行 = [
+    def _数据行(self):
+        return [
             "%s\t%s\t%d\t%s\t%s"
             % (key[0], key[1], self.条目[key]["次数"],
                self.条目[key]["首次"], self.条目[key]["最近"])
             for key in sorted(self.条目, key=lambda k: (类别序.get(k[1], 9), k[0]))
         ]
-        # 内容没变就别重写：表头里带「最近更新」时间戳，每跑一次都写一遍的话
-        # 文件 mtime 一直在动 —— 版本控制里看着像「这份清单又改了」，
-        # 实际上一个字的记录都没变。
+
+    def _磁盘数据行(self):
         try:
-            # 与 读取 同口径：这份文件可能是 GBK（记事本 ANSI）。
-            # 这里以前写死 utf-8，读取 能容忍 GBK 之后，保存 反而会
-            # 在「内容有没有变」的比较这一步抛 UnicodeDecodeError。
             旧文本 = self._读文本(self.路径)
         except (OSError, UnicodeDecodeError):
-            旧数据行 = None
-        else:
-            旧数据行 = [
-                行.rstrip("\r\n") for 行 in 旧文本.splitlines()
-                if 行.strip() and not 行.startswith("#")
-            ]
-        if 旧数据行 == 数据行:
-            self._已见签名 = self._磁盘签名()
-            return
-        行集 = list(报告头)
-        行集.append("# 最近更新：%s" % time.strftime("%Y-%m-%d %H:%M:%S"))
-        行集.append("")
-        行集.extend(数据行)
+            return None
+        return [
+            行.rstrip("\r\n") for 行 in 旧文本.splitlines()
+            if 行.strip() and not 行.startswith("#")
+        ]
+
+    def _写文本原子(self, 行集):
         临时 = None
         try:
             目录 = os.path.dirname(os.path.abspath(self.路径))
             if 目录 and not os.path.isdir(目录):
                 os.makedirs(目录, exist_ok=True)
-            # 原子写：先写临时文件再 os.replace。
-            # 这份清单是用户「核语言还缺什么」的长期积累，写到一半崩了
-            # 就全没了 —— 而清单的价值恰恰在积累。
-            # 临时名不能用固定的 `清单.tmp`：用户恰好有同名文件时，
-            # open("w") 会先把它截断，后面的替换失败也救不回来。
             文件号, 临时 = tempfile.mkstemp(
                 prefix="." + os.path.basename(self.路径) + ".",
                 suffix=".tmp", dir=目录 or ".",
@@ -251,6 +228,22 @@ class 未定义报告:
                     os.remove(临时)
                 except OSError:
                     pass
+
+    @_加锁
+    def 保存(self):
+        if not self.路径:
+            return
+        if not self.条目 and not os.path.exists(self.路径):
+            return
+        数据行 = self._数据行()
+        if self._磁盘数据行() == 数据行:
+            self._已见签名 = self._磁盘签名()
+            return
+        行集 = list(报告头)
+        行集.append("# 最近更新：%s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+        行集.append("")
+        行集.extend(数据行)
+        self._写文本原子(行集)
 
 
 #: 同一个清单文件只留一个实例，见 取报告

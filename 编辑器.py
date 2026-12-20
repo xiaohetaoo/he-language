@@ -83,6 +83,45 @@ class 编辑器(QPlainTextEdit):
         # 都靠它取文字；真正显示的只有可缩短的那层 QLabel。
         # 用覆盖层显示（原生那层已设透明，见上）
         self._建占位层()
+        self._初始化状态(主窗)
+
+        self.设置字体()
+
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.setTabChangesFocus(False)
+
+        self.行号 = 行号区(self)
+        self.块数变化 = self.blockCountChanged
+        self.块数变化.connect(self._更新行号宽)
+        self.updateRequest.connect(self._更新行号区)
+        self.cursorPositionChanged.connect(self._当前行变化)
+        self.textChanged.connect(self._文本变化)
+        # 占位层也要跟着刷新：文档一有内容就该消失
+        self.textChanged.connect(self._刷新占位)
+        # 文档内容一变，旧候选就作废（不管这次改动来自键盘还是菜单动作：
+        # 切换注释、撤销、跳转定位等程序化修改也走 textChanged）。
+        self.textChanged.connect(self.隐藏补全)
+
+        self._初始化高亮缓存(主窗)
+
+        # 界面刷新去抖器：文本/光标变化都攒到这里，避免在输入过程中
+        # 同步改窗口标题和状态栏（那会引起重排重绘并丢字）
+        self._界面刷新任务 = QTimer(self)
+        self._界面刷新任务.setSingleShot(True)
+        self._界面刷新任务.setInterval(30)
+        self._界面刷新任务.timeout.connect(self._补记已改)
+        self.cursorPositionChanged.connect(self._排队刷新界面)
+
+        # 尊重主窗口的「显示行号」开关
+        self._行号隐藏 = not getattr(主窗, "显示行号", True)
+        self._缩进线开 = bool(getattr(主窗, "显示缩进线", True))
+        if self._行号隐藏:
+            self.行号.setVisible(False)
+        self._更新行号宽()
+        self._当前行变化()
+
+
+    def _初始化状态(self, 主窗):
         self.文件路径 = None
         # 会话恢复用的延迟装载：先建空编辑器占住标签，切到该标签/保存/运行/
         # 取文本时再读盘，避免启动时同步读取并高亮几十个大文件。
@@ -129,23 +168,7 @@ class 编辑器(QPlainTextEdit):
         self._错误选区 = []
         self._当前行选区 = None
 
-        self.设置字体()
-
-        self.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.setTabChangesFocus(False)
-
-        self.行号 = 行号区(self)
-        self.块数变化 = self.blockCountChanged
-        self.块数变化.connect(self._更新行号宽)
-        self.updateRequest.connect(self._更新行号区)
-        self.cursorPositionChanged.connect(self._当前行变化)
-        self.textChanged.connect(self._文本变化)
-        # 占位层也要跟着刷新：文档一有内容就该消失
-        self.textChanged.connect(self._刷新占位)
-        # 文档内容一变，旧候选就作废（不管这次改动来自键盘还是菜单动作：
-        # 切换注释、撤销、跳转定位等程序化修改也走 textChanged）。
-        self.textChanged.connect(self.隐藏补全)
-
+    def _初始化高亮缓存(self, 主窗):
         self.高亮 = 高亮器(self.document(), 主窗)
 
         # 大文档高亮分批调度：置文本/换主题时不超过一批的同步染完，
@@ -167,22 +190,6 @@ class 编辑器(QPlainTextEdit):
         self._大纲缓存版本 = -1
         self._大纲缓存宽 = None
         self._大纲缓存 = None
-
-        # 界面刷新去抖器：文本/光标变化都攒到这里，避免在输入过程中
-        # 同步改窗口标题和状态栏（那会引起重排重绘并丢字）
-        self._界面刷新任务 = QTimer(self)
-        self._界面刷新任务.setSingleShot(True)
-        self._界面刷新任务.setInterval(30)
-        self._界面刷新任务.timeout.connect(self._补记已改)
-        self.cursorPositionChanged.connect(self._排队刷新界面)
-
-        # 尊重主窗口的「显示行号」开关
-        self._行号隐藏 = not getattr(主窗, "显示行号", True)
-        self._缩进线开 = bool(getattr(主窗, "显示缩进线", True))
-        if self._行号隐藏:
-            self.行号.setVisible(False)
-        self._更新行号宽()
-        self._当前行变化()
 
 
     # —— 字体与主题 ——

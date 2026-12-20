@@ -61,16 +61,40 @@ def 找版本根(额外=None):
     return 出
 
 
+def _归档时间(目录):
+    信息 = os.path.join(目录, "版本信息.txt")
+    if not os.path.isfile(信息):
+        return ""
+    try:
+        import 核 as 内核
+        文本 = 内核.读源码(信息)
+    except (OSError, UnicodeDecodeError):
+        return ""
+    for 行 in 文本.splitlines():
+        if 行.startswith("归档时间："):
+            return 行.strip().split("：", 1)[1]
+    return ""
+
+
+def _数归档文件(目录):
+    文件数 = 0
+    try:
+        for 根, 子目录, 子文件 in os.walk(目录):
+            子目录[:] = [
+                d for d in 子目录
+                if not 界面核心.是链接或目录联接(os.path.join(根, d))
+            ]
+            文件数 += len(子文件)
+    except OSError:
+        return 0
+    return 文件数
+
+
 def 已归档版本(额外=None, 带git=True):
     """返回 [(版本名, 归档时间, 文件数), …]，按版本号从旧到新。
 
     会合并多个 版本/ 目录里的内容（同名的以先找到的那份为准）。
-
-    `带git=True` 时**再合并 git tag**（B-7）。这样：
-    - 打包版 exe 里没有 `版本/`，但只要有 .git 也能列出全部版本
-    - 老快照可以从仓库删掉，版本历史不会因此失去数据
-
-    同名的以 `版本/` 里那份为准 —— 它有真实的文件数。
+    `带git=True` 时再合并 git tag。
     """
     收集 = {}
     for 根 in 找版本根(额外):
@@ -84,47 +108,11 @@ def 已归档版本(额外=None, 带git=True):
             路径 = os.path.join(根, 名)
             if not os.path.isdir(路径) or 名 in 收集:
                 continue
-            时间 = ""
-            信息 = os.path.join(路径, "版本信息.txt")
-            if os.path.isfile(信息):
-                try:
-                    # 版本信息.txt 一般是 归档版本.py 写的 UTF-8；但用户
-                    # 完全可能用记事本另存成「UTF-8 带 BOM」或 ANSI(GBK)。
-                    # 以前严格 utf-8 读，遇到这类文件抛 UnicodeDecodeError
-                    # （外面只 catch OSError），版本历史对话框直接打不开。
-                    # 走内核 读源码 的同一套探测（UTF-8-sig → UTF-8 → GBK）。
-                    import 核 as 内核
-                    文本 = 内核.读源码(信息)
-                except (OSError, UnicodeDecodeError):
-                    pass
-                else:
-                    for 行 in 文本.splitlines():
-                        if 行.startswith("归档时间："):
-                            时间 = 行.strip().split("：", 1)[1]
-                            break
-            文件数 = 0
-            try:
-                for _根, _子目录, 子文件 in os.walk(路径):
-                    # 版本归档里如果有人放了目录联接，不能为了统计文件数
-                    # 把项目外目录也走一遍；和快速打开/项目树同一口径。
-                    _子目录[:] = [
-                        d for d in _子目录
-                        if not 界面核心.是链接或目录联接(
-                            os.path.join(_根, d))
-                    ]
-                    文件数 += len(子文件)
-            except OSError:
-                # 某个归档目录权限异常/读不了，不能让整个版本历史打不开。
-                文件数 = 0
-            收集[名] = (名, 时间, 文件数)
-
-    # **git tag**（B-7）—— 补上 `版本/` 里没有的版本。
-    # 拿不到就跳过（没装 git / 不是仓库 / 打包版都走这条路）。
+            收集[名] = (名, _归档时间(路径), _数归档文件(路径))
     if 带git:
         for 名, 时间, 文件数 in _git标签(额外):
             if 名 not in 收集:
                 收集[名] = (名, 时间, 文件数)
-
     return sorted(收集.values(), key=lambda x: 版本排序键(x[0]))
 
 
@@ -222,20 +210,27 @@ def _清成纯文本(md):
     return " ".join(文.split())
 
 
+def _并入更新行(条目, 纯):
+    if 纯.startswith("|"):
+        列 = 纯.strip("|").split("|")
+        if len(列) < 3:
+            return
+        版本 = 列[0].strip()
+        日期 = 列[1].strip()
+        要点 = _清成纯文本("|".join(列[2:]))
+        if not 版本 or 版本 == "版本" or 版本.startswith("-"):
+            return
+        条目.append([版本, 日期, 要点])
+        return
+    if not 纯 or not 条目:
+        return
+    续 = _清成纯文本(纯).strip("|").strip()
+    if 续:
+        条目[-1][2] = (条目[-1][2] + " " + 续).strip()
+
+
 def 读更新历史(路径=None):
-    """读 `版本记录.md` 的「版本列表」表 → [(版本, 日期, 要点), …]，最新在前。
-
-    为什么解析表格而不是「发布说明」段落：版本列表是每个版本一行的
-    速查表（版本 / 日期 / 一句话要点），37 个版本一屏能扫完；
-    「## X.Y.Z 发布说明」是给 Release 用的长篇正文，塞进关于页太长。
-
-    容错（文档是手写的，格式不会永远规整）：
-      · 0.1.8 的要点里有一个没转义的 `|`（`函数表|方法表`），按 `|` 切
-        会多出一列 —— 前两列是版本/日期，余下全部用 `|` 拼回要点；
-      · 0.2.3 的要点有续行（不以 `|` 开头的「测试：…」那行），拼到
-        上一个版本后面；
-      · 找不到文件、没有版本列表、读不了，一律返回 []，不抛异常。
-    """
+    """读 `版本记录.md` 的「版本列表」表 → [(版本, 日期, 要点), …]，最新在前。"""
     记录路径 = _找更新记录(路径)
     if not 记录路径:
         return []
@@ -244,7 +239,6 @@ def 读更新历史(路径=None):
         行们 = 内核.读源码(记录路径).splitlines()
     except (OSError, UnicodeDecodeError):
         return []
-
     条目 = []
     在表里 = False
     for 行 in 行们:
@@ -256,25 +250,7 @@ def 读更新历史(路径=None):
             continue
         if 纯.startswith("## ") or 纯 == "---":
             break
-        if 纯.startswith("|"):
-            列 = 纯.strip("|").split("|")
-            if len(列) < 3:
-                continue
-            版本 = 列[0].strip()
-            日期 = 列[1].strip()
-            要点 = _清成纯文本("|".join(列[2:]))
-            # 表头（版本 | 日期 | 要点）和分隔行（--- | --- | ---）跳过
-            if not 版本 or 版本 == "版本" or 版本.startswith("-"):
-                continue
-            条目.append([版本, 日期, 要点])
-        elif 纯 and 条目:
-            # 表格里写不下、另起一行的续写：0.2.3 的「测试：…」就是。
-            # 续行可能带着表格末尾的 `|`（如「…一致 |」），一并去掉。
-            续 = _清成纯文本(纯).strip("|").strip()
-            if 续:
-                条目[-1][2] = (条目[-1][2] + " " + 续).strip()
-
-    # 文件里本来就是新 → 旧；排一次序，防止以后有人把表写成升序。
+        _并入更新行(条目, 纯)
     条目.sort(key=lambda x: 版本排序键("v" + x[0]), reverse=True)
     return [tuple(x) for x in 条目]
 

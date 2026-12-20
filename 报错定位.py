@@ -24,6 +24,29 @@ _语法续行 = re.compile(r"^\s{2,}(?:原文|转译|原因|提示)：")
 _帧 = re.compile(r"^\s{2,}第\s*(?P<行>\d+)\s*行，在\s*")
 
 
+def _找语法位置(行们):
+    语法 = None
+    for i, 行 in enumerate(行们):
+        m = _语法.match(行.strip())
+        if not m:
+            continue
+        有详情 = i + 1 < len(行们) and _语法续行.match(行们[i + 1])
+        if 有详情:
+            文件 = m.group("文件").strip()
+            语法 = (int(m.group("行")), 文件 or None)
+    return 语法
+
+
+def _找运行块起点(行们):
+    起 = -1
+    for i, 行 in enumerate(行们):
+        if 行.lstrip().startswith("运行出错："):
+            起 = i
+        elif "运行出错：" in 行 and not _帧.match(行):
+            起 = i
+    return 起
+
+
 def 解析出错位置(输出文本):
     """返回 `(行号, 文件或 None)`；解析不出位置时返回 None。
 
@@ -34,25 +57,10 @@ def 解析出错位置(输出文本):
     if not 输出文本:
         return None
     行们 = 输出文本.splitlines()
-    语法 = None
-    for i, 行 in enumerate(行们):
-        m = _语法.match(行.strip())
-        if not m:
-            continue
-        if i + 1 >= len(行们) or not _语法续行.match(行们[i + 1]):
-            continue
-        文件 = m.group("文件").strip()
-        语法 = (int(m.group("行")), 文件 or None)
+    语法 = _找语法位置(行们)
     if 语法 is not None:
         return 语法
-    起 = -1
-    for i, 行 in enumerate(行们):
-        if 行.lstrip().startswith("运行出错："):
-            起 = i
-        elif "运行出错：" in 行 and not _帧.match(行):
-            # 程序最后一行没换行就直接抛异常时，错误头会接在普通输出后面
-            # （stdout/stderr 合流）；帧行里回显的源码含这四个字不算错误头。
-            起 = i
+    起 = _找运行块起点(行们)
     if 起 < 0:
         return None
     结果 = None

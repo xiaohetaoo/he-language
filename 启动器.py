@@ -191,6 +191,51 @@ def _自检界面(参数):
     return 0
 
 
+def _截自己接口():
+    import ctypes
+    import time
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    # 64 位下 HWND 是指针宽度：不声明 restype 时 ctypes 按 c_int 返回，
+    # 高 32 位被截掉，后面的 SetWindowPos/PrintWindow 拿到的是个假句柄。
+    u.GetParent.argtypes = [wintypes.HWND]
+    u.GetParent.restype = wintypes.HWND
+    u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    u.GetWindowRect.restype = wintypes.BOOL
+    u.GetWindowDC.argtypes = [wintypes.HWND]
+    u.GetWindowDC.restype = ctypes.c_void_p
+    u.PrintWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.UINT]
+    u.PrintWindow.restype = wintypes.BOOL
+    u.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    u.ReleaseDC.restype = ctypes.c_int
+    u.SetForegroundWindow.argtypes = [wintypes.HWND]
+    u.SetForegroundWindow.restype = wintypes.BOOL
+    u.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    # GDI 的 HDC/HBITMAP 也是指针宽度。不声明 argtypes/restype 时
+    # ctypes 按 c_int 处理，64 位下句柄可能被截断，PrintWindow 拿到的
+    # 是一个无效 DC —— 自检截图会随机变成黑图或直接失败。
+    g = ctypes.windll.gdi32
+    g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+    g.CreateCompatibleDC.restype = ctypes.c_void_p
+    g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    g.CreateCompatibleBitmap.restype = ctypes.c_void_p
+    g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    g.SelectObject.restype = ctypes.c_void_p
+    g.DeleteObject.argtypes = [ctypes.c_void_p]
+    g.DeleteObject.restype = wintypes.BOOL
+    g.DeleteDC.argtypes = [ctypes.c_void_p]
+    g.DeleteDC.restype = wintypes.BOOL
+    g.GetDIBits.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT,
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+    ]
+    g.GetDIBits.restype = ctypes.c_int
+    return ctypes, time, u, g, wintypes
+
+
 def _截自己(窗口, 输出):
     """在窗口自己的进程里截图。
 
@@ -198,49 +243,10 @@ def _截自己(窗口, 输出):
     普通控件足够，配合窗口自绘的标题栏，能反映真实观感。
     """
     import ctypes
-    import time
-    from ctypes import wintypes
 
     根 = 窗口.根
+    _, time, u, g, wintypes = _截自己接口()
     try:
-        u = ctypes.windll.user32
-        # 64 位下 HWND 是指针宽度：不声明 restype 时 ctypes 按 c_int 返回，
-        # 高 32 位被截掉，后面的 SetWindowPos/PrintWindow 拿到的是个假句柄。
-        u.GetParent.argtypes = [wintypes.HWND]
-        u.GetParent.restype = wintypes.HWND
-        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-        u.GetWindowRect.restype = wintypes.BOOL
-        u.GetWindowDC.argtypes = [wintypes.HWND]
-        u.GetWindowDC.restype = ctypes.c_void_p
-        u.PrintWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.UINT]
-        u.PrintWindow.restype = wintypes.BOOL
-        u.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
-        u.ReleaseDC.restype = ctypes.c_int
-        u.SetForegroundWindow.argtypes = [wintypes.HWND]
-        u.SetForegroundWindow.restype = wintypes.BOOL
-        u.SetWindowPos.argtypes = [
-            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-            ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-        ]
-        # GDI 的 HDC/HBITMAP 也是指针宽度。不声明 argtypes/restype 时
-        # ctypes 按 c_int 处理，64 位下句柄可能被截断，PrintWindow 拿到的
-        # 是一个无效 DC —— 自检截图会随机变成黑图或直接失败。
-        g = ctypes.windll.gdi32
-        g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
-        g.CreateCompatibleDC.restype = ctypes.c_void_p
-        g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        g.CreateCompatibleBitmap.restype = ctypes.c_void_p
-        g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        g.SelectObject.restype = ctypes.c_void_p
-        g.DeleteObject.argtypes = [ctypes.c_void_p]
-        g.DeleteObject.restype = wintypes.BOOL
-        g.DeleteDC.argtypes = [ctypes.c_void_p]
-        g.DeleteDC.restype = wintypes.BOOL
-        g.GetDIBits.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT,
-            ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
-        ]
-        g.GetDIBits.restype = ctypes.c_int
         根.attributes("-topmost", True)
         根.geometry("+0+0")
         根.update()
@@ -336,6 +342,26 @@ def _截自己(窗口, 输出):
         return {"错误": "%s: %s" % (type(e).__name__, e)}
 
 
+def _造拖放临时文件():
+    import tempfile
+    自造文件 = None
+    try:
+        文件号, 自造文件 = tempfile.mkstemp(
+            prefix="拖放自检_", suffix=".xht",
+            dir=tempfile.gettempdir(),
+        )
+        with os.fdopen(文件号, "w", encoding="utf-8") as f:
+            f.write('核说（"拖放自检"）\n')
+        return 自造文件
+    except OSError:
+        if 自造文件 is not None:
+            try:
+                os.remove(自造文件)
+            except OSError:
+                pass
+        return None
+
+
 def _自检拖放():
     """在进程内模拟一次文件拖入，验证拖放链路是否打通（打包后也可用）。
 
@@ -402,32 +428,9 @@ def _自检拖放():
     已打开路径 = {os.path.normcase(os.path.abspath(d.文件路径)) for d in 窗口.文档集 if d.文件路径}
     自造文件 = None
     if os.path.normcase(os.path.abspath(目标)) in 已打开路径:
-        # **造出来的临时文件要放 %TEMP%，不能放 例子/ 旁边**（本轮修）。
-        # 以前这里写的是 os.path.dirname(目标)，也就是源码目录下的 例子/：
-        # 自检跑一次就在用户的例子文件夹里留一个「拖放自检_另一个.xht」，
-        # 打包版则落在解包临时目录（倒无所谓，但源码版是实打实地脏仓库）。
-        # 现在放临时目录，并且结束前删掉。
-        import tempfile
-
-        # 临时名也必须唯一：固定叫「拖放自检_另一个.xht」时，
-        # %TEMP% 里恰好有同名用户文件就会被 open("w") 截断，
-        # 自检结束还会把它删掉。mkstemp 每次生成新名字，只删自己这座。
-        自造文件 = None
-        try:
-            文件号, 自造文件 = tempfile.mkstemp(
-                prefix="拖放自检_", suffix=".xht",
-                dir=tempfile.gettempdir(),
-            )
-            with os.fdopen(文件号, "w", encoding="utf-8") as f:
-                f.write('核说（"拖放自检"）\n')
+        自造文件 = _造拖放临时文件()
+        if 自造文件:
             目标 = 自造文件
-        except OSError:
-            if 自造文件 is not None:
-                try:
-                    os.remove(自造文件)
-                except OSError:
-                    pass
-            自造文件 = None
     # **只分配一块**：以前先把 目标 打包装箱，万一上面改成了自造文件，
     # 又打一次包 —— 前一个 GlobalAlloc 句柄既没人用也没人 GlobalFree，
     # 每次自检就漏一块系统内存。现在目标定下来之后才分配。

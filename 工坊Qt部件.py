@@ -516,28 +516,9 @@ def 缩放品牌图(边长):
     )
 
 
-def 画图标(形状, 颜色, 大小=18):
-    """自己画竖条图标。
-
-    以前用 ▤ ☰ ▶ ⚙ 这类符号当图标，全是细线条，缩到 18px 后彼此分不清
-    （用户反馈「功能图标太像了，没有区分度」）。这里改成实心几何形状；
-    颜色由调用方传入，同一形状在不同选中状态可用不同颜色重画。
-    """
-    from PySide6.QtCore import QPointF, QRectF
-    from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
-
-    倍 = 2  # 按 2 倍画再缩放，边缘更干净
-    图 = QPixmap(大小 * 倍, 大小 * 倍)
-    图.fill(Qt.transparent)
-    画 = QPainter(图)
-    画.setRenderHint(QPainter.Antialiasing, True)
-    色 = QColor(颜色)
-    S = 大小 * 倍
-    单位 = S / 18.0
-
-    def 点(x, y):
-        return QPointF(x * 单位, y * 单位)
-
+def _画图标_常用形状(画, 形状, 色, 点, 单位):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
     if 形状 == "文件夹":
         # 后板（带标签）
         路 = QPainterPath()
@@ -626,22 +607,50 @@ def 画图标(形状, 颜色, 大小=18):
         画.setBrush(QBrush(色))
         画.drawEllipse(点(9.0, 9.0), 4.0 * 单位, 4.0 * 单位)
 
-    elif 形状 == "原子":
-        # 品牌标记：用矢量画原子（两条交叉轨道 + 原子核）。
-        # 原先用 素材/核图标_32.png 缩到 20px，但那张图本身 97% 是透明像素
-        # （细轨道线在高分辨率下描边），缩到 20px 后几乎什么都没画上，
-        # 在深色底上等于看不见。改成矢量后任何尺寸都清楚，且随主题换色。
-        画.setPen(QPen(色, 1.6 * 单位))
-        画.setBrush(Qt.NoBrush)
-        画.save()
-        画.translate(点(9.0, 9.0))
-        画.drawEllipse(QPointF(0, 0), 7.0 * 单位, 3.0 * 单位)
-        画.rotate(60)
-        画.drawEllipse(QPointF(0, 0), 7.0 * 单位, 3.0 * 单位)
-        画.restore()
-        画.setPen(Qt.NoPen)
-        画.setBrush(QBrush(色))
-        画.drawEllipse(点(9.0, 9.0), 2.3 * 单位, 2.3 * 单位)
+
+
+def _画图标_原子(画, 色, 点, 单位):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QBrush, QPen
+    画.setPen(QPen(色, 1.6 * 单位))
+    画.setBrush(Qt.NoBrush)
+    画.save()
+    画.translate(点(9.0, 9.0))
+    画.drawEllipse(QPointF(0, 0), 7.0 * 单位, 3.0 * 单位)
+    画.rotate(60)
+    画.drawEllipse(QPointF(0, 0), 7.0 * 单位, 3.0 * 单位)
+    画.restore()
+    画.setPen(Qt.NoPen)
+    画.setBrush(QBrush(色))
+    画.drawEllipse(点(9.0, 9.0), 2.3 * 单位, 2.3 * 单位)
+
+
+def 画图标(形状, 颜色, 大小=18):
+    """自己画竖条图标。
+
+    以前用 ▤ ☰ ▶ ⚙ 这类符号当图标，全是细线条，缩到 18px 后彼此分不清
+    （用户反馈「功能图标太像了，没有区分度」）。这里改成实心几何形状；
+    颜色由调用方传入，同一形状在不同选中状态可用不同颜色重画。
+    """
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QPainter
+
+    倍 = 2  # 按 2 倍画再缩放，边缘更干净
+    图 = QPixmap(大小 * 倍, 大小 * 倍)
+    图.fill(Qt.transparent)
+    画 = QPainter(图)
+    画.setRenderHint(QPainter.Antialiasing, True)
+    色 = QColor(颜色)
+    S = 大小 * 倍
+    单位 = S / 18.0
+
+    def 点(x, y):
+        return QPointF(x * 单位, y * 单位)
+
+    if 形状 == "原子":
+        _画图标_原子(画, 色, 点, 单位)
+    else:
+        _画图标_常用形状(画, 形状, 色, 点, 单位)
 
     画.end()
     # 2 倍位图 + devicePixelRatio：100% 屏上 Qt 平滑缩到 16/18，

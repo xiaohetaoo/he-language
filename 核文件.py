@@ -87,104 +87,76 @@ def 读失败说明(错误, 路径):
     return "「%s」读不了：%s" % (路径, 错误)
 
 
-def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
-    """原子写一份源码/文本文件，按指定编码与行尾。
-
-    返回 (成功, 实际编码, 被换掉的编码, 错误消息)：
-      · 成功时后两项分别是 "" 与 ""（"被换掉的编码" 非空表示原编码存不下）；
-      · 失败时 成功=False，错误消息是一句中文。
-
-    为什么收拢到内核这一处：
-      · 核工坊（Qt/Tk）两处「保存」各自抄了一遍原子写 + 编码回退，
-        改一处漏一处（Tk 漏掉另存为的编码还原就是这么来的）；
-      · **UTF-16/32 的字节序**：`open(encoding="utf-16")` 永远写 LE + LE BOM，
-        于是一个「Unicode big endian」的文件存一次就变成 LE（字节序被翻转，
-        别的工具再读就是乱码）。这里按 BOM 判断出的具体字节序写，
-        并补回同样的 BOM。
-
-    `行尾` 只影响换行符：编辑器内部一律 LF，写盘前转换。
-    """
-    # 路径是空串时下面 open() 会抛 ValueError（而不是 OSError），
-    # 调用方都按 OSError 兜，结果反而不进「保存失败」分支。
+def _准备写入路径(路径, 编码):
     if not 路径:
-        return False, 编码 or "utf-8", "", "保存失败：没有给文件名。"
-    # **符号链接要写到它指向的真实文件，不能替换链接本身**。
-    # `os.replace(临时, 链接)` 会把链接这个目录项换成普通文件：目标文件
-    # 一个字节没变，用户以为保存成功，链接却没了。桌面编辑器打开
-    # `链接.xht` 再保存时，这条路径很常见（Linux/macOS 的软链、
-    # Windows 开发工具建的文件符号链接）。realpath 解析到最终目标，
-    # 临时文件也建在目标同目录，原子替换仍然成立，链接原样保留。
-    # 断链（目标不存在）也一样：写出目标文件，链接继续指向它。
+        return None, (False, 编码 or "utf-8", "", "保存失败：没有给文件名。")
     if os.path.islink(路径):
         路径 = os.path.realpath(路径)
-    出文 = (文本 or "").replace("\r\n", "\n").replace("\r", "\n")
-    if 行尾 and 行尾 != "\n":
-        出文 = 出文.replace("\n", 行尾)
-    # 目标被外部换成了文件夹（或用户把文件夹当文件名传进来）：
-    # 继续走 open(临时)/os.replace 只会得到 PermissionError / IsADirectoryError
-    # 这种英文消息，界面上就是一句语焉不详的「保存失败」。
     if os.path.isdir(路径):
-        return False, 编码 or "utf-8", "", "保存失败：「%s」是文件夹，不能当文件名用。" % 路径
-    # 尾随点/空格在 Windows 上会被文件系统悄悄吃掉，调用方拿到的路径
-    # 和实际文件名对不上。界面层已经拦过，这里再兜一层 —— 命令行、
-    # 导出、包脚本都可能直接调这个函数。
+        return None, (False, 编码 or "utf-8", "", "保存失败：「%s」是文件夹，不能当文件名用。" % 路径)
     if 路径.endswith((".", " ")):
-        return False, 编码 or "utf-8", "", (
-            "保存失败：文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。")
+        return None, (False, 编码 or "utf-8", "",
+                      "保存失败：文件名结尾不能是点或空格（Windows 会把它悄悄吃掉）。")
+    return 路径, None
 
-    #: utf-16/32 的具体字节序 → 该补的 BOM
-    BOM表 = {
-        "utf-16-le": b"\xff\xfe",
-        "utf-16-be": b"\xfe\xff",
-        "utf-32-le": b"\xff\xfe\x00\x00",
-        "utf-32-be": b"\x00\x00\xfe\xff",
-    }
 
+def _编码出文本(出文, 编码):
     def _编码(用="utf-8"):
         try:
             return 出文.encode(用), 用, ""
-        except LookupError:
-            # 编码名不认识（配置/旧文件里塞了怪名字）：退回 UTF-8，
-            # 别让「保存」在最后一步崩在 LookupError 上。
-            return 出文.encode("utf-8"), "utf-8", 用
-        except UnicodeEncodeError:
+        except (LookupError, UnicodeEncodeError):
             return 出文.encode("utf-8"), "utf-8", 用
 
     数据, 实编码, 换编码 = _编码(编码 or "utf-8")
-    if 实编码 in BOM表:
-        # utf-16-le 这类「无 BOM 的显式字节序」编解码器不会自己写 BOM，
-        # 而原文件是带 BOM 的 —— 少了 BOM，记事本就不认它是 Unicode 了。
-        数据 = BOM表[实编码] + 数据
+    bom表 = {
+        "utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff",
+        "utf-32-le": b"\xff\xfe\x00\x00", "utf-32-be": b"\x00\x00\xfe\xff",
+    }
+    if 实编码 in bom表:
+        数据 = bom表[实编码] + 数据
+    return 数据, 实编码, 换编码
 
 
-    临时 = None
+def _原子写字节(路径, 数据):
+    目录 = os.path.dirname(os.path.abspath(路径))
+    if 目录 and not os.path.isdir(目录):
+        os.makedirs(目录, exist_ok=True)
+    文件号, 临时 = tempfile.mkstemp(
+        prefix=".核工坊-", suffix=".tmp", dir=目录 or None)
     try:
-        目录 = os.path.dirname(os.path.abspath(路径))
-        if 目录 and not os.path.isdir(目录):
-            os.makedirs(目录, exist_ok=True)
-        # 不要固定用 `路径 + ".核工坊.tmp"`：用户如果恰好有一个同名文件，
-        # 它会被 open(..., "wb") 截断，原子写在成功前就毁掉了用户数据。
-        # mkstemp 在目标目录里生成一个唯一名字，既保持同盘原子 replace，
-        # 又不会撞上已有文件。
-        文件号, 临时 = tempfile.mkstemp(
-            prefix=".核工坊-", suffix=".tmp", dir=目录 or None)
         with os.fdopen(文件号, "wb") as f:
             f.write(数据)
             f.flush()
             os.fsync(f.fileno())
         os.replace(临时, 路径)
-        临时 = None
-        return True, 实编码, 换编码, ""
-    except (OSError, ValueError) as e:
-        return False, 实编码, 换编码, _保存失败说明(e, 路径)
+        临时 = ""
     finally:
-        if 临时 and os.path.exists(临时):
+        if 临时:
             try:
                 os.remove(临时)
             except OSError:
                 pass
 
 
+def 写源码文件(路径, 文本, 编码="utf-8", 行尾="\n"):
+    """原子写一份源码/文本文件，按指定编码与行尾。
+
+    返回 (成功, 实际编码, 被换掉的编码, 错误消息)：
+      · 成功时后两项分别是 "" 与 ""（"被换掉的编码" 非空表示原编码存不下）；
+      · 失败时 成功=False，错误消息是一句中文。
+    """
+    路径, 错误 = _准备写入路径(路径, 编码)
+    if 错误 is not None:
+        return 错误
+    出文 = (文本 or "").replace("\r\n", "\n").replace("\r", "\n")
+    if 行尾 and 行尾 != "\n":
+        出文 = 出文.replace("\n", 行尾)
+    数据, 实编码, 换编码 = _编码出文本(出文, 编码)
+    try:
+        _原子写字节(路径, 数据)
+        return True, 实编码, 换编码, ""
+    except (OSError, ValueError) as e:
+        return False, 实编码, 换编码, _保存失败说明(e, 路径)
 def 读源码(路径, 返回编码=False, 严格=False):
     """读源码。`返回编码=True` 时返回 (文本, 实际用的编码)。
 

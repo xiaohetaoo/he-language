@@ -118,6 +118,11 @@ _兼容导出 = (
 class 主窗(QMainWindow):
     def __init__(self, 延迟项目树=False):
         super().__init__()
+        self._初始化基础状态(延迟项目树)
+        self._初始化外观()
+        self._初始化启动流程()
+
+    def _初始化基础状态(self, 延迟项目树):
         self._会话助手 = 会话助手(self)
         self._项目树助手 = 项目树助手(self)
         self.内核 = 核
@@ -184,6 +189,7 @@ class 主窗(QMainWindow):
         self._检查代 = 0
         self._检查取消 = None
 
+    def _初始化外观(self):
         self.setWindowTitle("核工坊 v%s" % 核.版本)
         self._还原窗口尺寸()
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
@@ -207,6 +213,8 @@ class 主窗(QMainWindow):
         self._套样式()
         self._应用窗口外观()
         self._刷新图标()
+
+    def _初始化启动流程(self):
         # 配置里有字段被清洗掉了 → 启动后说一句（P1-7）。
         # 悄悄回退默认最糟：用户看到字号/主题/项目目录变了，
         # 却不知道是自己手改配置改坏了，会以为软件在乱改设置。
@@ -262,7 +270,6 @@ class 主窗(QMainWindow):
                 应用.installEventFilter(self)
         except (AttributeError, RuntimeError):
             pass
-
     # —— 会话助手 / 项目树助手 薄转发（显式组合，不再继承 mixin）——
     def _会话要关机(self, _管理器=None):
         return self._会话助手._会话要关机(_管理器)
