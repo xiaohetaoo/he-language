@@ -15,6 +15,7 @@ from PySide6.QtCore import QTimer
 
 import 核
 import 配置
+import 界面核心
 from 异常边界 import 可恢复异常
 
 
@@ -238,47 +239,30 @@ class 会话助手:
         self.主窗._会话已恢复 = True
 
 
-    def 存配置(self, 强制=False):
-        """把界面状态写盘，下次启动还原。
-
-        **设置窗口预览期间不写盘**（P1-6）。
-        设字号 / 设制表宽 / 设行号 / 设缩进线 / 设自动高亮 每个都会调到这里，
-        而它们正是设置窗口里每动一下就调的预览入口：拖动字号滑条一次
-        就写一次盘。等用户按「取消」，磁盘上早已是一串预览过的值 ——
-        程序崩一次、或者还原逻辑漏了某一项，设置就被永久改掉了。
-        现在预览只改内存，落盘统一在 应用 / 确定 / 取消 里做（那时它们
-        会先把 _设置预览中 复位）。
-        """
-        if getattr(self.主窗, "_设置预览中", False) and not 强制:
+    def _记上次标签(self):
+        """会话恢复完成后记录上次标签与当前标签（最多 20 个）。"""
+        if not getattr(self.主窗, "_会话已恢复", False):
             return
-        # 最大化/全屏/最小化时，geometry() 是「被系统改过」的尺寸和位置：
-        # 直接存下去，下次启动会得到一个几乎铺满屏幕、却**没有最大化**的
-        # 普通窗口（位置还可能带负坐标）。normalGeometry() 才是「还原后」
-        # 的那一档，和资源管理器/浏览器记忆窗口的习惯一致。
-        if self.主窗.isMaximized() or self.主窗.isFullScreen() or self.主窗.isMinimized():
-            几 = self.主窗.normalGeometry()
-        else:
-            几 = self.主窗.geometry()
-        # 上次会话恢复完成前不写「上次标签」：启动途中 装载项目树() 也会
-        # 调 存配置()，那时文档集还是空的，写了会把用户上次的标签记录冲掉。
-        if getattr(self.主窗, "_会话已恢复", False):
-            当前 = getattr(self.主窗, "当前", None)
-            当前路径 = (
-                当前.文件路径 if 当前 is not None and getattr(当前, "文件路径", None) else ""
-            )
-            路径们 = [
-                d.文件路径 for d in self.主窗.文档集 if getattr(d, "文件路径", None)
-            ][:20]
-            # 超过 20 个标签时当前标签可能落在截断范围外，恢复后就会跳到别人身上；
-            # 把它补进列表（替换最后一项），保证「上次当前标签」一定可恢复。
-            if 当前路径 and 当前路径 not in 路径们:
-                if len(路径们) >= 20:
-                    路径们[-1] = 当前路径
-                else:
-                    路径们.append(当前路径)
-            self.主窗.配置["上次标签"] = 路径们
-            self.主窗.配置["上次当前标签"] = 当前路径
-        self.主窗.配置.update({
+        当前 = getattr(self.主窗, "当前", None)
+        当前路径 = (
+            当前.文件路径 if 当前 is not None and getattr(当前, "文件路径", None) else ""
+        )
+        路径们 = [
+            d.文件路径 for d in self.主窗.文档集 if getattr(d, "文件路径", None)
+        ][:20]
+        if 当前路径 and 当前路径 not in 路径们:
+            if len(路径们) >= 20:
+                路径们[-1] = 当前路径
+            else:
+                路径们.append(当前路径)
+        self.主窗.配置["上次标签"] = 路径们
+        self.主窗.配置["上次当前标签"] = 当前路径
+
+
+    def _配置项(self, 几):
+        """当前界面状态对应的配置字典（不含窗口几何以外的副作用）。"""
+        配置表 = getattr(self.主窗, "配置", {})
+        return {
             "主题": self.主窗.主题名,
             "字号": self.主窗.字号,
             "制表宽": self.主窗.制表宽,
@@ -287,33 +271,36 @@ class 会话助手:
             "自动高亮": self.主窗.自动高亮,
             "自动补全": self.主窗.自动补全,
             "运行前清空": self.主窗.运行前清空,
+            "启动自检": getattr(self.主窗, "启动自检", True),
+            "自动检查更新": getattr(self.主窗, "自动检查更新", False),
+            "上次更新检查": int(配置表.get("上次更新检查", 0) or 0),
+            "跳过更新版本": str(配置表.get("跳过更新版本", "") or ""),
             "最近": self.主窗.最近[:12],
-            # **写持久值，不写会话值**（P1-14）。
-            # 拖一个文件夹进来只是想看看，self.主窗.项目目录 变成了它，
-            # 但「下次启动打开哪个项目」不该因此改变。以前这里写
-            # self.主窗.项目目录，于是下一次 存配置（退出、改字号、应用设置）
-            # 就把临时拖进来的目录永久写死了 —— 用户完全没被告知。
+            # 写持久值，不写临时拖入的会话项目目录（P1-14）。
             "项目目录": getattr(self.主窗, "_持久项目目录", self.主窗.项目目录),
             "窗口尺寸": "%dx%d" % (几.width(), 几.height()),
             "窗口位置": "%d,%d" % (几.x(), 几.y()),
-            # 上次退出时是不是最大化 —— 只记布尔值，尺寸仍按还原状态存。
-            # 不记的话，最大化退出 → 下次得到一个「几乎全屏的普通窗口」，
-            # 用户还得再点一次最大化。
-            #
-            # 窗口还没 show 时（初始化里的 装载项目树 会调到这里）不能
-            # 拿 isMaximized() 当答案：它一定是 False，会把刚读进来的
-            # True 直接覆盖掉，启动末尾那句 showMaximized() 永远读不到。
-            # 没显示就沿用配置里已有的值，显示之后再以真实状态为准。
-            # 注意不能用 isVisible() 判断：退出流程会先 accept() 把窗口
-            # 藏起来再问保存，那时 isVisible() 也是 False，但窗口其实
-            # 已经显示过、当前最大化状态必须照实记。所以用「显示过一次」
-            # 这个一次性标志区分「还没启动」和「已经藏起来」。
             "窗口最大化": (
                 bool(self.主窗.isMaximized())
                 if getattr(self.主窗, "_已显示过", False)
-                else bool(self.主窗.配置.get("窗口最大化"))
+                else bool(配置表.get("窗口最大化"))
             ),
-        })
+        }
+
+
+    def 存配置(self, 强制=False):
+        """把界面状态写盘，下次启动还原。
+
+        **设置窗口预览期间不写盘**（P1-6）。最大化时按 normalGeometry 存。
+        """
+        if getattr(self.主窗, "_设置预览中", False) and not 强制:
+            return
+        if self.主窗.isMaximized() or self.主窗.isFullScreen() or self.主窗.isMinimized():
+            几 = self.主窗.normalGeometry()
+        else:
+            几 = self.主窗.geometry()
+        self._记上次标签()
+        self.主窗.配置.update(self._配置项(几))
         配置.存配置(self.主窗.配置)
 
     def _填最近菜单(self, 说失效=True, 清理=True):
@@ -364,9 +351,7 @@ class 会话助手:
 
     def 加最近(self, 路径):
         路径 = os.path.abspath(路径)
-        self.主窗.最近 = [p for p in self.主窗.最近 if os.path.normcase(p) != os.path.normcase(路径)]
-        self.主窗.最近.insert(0, 路径)
-        self.主窗.最近 = self.主窗.最近[:12]
+        self.主窗.最近 = 界面核心.合并最近(self.主窗.最近, 路径, 12)
         # 菜单在本次会话里也要跟着变：以前只改 self.主窗.最近，用户打开
         # 三个文件后去看「最近打开」，还是启动时那一份（P3-?）。
         # 延后一拍，避免正在响应菜单项时把它自己删掉。

@@ -20,8 +20,8 @@ def _核():
     if 主 is not None and os.path.basename(
             getattr(主, "__file__", "") or "") == "核.py":
         return 主
-    import 核 as 模块
-    return 模块
+    import 核 as 延迟模块
+    return 延迟模块
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +258,8 @@ def 准备输入():
 
 
 def _命令版本(argv):
-    print("%s %s" % (_核().程序名, _核().版本))
+    import 构建信息
+    print(构建信息.版本行(_核().程序名, _核().版本))
     print("Python %s" % sys.version.split()[0])
     return 0
 
@@ -288,10 +289,22 @@ def _命令运行(argv):
 
 
 def _命令检查(argv):
-    if len(argv) < 2:
-        print("用法：核 检查 文件%s" % _核().扩展名, file=sys.stderr)
+    参数 = argv[1:]
+    json输出 = False
+    路径们 = []
+    for 项 in 参数:
+        if 项 == "--json":
+            json输出 = True
+        elif 项.startswith("-"):
+            print("不认识的选项：「%s」。\n        用法：核 检查 文件%s [--json]"
+                  % (项, _核().扩展名), file=sys.stderr)
+            return 2
+        else:
+            路径们.append(项)
+    if len(路径们) != 1:
+        print("用法：核 检查 文件%s [--json]" % _核().扩展名, file=sys.stderr)
         return 2
-    return _核().检查文件(argv[1])
+    return _核().检查文件(路径们[0], 结构化=json输出)
 
 
 def _命令转译(argv):
@@ -865,37 +878,56 @@ def _跑补语言(参数):
 
 def _查错解析参数(参数):
     路径们 = []
+    json输出 = False
     for 项 in 参数:
         if 项 in ("--帮助", "-h"):
-            print("用法：核查错 <文件%s> [...]" % _核().扩展名)
+            print("用法：核查错 <文件%s> [...] [--json]" % _核().扩展名)
             print("  静态检查：未定义的名字 / 未使用的变量 / 重名")
-            return None, 0
+            return None, False, 0
+        if 项 == "--json":
+            json输出 = True
+            continue
         if 项.startswith("-"):
             print(
                 "不认识的选项：「%s」。\n"
-                "        用法：核查错 <文件%s> [...]" % (项, _核().扩展名),
+                "        用法：核查错 <文件%s> [...] [--json]" % (项, _核().扩展名),
                 file=sys.stderr,
             )
-            return None, 2
+            return None, False, 2
         路径们.append(项)
     if not 路径们:
-        print("用法：核查错 <文件%s> [...]" % _核().扩展名, file=sys.stderr)
-        return None, 2
-    return 路径们, None
+        print("用法：核查错 <文件%s> [...] [--json]" % _核().扩展名, file=sys.stderr)
+        return None, False, 2
+    return 路径们, json输出, None
 
 
-def _查错单个文件(路径, 静态检查):
+def _查错单个文件(路径, 静态检查, 诊断列表=None):
+    import 诊断代码
     if not os.path.isfile(路径):
-        print("找不到文件：%s" % 路径, file=sys.stderr)
+        if 诊断列表 is not None:
+            诊断列表.append(诊断代码.组装诊断(
+                诊断代码.代码_IO, "找不到文件：%s" % 路径, "错误", 路径,
+                来源="静态检查"))
+        else:
+            print("找不到文件：%s" % 路径, file=sys.stderr)
         return 0, 0, 1
     try:
         源码 = _核().读源码(路径)
     except (OSError, UnicodeDecodeError) as e:
-        print("读不了 %s：%s" % (路径, e), file=sys.stderr)
+        if 诊断列表 is not None:
+            码 = (诊断代码.代码_编码 if isinstance(e, UnicodeDecodeError)
+                  else 诊断代码.代码_IO)
+            诊断列表.append(诊断代码.组装诊断(
+                码, "读不了 %s：%s" % (路径, e), "错误", 路径, 来源="静态检查"))
+        else:
+            print("读不了 %s：%s" % (路径, e), file=sys.stderr)
         return 0, 0, 1
     问题们 = 静态检查.检查(源码, os.path.basename(路径))
-    print(静态检查.报告(问题们, os.path.basename(路径)))
-    print()
+    if 诊断列表 is not None:
+        诊断列表.extend(诊断代码.从静态问题(p, 路径) for p in 问题们)
+    else:
+        print(静态检查.报告(问题们, os.path.basename(路径)))
+        print()
     错误数 = sum(1 for p in 问题们 if p.级别 == "错误")
     return len(问题们), 错误数, 0
 
@@ -904,20 +936,27 @@ def _跑查错(参数):
     """`核查错`：静态检查（不用运行就能发现写错的地方）。"""
     try:
         import 静态检查
+        import 诊断代码
     except ImportError as e:
         print("查不了：模块不在（%s）" % e, file=sys.stderr)
         return 2
-    路径们, 码 = _查错解析参数(参数)
+    路径们, json输出, 码 = _查错解析参数(参数)
     if 路径们 is None:
         return 码
     总数 = 0
     错误数 = 0
     读不到 = 0
+    诊断列表: list | None = [] if json输出 else None
     for 路径 in 路径们:
-        本数, 本错, 本读 = _查错单个文件(路径, 静态检查)
+        本数, 本错, 本读 = _查错单个文件(路径, 静态检查, 诊断列表)
         总数 += 本数
         错误数 += 本错
         读不到 += 本读
+    if json输出:
+        sys.stdout.write(诊断代码.序列化(诊断列表 or []))
+        if 错误数:
+            return 1
+        return 2 if 读不到 else 0
     if 总数:
         print("共 %d 个问题（其中 %d 个错误）" % (总数, 错误数))
         if 读不到:

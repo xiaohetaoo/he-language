@@ -130,6 +130,306 @@ class 窗口助手:
         self.存配置()
 
 
+    def 设启动自检(self, 开):
+        self.启动自检 = bool(开)
+        self.存配置()
+
+
+    def 设自动检查更新(self, 开):
+        self.自动检查更新 = bool(开)
+        self.存配置()
+        if self.自动检查更新:
+            self._启动更新轮询()
+            self.检查更新(自动=True)
+        else:
+            self._停止更新轮询()
+
+
+    def _启动更新轮询(self):
+        """按需创建 6 小时轮询与启动后一次延迟检查；窗口销毁时由子对象自动回收。"""
+        if getattr(self, "_更新轮询", None) is not None:
+            return
+        try:
+            from PySide6.QtCore import QTimer
+        except (ImportError, AttributeError):
+            return
+        定时 = QTimer(self)
+        定时.setInterval(6 * 3600 * 1000)
+        定时.timeout.connect(lambda: self.检查更新(自动=True))
+        定时.start()
+        self._更新轮询 = 定时
+        首次 = QTimer(self)
+        首次.setSingleShot(True)
+        首次.setInterval(1500)
+        首次.timeout.connect(lambda: self.检查更新(自动=True))
+        首次.start()
+        self._更新首次 = 首次
+
+
+    def _停止更新轮询(self):
+        for 属性 in ("_更新轮询", "_更新首次"):
+            定时 = getattr(self, 属性, None)
+            if 定时 is not None:
+                try:
+                    定时.stop()
+                except RuntimeError:
+                    pass
+                setattr(self, 属性, None)
+
+
+    def 手动检查更新(self):
+        self.检查更新(自动=False)
+
+
+    def 检查更新(self, 自动=False):
+        """可选更新检查：默认手动；自动模式只在用户开启且满 6 小时后运行。"""
+        try:
+            import time
+            import 更新检查
+            from 后台任务 import 后台池
+        except (ImportError, AttributeError) as e:
+            记错误("更新检查初始化", e)
+            return
+        if getattr(self, "_更新中", False):
+            if not 自动:
+                self.状态("正在检查更新，请稍候…")
+            return
+        if 自动:
+            上次 = self.配置.get("上次更新检查", 0)
+            if not 更新检查.需要自动检查(
+                    bool(getattr(self, "自动检查更新", False)), 上次, time.time()):
+                return
+        self._更新中 = True
+        if not 自动:
+            self.状态("正在检查更新…")
+        池 = getattr(self, "_更新池", None)
+        if 池 is None or not _还活着(池):
+            池 = 后台池(self)
+            self._更新池 = 池
+        池.跑(
+            lambda: (更新检查.获取发布JSON(), time.time()),
+            lambda 结果: self._更新检查好了(结果, 自动),
+            lambda 错误: self._更新检查失败了(错误, 自动),
+        )
+
+
+    def _更新检查好了(self, 结果对, 自动=False):
+        if not _还活着(self):
+            return
+        self._更新中 = False
+        try:
+            import 更新检查
+            发布, 时间 = 结果对
+        except (ImportError, TypeError, ValueError):
+            self._更新检查失败了("返回数据格式不对", 自动)
+            return
+        if not 发布:
+            self._更新检查失败了("网络不可用或返回异常", 自动)
+            return
+        try:
+            self.配置["上次更新检查"] = int(时间)
+            if not getattr(self, "_设置预览中", False):
+                self.存配置()
+        except (TypeError, ValueError):
+            pass
+        跳过 = self.配置.get("跳过更新版本", "")
+        try:
+            结果 = 更新检查.整理更新信息(
+                核.版本, 发布, 跳过版本=str(跳过 or ""))
+        except (TypeError, ValueError) as e:
+            self._更新检查失败了(e, 自动)
+            return
+        if 结果.get("状态") == "available":
+            self._最新更新 = 结果
+            self.状态("发现新版本 v%s（帮助 → 检查更新）" % 结果.get("版本", ""))
+            if not 自动:
+                self._显示更新提示(结果)
+            return
+        if not 自动:
+            if 结果.get("状态") == "failed":
+                原因 = 结果.get("原因") or "未知原因"
+                self.状态("检查更新失败：%s" % 原因)
+                记错误("检查更新", None, 说明=原因, 错误码="HL-UPD-001")
+            else:
+                self.状态(结果.get("原因") or "已是最新版本")
+
+
+    def _显示更新提示(self, 结果):
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+        except (ImportError, AttributeError):
+            return
+        框 = QMessageBox(self)
+        框.setWindowTitle("检查更新")
+        框.setIcon(QMessageBox.Information)
+        框.setText("发现新版本 v%s" % 结果.get("版本", ""))
+        摘要 = str(结果.get("说明", "") or "").strip().splitlines()
+        提示 = "当前版本 v%s。\n\n%s" % (
+            结果.get("当前版本", ""), "\n".join(摘要[:8]) if 摘要 else "详见发布页。")
+        框.setInformativeText(提示)
+        打开 = 框.addButton("打开下载页", QMessageBox.AcceptRole)
+        跳过 = 框.addButton("跳过此版本", QMessageBox.DestructiveRole)
+        框.addButton("稍后", QMessageBox.RejectRole)
+        框.exec()
+        if 框.clickedButton() is 打开:
+            页面 = str(结果.get("页面", "") or "")
+            if 页面:
+                QDesktopServices.openUrl(QUrl(页面))
+            else:
+                self.状态("发布页地址为空")
+        elif 框.clickedButton() is 跳过:
+            self.配置["跳过更新版本"] = str(结果.get("版本", ""))
+            self.存配置()
+            self.状态("已跳过版本 v%s" % 结果.get("版本", ""))
+
+
+    def _更新检查失败了(self, 说明, 自动=False):
+        if not _还活着(self):
+            return
+        self._更新中 = False
+        if not 自动:
+            self.状态("检查更新失败：%s" % 说明)
+        记错误("检查更新", None, 说明=str(说明), 错误码="HL-UPD-001")
+
+
+    def 环境自检窗口(self):
+        """打开环境自检结果窗口（双击状态栏徽标 / 帮助菜单入口）。"""
+        try:
+            import 环境自检
+            import 环境自检窗口
+
+            旧 = getattr(self, "_环境自检窗", None)
+            if 旧 is not None and _还活着(旧) and 旧.isVisible():
+                旧.raise_()
+                旧.activateWindow()
+                return
+            结果们 = getattr(self, "_自检结果", None)
+            上下文 = getattr(self, "_自检上下文", None)
+            if not 结果们:
+                上下文 = self._取自检上下文()
+                self._自检上下文 = 上下文
+                结果们 = 环境自检.运行自检(上下文)
+                self._自检结果 = 结果们
+                self._更新自检徽标(结果们)
+            self._环境自检窗 = 环境自检窗口.显示(self, 结果们, 上下文)
+            self._环境自检窗.setAttribute(Qt.WA_DeleteOnClose, True)
+            self._环境自检窗.show()
+            self._环境自检窗.raise_()
+        except 可恢复异常 as e:  # noqa: BLE001
+            记错误("打开环境自检窗口", e)
+            self.状态("打不开环境自检窗口：%s" % e)
+
+
+    def _取自检上下文(self):
+        """采集只能在 GUI 线程拿到的信息，交给纯逻辑自检。"""
+        try:
+            from PySide6.QtGui import QFontDatabase
+            from PySide6.QtCore import qVersion
+
+            字体可用 = bool(QFontDatabase.families())
+            qt版本 = qVersion()
+        except (AttributeError, RuntimeError, ImportError):
+            字体可用 = False
+            qt版本 = ""
+        try:
+            from PySide6.QtWidgets import QApplication
+            应用 = QApplication.instance()
+            平台插件 = 应用.platformName() if 应用 is not None else ""
+        except (AttributeError, RuntimeError, ImportError):
+            平台插件 = ""
+        return {
+            "Qt版本": qt版本,
+            "平台插件": 平台插件,
+            "字体可用": 字体可用,
+            "项目目录": getattr(self, "项目目录", ""),
+            "版本": 核.版本,
+        }
+
+
+    def _更新自检徽标(self, 结果们):
+        徽标 = getattr(self, "自检徽标", None)
+        if 徽标 is None:
+            return
+        try:
+            import 环境自检
+            总 = 环境自检.汇总(结果们)
+            徽标.setText(环境自检.徽标文本(结果们))
+            徽标.setToolTip(环境自检.徽标提示(结果们))
+            徽标.setAccessibleDescription(环境自检.格式化结果(结果们))
+            级别 = str(总.get("级别", "ok"))
+            徽标.setProperty("级别", 级别)
+            徽标.setVisible(True)
+            style = 徽标.style()
+            if style is not None:
+                style.unpolish(徽标)
+                style.polish(徽标)
+        except (AttributeError, RuntimeError):
+            pass
+
+
+    def 启动环境自检(self, 上下文=None):
+        """启动后在后台跑一次环境自检；不阻塞首屏、不弹模态框。"""
+        if getattr(self, "_自检中", False):
+            return
+        if not getattr(self, "启动自检", True):
+            徽标 = getattr(self, "自检徽标", None)
+            if 徽标 is not None:
+                徽标.setVisible(False)
+            return
+        try:
+            import 环境自检
+            from 后台任务 import 后台池
+        except (ImportError, AttributeError) as e:
+            记错误("环境自检初始化", e)
+            return
+        上 = self._取自检上下文() if 上下文 is None else dict(上下文)
+        self._自检上下文 = 上
+        self._自检中 = True
+        池 = getattr(self, "_自检池", None)
+        if 池 is None or not _还活着(池):
+            池 = 后台池(self)
+            self._自检池 = 池
+        self._自检池.跑(
+            lambda: 环境自检.运行自检(上),
+            self._环境自检好了,
+            self._环境自检失败,
+        )
+
+    def _环境自检好了(self, 结果们):
+        self._自检中 = False
+        if not _还活着(self):
+            return
+        self._自检结果 = 结果们
+        self._更新自检徽标(结果们)
+        总 = None
+        try:
+            import 环境自检
+            总 = 环境自检.汇总(结果们)
+        except (ImportError, AttributeError):
+            pass
+        if 总 and (总.get("失败") or 总.get("警告")):
+            记错误("环境自检", None,
+                  说明="通过 %d，警告 %d，失败 %d" % (
+                      总["通过"], 总["警告"], 总["失败"]),
+                  详情={"结果": 结果们})
+            self.状态("环境自检：%d 项警告，%d 项失败（双击状态栏查看）"
+                   % (总["警告"], 总["失败"]))
+
+    def _环境自检失败(self, 说明):
+        self._自检中 = False
+        if not _还活着(self):
+            return
+        记错误("环境自检", None, 说明=str(说明))
+        self.状态("环境自检没有跑完：%s（双击状态栏重试）" % 说明)
+        徽标 = getattr(self, "自检徽标", None)
+        if 徽标 is not None:
+            徽标.setText("环境自检：未完成")
+            徽标.setToolTip("环境自检失败，双击重试")
+            徽标.setVisible(True)
+
+
     def 应用设置(self, 保存=True):
         """把当前属性一次性推给所有已打开文档 + 立即重绘 + 写盘。
 

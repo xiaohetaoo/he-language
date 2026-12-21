@@ -25,6 +25,7 @@ import subprocess
 import sys
 
 import 文件清单  # noqa: E402
+import 构建信息  # noqa: E402
 
 
 _BUILD说明 = """# build/
@@ -183,10 +184,69 @@ def 跑回归():
     return 结果.returncode == 0
 
 
+def 准备构建信息(开发构建=False):
+    """生成进包的 构建信息.json；工作区不干净且非开发构建时返回 (None, 1)。"""
+    import 核
+    信息 = 构建信息.生成清单(
+        核.版本, 根目录, 文件清单.核心代码,
+        模式="开发构建" if 开发构建 else "正式构建",
+    )
+    问题 = []
+    if not 信息.get("提交"):
+        问题.append("读不到 git 提交号")
+    elif 信息.get("工作区干净") is False and not 开发构建:
+        问题.append("git 工作区有未提交改动（正式构建请先提交，或显式加 --开发构建）")
+    if 问题:
+        for 项 in 问题:
+            print("构建清单校验失败：%s" % 项)
+        return None, 1
+    路径 = os.path.join(根目录, "build", 构建信息.构建信息名)
+    try:
+        构建信息.写文件(
+            路径, __import__("json").dumps(信息, ensure_ascii=False, indent=2) + "\n")
+    except OSError as e:
+        print("写构建信息失败：%s" % e)
+        return None, 1
+    return 路径, 0
+
+
+def 写产物构建清单(产物, 单文件, 信息):
+    """打包结束后把 exe/SBOM/源码包哈希写进 MANIFEST.txt 与 构建清单.json。"""
+    目录们 = [os.path.join(根目录, "dist")]
+    输出目录 = os.path.dirname(os.path.abspath(产物))
+    if 输出目录 not in 目录们:
+        目录们.append(输出目录)
+    产物们 = [产物]
+    for 基 in 目录们:
+        if not os.path.isdir(基):
+            continue
+        for 名 in os.listdir(基):
+            低 = 名.lower()
+            if 低.endswith((".json", ".zip")) and ("sbom" in 低 or "src" in 低):
+                候选 = os.path.join(基, 名)
+                if 候选 not in 产物们 and os.path.isfile(候选):
+                    产物们.append(候选)
+    最终 = dict(信息)
+    最终["产物"] = 构建信息.归纳产物(产物们)
+    最终["打包方式"] = "单文件" if 单文件 else "文件夹"
+    try:
+        for 基 in 目录们:
+            if os.path.isdir(基):
+                构建信息.写清单(基, 最终)
+                构建信息.写文件(
+                    os.path.join(基, 构建信息.构建信息名),
+                    __import__("json").dumps(最终, ensure_ascii=False, indent=2) + "\n")
+    except OSError as e:
+        print("写构建清单失败（发布前必须补写）：%s" % e)
+        return False
+    return True
+
+
 def 主():
     参数 = sys.argv[1:]
     单文件 = "--单文件" in 参数 and "--目录" not in 参数
     控制台 = "--控制台" in 参数
+    开发构建 = "--开发构建" in 参数
 
     if not 确保图标():
         return 1
@@ -196,6 +256,10 @@ def 主():
     if "--跳过测试" not in 参数 and not 跑回归():
         print("\n回归测试没过，已停止打包。")
         return 1
+
+    构建路径, 码 = 准备构建信息(开发构建)
+    if 码 != 0:
+        return 码
 
     # 先清掉还在跑的旧 exe：它锁着 dist 里的文件，覆盖会失败。
     清理残留进程()
@@ -257,6 +321,7 @@ def 主():
             print("缺少资源：%s" % 源)
             return 1
         命令 += ["--add-data", "%s;%s" % (源, 目标)]
+    命令 += ["--add-data", "%s;." % 构建路径]
 
     命令.append(入口)
 
@@ -286,7 +351,14 @@ def 主():
 
     大小 = os.path.getsize(产物) / 1024.0 / 1024.0
     print("\n打包完成：%s（%.1f MB）" % (产物, 大小))
-    return 校验产物(产物, 根目录)
+    码 = 校验产物(产物, 根目录)
+    if 码 == 0:
+        import json as _json
+        with open(构建路径, encoding="utf-8") as _f:
+            _信息 = _json.load(_f)
+        if not 写产物构建清单(产物, 单文件, _信息):
+            return 1
+    return 码
 
 
 def 校验产物(产物, 根目录):

@@ -22,6 +22,7 @@ GitHub 的 Release 与附件接口需要 Personal Access Token
 
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -33,6 +34,7 @@ import zipfile
 sys.path.insert(0, 根目录)
 
 import 核  # noqa: E402
+import 构建信息  # noqa: E402
 
 仓库 = "xiaohetaoo/he-language"
 接口 = "https://api.github.com"
@@ -340,6 +342,79 @@ def 从凭据管理器取令牌():
     return None
 
 
+def _读发布构建清单():
+    """按 dist 根目录 → 文件夹产物目录顺序找 构建清单.json。"""
+    for 目录 in (os.path.join(根目录, "dist"),
+                 os.path.join(根目录, "dist", "核工坊Qt")):
+        清单 = 构建信息.读清单(目录)
+        if 清单:
+            return 清单
+    return {}
+
+
+def _标签提交(标签):
+    """解析标签指向的提交；标签不存在或 git 失败返回空串。"""
+    try:
+        r = subprocess.run(
+            ["git", "rev-list", "-n", "1", 标签], cwd=根目录,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def 校验发布清单(版本号, 标签, exe):
+    """发布前核对构建清单：版本、exe 哈希、标签提交必须一致。"""
+    清单 = _读发布构建清单()
+    问题 = 构建信息.校验清单(
+        清单, 版本号, {os.path.basename(exe): 构建信息.算文件哈希(exe)})
+    if 清单:
+        标签点 = _标签提交(标签)
+        if not 标签点:
+            问题.append("解析不到标签 %s 指向的提交" % 标签)
+        elif not 构建信息.提交一致(清单, 标签点):
+            问题.append("构建清单提交 %s 与标签 %s（%s）不一致"
+                     % (清单.get("提交"), 标签, 标签点[:7]))
+    return 问题
+
+
+def 写校验和文件(目录, 文件们):
+    """生成 SHA256SUMS.txt（`<sha256>  <文件名>`），返回路径。"""
+    行们 = []
+    见过 = set()
+    for 路径 in 文件们:
+        if not os.path.isfile(路径):
+            continue
+        名 = os.path.basename(路径)
+        if 名 in 见过:
+            continue
+        见过.add(名)
+        行们.append("%s  %s" % (构建信息.算文件哈希(路径), 名))
+    路径 = os.path.join(目录, "SHA256SUMS.txt")
+    构建信息.写文件(路径, "\n".join(sorted(行们)) + "\n")
+    return 路径
+
+
+def 刷新发布清单(版本号, 产物们):
+    """把 SBOM/源码包等发布产物的哈希补进 dist 构建清单，并刷新 MANIFEST.txt。
+
+    清单自身与 MANIFEST.txt 不登记进「产物」：它们随后还会被重写，
+    登记哈希会立刻过期；SHA256SUMS.txt 由调用方最后统一计算。
+    """
+    目录 = os.path.join(根目录, "dist")
+    清单 = 构建信息.读清单(目录)
+    if not 清单:
+        return
+    排除 = {构建信息.清单名, 构建信息.文本清单名, "SHA256SUMS.txt"}
+    产物 = 构建信息.归纳产物(
+        [p for p in 产物们 if os.path.basename(p) not in 排除])
+    if 产物:
+        清单["产物"] = 产物
+    构建信息.写清单(目录, 清单)
+
+
 def 主():
     参数 = sys.argv[1:]
     令牌 = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -396,6 +471,14 @@ def 主():
         else:
             print("找不到 %s —— 先执行 python 测试/打包Qt.py --单文件 生成 exe。" % exe)
         return 1
+    清单问题 = 校验发布清单(版本号, 标签, exe)
+    if 清单问题:
+        print("发布前构建清单校验未通过：")
+        for 项 in 清单问题:
+            print("  × %s" % 项)
+        print("请重新执行 python 测试/打包Qt.py --单文件（先提交并打标签）。")
+        return 1
+
     # 附件名必须是纯 ASCII：GitHub 会把非 ASCII 文件名解析成 default.exe
     # （以前上传「核工坊.exe」就出现过这个情况）。命名沿用既有约定。
     发布名 = "HeLanguage-%s-win64.exe" % 版本号
@@ -405,6 +488,23 @@ def 主():
         print("正在打源码包...")
         打源码包(zip路径)
         附件清单.append((zip路径, os.path.basename(zip路径)))
+    # SBOM 与构建清单也作为发布附件，便于离线核验
+    for 名 in sorted(os.listdir(os.path.join(根目录, "dist"))):
+        if "sbom" in 名.lower() and 名.lower().endswith(".json"):
+            候选 = os.path.join(根目录, "dist", 名)
+            if all(os.path.abspath(候选) != os.path.abspath(p)
+                   for p, _ in 附件清单):
+                发布名 = "HeLanguage-%s-sbom.json" % 版本号
+                附件清单.append((候选, 发布名))
+            break
+    for 名 in ("构建清单.json", "MANIFEST.txt"):
+        候选 = os.path.join(根目录, "dist", 名)
+        if os.path.isfile(候选):
+            附件清单.append((候选, 名))
+    刷新发布清单(版本号, [p for p, _ in 附件清单])
+    校验和路径 = 写校验和文件(os.path.join(根目录, "dist"),
+                           [p for p, _ in 附件清单])
+    附件清单.append((校验和路径, "SHA256SUMS.txt"))
 
     print("仓库：%s" % 仓库)
     print("标签：%s" % 标签)

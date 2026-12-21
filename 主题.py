@@ -519,7 +519,8 @@ QPlainTextEdit#editor { placeholder-text-color: transparent; }
  */
 QPlainTextEdit#console, QTextEdit#console,
 QPlainTextEdit#版本历史, QTextEdit#版本历史,
-QPlainTextEdit#更新历史, QTextEdit#更新历史 {
+QPlainTextEdit#更新历史, QTextEdit#更新历史,
+QPlainTextEdit#环境自检, QTextEdit#环境自检 {
     background: __控制台底__; color: __控制台字__;
     selection-background-color: __选区__;
     font-size: 13px;
@@ -529,7 +530,8 @@ QPlainTextEdit#console, QTextEdit#console {
     font-family: "__等宽字体__";
 }
 QPlainTextEdit#版本历史, QTextEdit#版本历史,
-QPlainTextEdit#更新历史, QTextEdit#更新历史 {
+QPlainTextEdit#更新历史, QTextEdit#更新历史,
+QPlainTextEdit#环境自检, QTextEdit#环境自检 {
     /* 这里不写 word-wrap：QSS 没有这个属性，写了 Qt 会打印
        「Unknown property word-wrap」并且完全不生效。
        换行由控件自己控制（QPlainTextEdit.setLineWrapMode）。 */
@@ -629,6 +631,15 @@ QPlainTextEdit#refTable QScrollBar:horizontal { background: __面板__; }
     color: __次要文本__; font-size: 11px; background: transparent;
     padding-left: 10px; padding-right: 10px;
 }
+/* 状态栏环境自检徽标：独立于右侧行列信息，双击打开自检详情窗口。 */
+#环境自检徽标 {
+    color: __次要文本__; font-size: 11px; background: transparent;
+    padding: 0 6px; border-radius: 4px;
+}
+#环境自检徽标:hover { background: __悬停__; }
+#环境自检徽标[级别="ok"] { color: __成功__; }
+#环境自检徽标[级别="warn"] { color: __警告__; }
+#环境自检徽标[级别="fail"] { color: __错误__; }
 
 /* 菜单 */
 QMenu {

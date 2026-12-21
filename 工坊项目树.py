@@ -352,7 +352,7 @@ class 项目树助手:
                     return
                 收集.sort(key=lambda x: (not x[2], x[0].lower()))
                 状态["总数"] = len(收集)
-                状态["结果"] = 收集[:self.显示条目上限]
+                状态["结果"], _截了 = 界面核心.前N项(收集, self.显示条目上限)
             except (OSError, ValueError) as e:
                 状态["错误"] = getattr(e, "strerror", None) or str(e)
             except 可恢复异常 as e:  # noqa: BLE001 - 后台线程异常要落到状态里

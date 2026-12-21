@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """性能与资源基线：热路径耗时门槛 + 50 轮编辑器生命周期无泄漏压测。"""
 
+import datetime
 import gc
+import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -57,6 +60,211 @@ def 量(函数):
     结果 = 函数()
     间隔 = time.perf_counter() - t0
     return 间隔, 结果
+
+
+def 读快照(路径):
+    """读取性能快照 JSON；损坏或结构不对返回 None。"""
+    try:
+        with open(路径, encoding="utf-8") as f:
+            数据 = json.load(f)
+    except (OSError, ValueError) as e:
+        print("读不了快照 %s：%s" % (路径, e))
+        return None
+    if not isinstance(数据, dict) or 数据.get("schema") != 1:
+        print("快照结构不对（缺少 schema=1）：%s" % 路径)
+        return None
+    return 数据
+
+
+def 源码指纹():
+    """按 文件清单.核心代码 计算当前源码整体指纹；缺失文件也会进入指纹。"""
+    try:
+        import 文件清单
+        文件们 = sorted(文件清单.核心代码)
+    except (ImportError, AttributeError):
+        return ""
+    摘要 = hashlib.sha256()
+    for 名 in 文件们:
+        路径 = os.path.join(根目录, 名)
+        摘要.update(名.encode("utf-8"))
+        try:
+            with open(路径, "rb") as f:
+                摘要.update(f.read())
+        except OSError:
+            摘要.update(b"<missing>")
+    return 摘要.hexdigest()
+
+
+def 环境信息():
+    """采集快照可比对的运行环境信息。"""
+    try:
+        import PySide6
+        pyside = getattr(PySide6, "__version__", "")
+    except ImportError:
+        pyside = ""
+    return {
+        "系统": platform.system(),
+        "系统版本": platform.release(),
+        "CPU线程": os.cpu_count() or 0,
+        "Python": platform.python_version(),
+        "PySide6": str(pyside),
+        "架构": platform.machine(),
+    }
+
+
+def 当前内存MB():
+    """当前进程 RSS 内存（MB）；平台不支持或失败返回 0.0。"""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            from ctypes import wintypes
+
+            class _计数器(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            计 = _计数器()
+            计.cb = ctypes.sizeof(计)
+            内核 = ctypes.WinDLL("kernel32", use_last_error=True)
+            进程 = ctypes.WinDLL("psapi", use_last_error=True)
+            内核.GetCurrentProcess.restype = wintypes.HANDLE
+            进程.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(_计数器), wintypes.DWORD]
+            进程.GetProcessMemoryInfo.restype = wintypes.BOOL
+            句柄 = 内核.GetCurrentProcess()
+            if 进程.GetProcessMemoryInfo(句柄, ctypes.byref(计), 计.cb):
+                return round(计.WorkingSetSize / 1024.0 / 1024.0, 2)
+            return 0.0
+        with open("/proc/self/statm", encoding="utf-8") as f:
+            页 = int(f.read().split()[1])
+        return round(页 * os.sysconf("SC_PAGE_SIZE") / 1024.0 / 1024.0, 2)
+    except Exception:  # noqa: BLE001 - 内存采集失败不能影响性能测试
+        return 0.0
+
+
+def 构造快照(耗时, 压测=None):
+    """构造 schema=1 的性能快照；耗时保留 4 位小数。"""
+    压测 = 压测 or {}
+    return {
+        "schema": 1,
+        "时间": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "环境": 环境信息(),
+        "源码指纹": 源码指纹(),
+        "耗时": {k: round(float(v), 4) for k, v in 耗时.items()},
+        "压测": dict(压测),
+        "内存MB": 当前内存MB(),
+    }
+
+
+def 保存快照(路径, 快照):
+    """原子写快照 JSON（临时文件 + os.replace），自动创建父目录。"""
+    目录 = os.path.dirname(os.path.abspath(路径))
+    os.makedirs(目录, exist_ok=True)
+    临时 = 路径 + ".tmp"
+    with open(临时, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(快照, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(临时, 路径)
+    return 路径
+
+
+def 对比快照(旧, 新):
+    """比较两次快照：源码指纹/环境差异 + 耗时与压测数值变化。"""
+    旧耗时 = 旧.get("耗时") if isinstance(旧.get("耗时"), dict) else {}
+    新耗时 = 新.get("耗时") if isinstance(新.get("耗时"), dict) else {}
+    耗时变化 = {}
+    for 键 in sorted(set(旧耗时) | set(新耗时)):
+        try:
+            前 = float(旧耗时.get(键, 0.0))
+            后 = float(新耗时.get(键, 0.0))
+        except (TypeError, ValueError):
+            continue
+        差 = round(后 - 前, 4)
+        百分比 = round((后 - 前) / 前 * 100.0, 1) if 前 > 0 else None
+        耗时变化[键] = {"旧": 前, "新": 后, "差": 差, "变化百分比": 百分比}
+    旧环境 = 旧.get("环境") if isinstance(旧.get("环境"), dict) else {}
+    新环境 = 新.get("环境") if isinstance(新.get("环境"), dict) else {}
+    环境变化 = {
+        键: [旧环境.get(键), 新环境.get(键)]
+        for 键 in sorted(set(旧环境) | set(新环境))
+        if 旧环境.get(键) != 新环境.get(键)
+    }
+    旧压测 = 旧.get("压测") if isinstance(旧.get("压测"), dict) else {}
+    新压测 = 新.get("压测") if isinstance(新.get("压测"), dict) else {}
+    压测变化 = {
+        键: [旧压测.get(键), 新压测.get(键)]
+        for 键 in sorted(set(旧压测) | set(新压测))
+        if 旧压测.get(键) != 新压测.get(键)
+    }
+    旧指纹, 新指纹 = str(旧.get("源码指纹", "")), str(新.get("源码指纹", ""))
+    return {
+        "源码指纹相同": bool(旧指纹) and 旧指纹 == 新指纹,
+        "源码指纹旧": 旧指纹,
+        "源码指纹新": 新指纹,
+        "环境变化": 环境变化,
+        "耗时变化": 耗时变化,
+        "压测变化": 压测变化,
+    }
+
+
+def 打印对比(结果):
+    if 结果["源码指纹相同"]:
+        print("源码指纹：一致（%s）" % 结果["源码指纹新"][:12])
+    else:
+        print("源码指纹：不同（旧 %s / 新 %s）—— 结果可能包含代码差异"
+              % (结果["源码指纹旧"][:12] or "无", 结果["源码指纹新"][:12] or "无"))
+    if 结果["环境变化"]:
+        print("环境变化：")
+        for 键, 值 in 结果["环境变化"].items():
+            print("  %s：%s -> %s" % (键, 值[0], 值[1]))
+    else:
+        print("环境：一致")
+    print("耗时变化：")
+    耗时表 = 结果["耗时变化"]
+    if not 耗时表:
+        print("  （无耗时数据）")
+    for 键, 项 in 耗时表.items():
+        百分 = ("%+0.1f%%" % 项["变化百分比"]) if 项["变化百分比"] is not None else "—"
+        print("  %-18s %8.4fs -> %8.4fs  %+8.4fs  %s"
+              % (键, 项["旧"], 项["新"], 项["差"], 百分))
+    if 结果["压测变化"]:
+        print("压测变化：")
+        for 键, 值 in 结果["压测变化"].items():
+            print("  %s：%s -> %s" % (键, 值[0], 值[1]))
+
+
+# ---- 快照模式：--对比 只读两份已存快照，不跑性能测试 ----
+参数字 = sys.argv[1:]
+if "--对比" in 参数字:
+    _位 = 参数字.index("--对比")
+    _路们 = [x for x in 参数字[_位 + 1:_位 + 3] if not x.startswith("-")]
+    if len(_路们) < 2:
+        print("用法：py -3 测试/查性能资源.py --对比 旧快照.json 新快照.json")
+        sys.exit(2)
+    旧快照, 新快照 = 读快照(_路们[0]), 读快照(_路们[1])
+    if 旧快照 is None or 新快照 is None:
+        sys.exit(2)
+    打印对比(对比快照(旧快照, 新快照))
+    sys.exit(0)
+
+快照路径 = ""
+if "--快照" in 参数字:
+    _位 = 参数字.index("--快照")
+    快照路径 = os.path.join(根目录, "docs", "性能快照.json")
+    if _位 + 1 < len(参数字) and not 参数字[_位 + 1].startswith("-"):
+        快照路径 = 参数字[_位 + 1]
 
 
 def 写基线(实测):
@@ -135,6 +343,7 @@ if "--更新基线" in sys.argv:
 
 print("== 二、50 轮新建/置文本/强制关闭编辑器：无对象/定时器残留 ==")
 临时数据 = 临时目录(prefix="核性能数据_")
+压测数据 = {}
 窗 = None
 try:
     窗 = 核工坊Qt.主窗()
@@ -174,12 +383,26 @@ try:
     检(末编 == 基编, "50 轮后编辑器子对象回到基线", (基编, 末编))
     检(末定时 == 基定时, "50 轮后 QTimer 数回到基线", (基定时, 末定时))
     检(not 存活, "关闭的 50 个编辑器对象均被回收", 存活[:10])
+    压测数据 = {"50轮秒": round(压测秒, 4),
+             "文档变化": [基文档, 末文档],
+             "编辑器变化": [基编, 末编],
+             "定时器变化": [基定时, 末定时],
+             "存活对象": len(存活)}
 finally:
     if 窗 is not None:
         窗._收尾退出(真退出=True)
         窗.close()
         应用.processEvents()
     清理目录(临时数据)
+
+if 快照路径:
+    try:
+        快照 = 构造快照(耗时, 压测数据)
+        保存快照(快照路径, 快照)
+        print("== 三、性能快照已写入：%s（源码指纹 %s）=="
+              % (快照路径, 快照["源码指纹"][:12]))
+    except OSError as e:
+        检(False, "写入性能快照失败", e)
 
 清理目录(配置临时)
 raise SystemExit(验.结束())

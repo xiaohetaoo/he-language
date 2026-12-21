@@ -120,6 +120,9 @@ class 主窗(QMainWindow):
         super().__init__()
         self._初始化基础状态(延迟项目树)
         self._初始化外观()
+        # 自动更新检查：仅在用户开启时启动 6 小时轮询；默认关闭，不静默替换文件。
+        # 真正的定时器在 启动() 里等窗口显示后再挂，这里只登记状态。
+        self._更新轮询 = None
         self._初始化启动流程()
 
     def _初始化基础状态(self, 延迟项目树):
@@ -142,6 +145,16 @@ class 主窗(QMainWindow):
         self.自动高亮 = self.配置.get("自动高亮", True) is not False
         self.自动补全 = self.配置.get("自动补全", True) is not False
         self.运行前清空 = self.配置.get("运行前清空", True) is not False
+        self.启动自检 = self.配置.get("启动自检", True) is not False
+        self.自动检查更新 = self.配置.get("自动检查更新", False) is True
+        self._自检结果 = None
+        self._自检上下文 = None
+        self._自检池 = None
+        self._自检中 = False
+        self._更新池 = None
+        self._更新首次 = None
+        self._更新中 = False
+        self._最新更新 = None
         self.最近 = [x for x in self.配置.get("最近", [])
                      if isinstance(x, str)] if isinstance(
             self.配置.get("最近", []), list) else []
@@ -1153,6 +1166,20 @@ _挂载方法(主窗, 窗口助手, [
     "设自动高亮",
     "设自动补全",
     "设运行前清空",
+    "设启动自检",
+    "设自动检查更新",
+    "_启动更新轮询",
+    "_停止更新轮询",
+    "环境自检窗口",
+    "_取自检上下文",
+    "_更新自检徽标",
+    "启动环境自检",
+    "_环境自检好了",
+    "_环境自检失败",
+    "检查更新",
+    "手动检查更新",
+    "_更新检查好了",
+    "_更新检查失败了",
     "应用设置",
     "打开未定义清单",
     "打开说明文档",
@@ -1335,50 +1362,50 @@ def _打印启动提示(文本):
         pass
 
 
-def 启动(参数=None):
-    # **打包版**：先只读缓存挂载（毫秒级、无子进程）；无缓存时等窗口
-    # 显示后再后台探测，不能把首屏卡在 QApplication 创建之前。
-    外部包 = _装外部site包(仅缓存=True)
-    if 外部包:
-        # 控制台里说一句（--console 打包时能看到；windowed 版看不到，无妨）
-        _打印启动提示("已挂载本机 Python 库：%s" % "；".join(外部包))
-
-    应用 = QApplication.instance() or QApplication(sys.argv)
-    应用.setApplicationName("核工坊")
-    装中文翻译(应用)
-    # 双击 .xht 文件时，系统会把路径作为参数传进来，直接打开它。
-    # **所有**文件参数都要开：以前开完第一个就 break，
-    # 选中三个文件「打开方式 → 核工坊」只出来一个，另两个悄悄没了。
-    # 目录参数当作项目目录（和拖放同一个口径）。
-    参数 = list(参数 if 参数 is not None else sys.argv[1:])
-    # 没有文件/目录参数时，先把空窗显示出来，项目树扫描排到事件循环里；
-    # 有参数时必须同步装树，后面的 打开()/装载项目树() 才能立刻找到根。
-    窗 = 主窗(延迟项目树=not bool(参数))
-    if getattr(sys, "frozen", False) and not 外部包:
-        _启动外部库后台探测(窗)
+def _打开启动参数(窗, 参数):
+    """按启动参数依次打开目录/文件；返回是否成功打开过文件。"""
     开过 = False
     for 项 in 参数:
         try:
             if os.path.isdir(项):
                 窗.装载项目树(os.path.abspath(项))
-            elif os.path.isfile(项):
-                # 打开失败（二进制、被独占、编码读不出）时不关初始空白页：
-                # 以前无论成败都把 开过 置 True，最后一个文件打不开时空白页
-                # 也被收掉，只剩欢迎页 + 状态栏一句“打不开”，用户还得新建。
-                if 窗.打开(项) is not None:
-                    开过 = True
+            elif os.path.isfile(项) and 窗.打开(项) is not None:
+                开过 = True
         except OSError:
             continue
-    if 开过:
-        # 打开过文件 → 收掉开局那页空白「未命名」
+    return 开过
+
+
+def _安排启动后任务(窗, 跳过自检):
+    if not 跳过自检:
+        QTimer.singleShot(0, 窗.启动环境自检)
+    if getattr(窗, "自动检查更新", False):
+        窗._启动更新轮询()
+
+
+def 启动(参数=None):
+    # 打包版先只读缓存挂载；无缓存时等窗口显示后再后台探测。
+    外部包 = _装外部site包(仅缓存=True)
+    if 外部包:
+        _打印启动提示("已挂载本机 Python 库：%s" % "；".join(外部包))
+    应用 = QApplication.instance() or QApplication(sys.argv)
+    应用.setApplicationName("核工坊")
+    装中文翻译(应用)
+    参数 = list(参数 if 参数 is not None else sys.argv[1:])
+    跳过自检 = "--跳过自检" in 参数
+    参数 = [项 for 项 in 参数 if 项 != "--跳过自检"]
+    # 无参数时延迟装树；有参数时同步装树，后续打开才能找到根。
+    窗 = 主窗(延迟项目树=not bool(参数))
+    if getattr(sys, "frozen", False) and not 外部包:
+        _启动外部库后台探测(窗)
+    if _打开启动参数(窗, 参数):
         窗._关掉初始空白()
         窗.刷新标签()
-    # 上次退出时是最大化：还原成最大化（尺寸/位置已经按「还原后」存好，
-    # 这里只需补一个窗口状态，不用把窗口先摆到普通大小再放大）。
     if 窗.配置.get("窗口最大化") is True:
         窗.showMaximized()
     else:
         窗.show()
+    _安排启动后任务(窗, 跳过自检)
     return 应用.exec()
 
 

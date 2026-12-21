@@ -307,3 +307,70 @@ def 收集项目文件(根, 取消=None):
                 continue
             结果.append((os.path.relpath(全, 根), 全))
     return 按拼音排(结果)
+
+
+def 移动列表项(序列, 从, 到):
+    """把列表中的一项从索引 `从` 移到 `到`；越界或原地不动时返回等长副本。"""
+    新 = list(序列)
+    if (isinstance(从, int) and isinstance(到, int)
+            and 0 <= 从 < len(新) and 0 <= 到 < len(新) and 从 != 到):
+        项 = 新.pop(从)
+        新.insert(到, 项)
+    return 新
+
+
+def 合并最近(最近, 路径, 上限=12):
+    """把路径加到最近列表最前，去重（忽略大小写/分隔符差异）并按上限截断。"""
+    规范 = os.path.abspath(路径)
+    键 = os.path.normcase(规范)
+    项们 = [p for p in (最近 or [])
+           if isinstance(p, str) and os.path.normcase(p) != 键]
+    上限数 = max(0, int(上限))
+    return ([规范] + 项们)[:上限数]
+
+
+def 选窗口位置(位置文本, 屏幕们):
+    """解析 "x,y" 并在若干屏幕矩形 (x, y, 宽, 高) 中选一个可用位置。
+
+    与旧逻辑一致：窗口左上角右移 50、下移 30 后必须落在某块屏幕内，
+    否则返回 None（交给系统默认摆放）。
+    """
+    if not isinstance(位置文本, str) or "," not in 位置文本:
+        return None
+    try:
+        x, y = (int(v) for v in 位置文本.split(",", 1))
+    except (ValueError, TypeError):
+        return None
+    for 矩形 in (屏幕们 or []):
+        try:
+            rx, ry, rw, rh = (int(v) for v in 矩形)
+        except (TypeError, ValueError):
+            continue
+        if rx <= x + 50 <= rx + rw and ry <= y + 30 <= ry + rh:
+            return (x, y)
+    return None
+
+
+def 前N项(序列, 上限):
+    """返回 (前 上限 项列表, 是否发生截断)。"""
+    全部 = list(序列)
+    限 = max(0, int(上限))
+    return 全部[:限], len(全部) > 限
+
+
+def 版本行映射(改动们, 说明函数, 目录):
+    """把 git 改动元组映射成树行数据（说明/路径/完整提示）。"""
+    行们 = []
+    for 项 in (改动们 or []):
+        try:
+            码位, 路径 = 项[0], 项[1]
+        except (TypeError, IndexError):
+            continue
+        try:
+            说明 = str(说明函数(码位)[0])
+        except (TypeError, ValueError, IndexError):
+            说明 = str(码位)
+        路径文 = str(路径)
+        提示 = os.path.join(目录, 路径文) if 目录 else 路径文
+        行们.append({"说明": 说明, "路径": 路径文, "提示": 提示})
+    return 行们

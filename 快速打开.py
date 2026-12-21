@@ -259,7 +259,7 @@ class 快速打开(QDialog):
         上限 = 200
         总命中 = len(self.全部文件)
         if not 词:
-            self.候选 = self.全部文件[:上限]
+            self.候选, _截 = 界面核心.前N项(self.全部文件, 上限)
         else:
             # 真·子序列模糊匹配：文件名里命中排前面，路径里命中排后面。
             命中 = []
@@ -276,7 +276,8 @@ class 快速打开(QDialog):
                     命中.append((-分, 1, 相对, 全))
             命中.sort()
             总命中 = len(命中)
-            self.候选 = [(r, p) for _, _, r, p in 命中[:上限]]
+            self.候选, _截 = 界面核心.前N项(
+                [(r, p) for _, _, r, p in 命中], 上限)
         for 相对, _全 in self.候选:
             QListWidgetItem(相对, self.列表)
         if self.列表.count():

@@ -9,6 +9,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QTabBar
 
 import 错误记录
+import 界面核心
 from 工坊Qt部件 import 可打开后缀
 from 工坊公共 import 还活着 as _还活着
 from 编辑器 import 编辑器
@@ -589,8 +590,7 @@ class 文档助手:
             return
         if 从 == 到:
             return
-        编 = self.文档集.pop(从)
-        self.文档集.insert(到, 编)
+        self.文档集[:] = 界面核心.移动列表项(self.文档集, 从, 到)
         # 拖完标签的选中项应该还是同一个文档；若中间某一步 currentChanged
         # 把 当前 换成了错的对象，这里按标签栏当前索引纠回来。
         当前 = getattr(self, "当前", None)

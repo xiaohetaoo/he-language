@@ -8,6 +8,7 @@ import sys
 from 未定义清单 import 未定义文件名, 取报告, 默认报告路径
 from 核文件 import 读失败说明, 读源码, 写源码文件
 from 核诊断 import 显示语法错误, 显示运行错误
+import 诊断代码
 from 核绑定 import 语法错误, 转译
 from 核命令行 import 准备输出, 准备输入
 from 异常边界 import 可恢复异常
@@ -91,6 +92,9 @@ def _显示核语法错误(源码, e, 文件名, 流):
             已占 = _列宽(原文[:max(0, 列 - 1)])
             流.write(" " * (前缀宽 + 已占) + "^\n")
     流.write("  原因：%s\n" % (e.消息 or "").strip())
+    行号诊断 = 诊断代码.从语法异常(e, 文件名).get("代码", "")
+    if 行号诊断:
+        流.write("  错误码：%s\n" % 行号诊断)
     流.flush()
 
 
@@ -325,7 +329,50 @@ def 运行文件(路径, 参数=None, 报告路径=None):
         报告.保存()
 
 
-def 检查文件(路径):
+def 检查诊断(路径):
+    """执行语法检查并返回 (退出码, 结构化诊断列表)，供 `--json` 与编辑器复用。"""
+    问题 = 路径问题(路径)
+    if 问题:
+        return 2, [诊断代码.组装诊断(
+            诊断代码.代码_路径, 问题, "错误", 路径, 来源="检查")]
+    try:
+        源码 = 读源码(路径)
+    except UnicodeDecodeError as e:
+        return 2, [诊断代码.组装诊断(
+            诊断代码.代码_编码, 读失败说明(e, 路径), "错误", 路径, 来源="检查")]
+    except OSError as e:
+        return 2, [诊断代码.组装诊断(
+            诊断代码.代码_IO, 读失败说明(e, 路径), "错误", 路径, 来源="检查")]
+    if _像二进制(源码):
+        return 2, [诊断代码.组装诊断(
+            诊断代码.代码_二进制, "不是文本文件（含 NUL 字节）：%s" % 路径,
+            "错误", 路径, 来源="检查")]
+    报告 = 取报告(默认报告路径(路径))
+    try:
+        try:
+            译 = 转译(源码, 路径, 报告)
+        except 语法错误 as e:
+            return 1, [诊断代码.组装诊断(
+                诊断代码.代码_转译, e.消息 or str(e), "错误", 路径,
+                getattr(e, "行", 0) or 0, 0, 来源="检查")]
+        try:
+            compile(译, 路径, "exec")
+        except SyntaxError as e:
+            from 核诊断 import 语法诊断
+            return 1, [语法诊断(源码, 译, e, 路径)]
+        except ValueError as e:
+            return 1, [诊断代码.组装诊断(
+                诊断代码.代码_编译, e, "错误", 路径, 来源="检查")]
+    finally:
+        报告.保存()
+    return 0, []
+
+
+def 检查文件(路径, 结构化=False):
+    if 结构化:
+        码, 诊断们 = 检查诊断(路径)
+        sys.stdout.write(诊断代码.序列化(诊断们))
+        return 码
     问题 = 路径问题(路径)
     if 问题:
         print(问题, file=sys.stderr)

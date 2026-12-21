@@ -44,6 +44,8 @@ class 设置对话框(QDialog):
             "自动高亮": 主窗.自动高亮,
             "自动补全": 主窗.自动补全,
             "运行前清空": 主窗.运行前清空,
+            "启动自检": bool(getattr(主窗, "启动自检", True)),
+            "自动检查更新": bool(getattr(主窗, "自动检查更新", False)),
             # 项目目录也要记：_选目录 会立刻换项目树，
             # 不还原的话按「取消」等于没取消。
             "项目目录": 主窗.项目目录,
@@ -335,6 +337,25 @@ class 设置对话框(QDialog):
         行.addWidget(改)
         布局.addLayout(行)
 
+        布局.addWidget(self._分组("启动"))
+        self.勾启动自检 = QCheckBox("启动时在后台运行环境自检")
+        self.勾启动自检.setChecked(bool(getattr(self.主窗, "启动自检", True)))
+        self.勾启动自检.setAccessibleName("启动时在后台运行环境自检")
+        self.勾启动自检.setToolTip(
+            "启动后检查 Python、Qt 平台、编码、目录权限、字体与 git；"
+            "结果见状态栏徽标，不弹窗、不阻塞界面")
+        self.勾启动自检.stateChanged.connect(self._换启动自检)
+        布局.addWidget(self.勾启动自检)
+
+        self.勾自动更新 = QCheckBox("每 6 小时在后台检查更新（只提醒，不自动安装）")
+        self.勾自动更新.setChecked(bool(getattr(self.主窗, "自动检查更新", False)))
+        self.勾自动更新.setAccessibleName("每 6 小时在后台检查更新")
+        self.勾自动更新.setToolTip(
+            "开启后启动时与每 6 小时检查一次 GitHub 最新发布；"
+            "只提示新版本，不会自动下载或替换正在运行的程序")
+        self.勾自动更新.stateChanged.connect(self._换自动检查更新)
+        布局.addWidget(self.勾自动更新)
+
         布局.addWidget(self._分组("解释器"))
         布局.addWidget(
             QLabel(
@@ -444,7 +465,7 @@ class 设置对话框(QDialog):
             {
                 "外观": "主题与界面元素。改动立即预览。",
                 "编辑器": "缩进与编辑行为。",
-                "运行": "项目位置与运行环境。",
+                "运行": "项目位置、启动自检与运行环境。",
                 "关于": "",
             }.get(名, "")
         )
@@ -533,6 +554,12 @@ class 设置对话框(QDialog):
     def _换清空(self, _状态):
         self.主窗.设运行前清空(self.勾清空.isChecked())
 
+    def _换启动自检(self, _状态):
+        self.主窗.设启动自检(self.勾启动自检.isChecked())
+
+    def _换自动检查更新(self, _状态):
+        self.主窗.设自动检查更新(self.勾自动更新.isChecked())
+
     def _选目录(self):
         from PySide6.QtWidgets import QFileDialog
 
@@ -599,6 +626,8 @@ class 设置对话框(QDialog):
             "自动高亮": bool(主窗.自动高亮),
             "自动补全": bool(主窗.自动补全),
             "运行前清空": bool(主窗.运行前清空),
+            "启动自检": bool(getattr(主窗, "启动自检", True)),
+            "自动检查更新": bool(getattr(主窗, "自动检查更新", False)),
             "项目目录": 主窗.项目目录,
             "持久项目目录": getattr(主窗, "_持久项目目录", 主窗.项目目录),
         }
@@ -645,6 +674,18 @@ class 设置对话框(QDialog):
         主窗.设自动高亮(self.原始["自动高亮"])
         主窗.设自动补全(self.原始["自动补全"])
         主窗.设运行前清空(self.原始["运行前清空"])
+        主窗.设启动自检(self.原始.get("启动自检", True))
+        勾 = getattr(self, "勾启动自检", None)
+        if 勾 is not None:
+            勾.blockSignals(True)
+            勾.setChecked(bool(self.原始.get("启动自检", True)))
+            勾.blockSignals(False)
+        主窗.设自动检查更新(self.原始.get("自动检查更新", False))
+        升级勾 = getattr(self, "勾自动更新", None)
+        if 升级勾 is not None:
+            升级勾.blockSignals(True)
+            升级勾.setChecked(bool(self.原始.get("自动检查更新", False)))
+            升级勾.blockSignals(False)
         # 项目目录也要还原：_选目录 已经换了树，
         # 不还原的话按「取消」等于把项目目录也改了。
         原目录 = self.原始["项目目录"]

@@ -12,9 +12,26 @@ from PySide6.QtWidgets import (
 import 主题
 import 配置
 import 大纲
+import 界面核心
+import 快捷键表
 from 工坊Qt部件 import (
     _按拼音排, 图标路径, 画图标, 缩放品牌图, 省略标签, 顶行, 左竖条,
 )
+
+
+class _自检徽标标签(QLabel):
+    """状态栏环境自检徽标：双击打开详情。"""
+
+    def __init__(self, 回调):
+        super().__init__("")
+        self._回调 = 回调
+
+    def mouseDoubleClickEvent(self, 事件):
+        if 事件.button() == Qt.LeftButton:
+            self._回调()
+            事件.accept()
+            return
+        super().mouseDoubleClickEvent(事件)
 
 
 class 界面助手:
@@ -54,18 +71,18 @@ class 界面助手:
         return min(宽, 屏.width()), min(高, 屏.height())
 
     def _还原窗口位置(self, 位置, 应用):
-        if not isinstance(位置, str) or "," not in 位置:
-            return
-        try:
-            x, y = (int(v) for v in 位置.split(","))
-        except (ValueError, IndexError):
-            return
         if 应用 is None:
             return
-        for 屏 in 应用.screens():
-            if 屏.availableGeometry().contains(x + 50, y + 30):
-                self.move(x, y)
-                return
+        屏幕们 = []
+        try:
+            for 屏 in 应用.screens():
+                矩 = 屏.availableGeometry()
+                屏幕们.append((矩.x(), 矩.y(), 矩.width(), 矩.height()))
+        except (AttributeError, RuntimeError):
+            return
+        位 = 界面核心.选窗口位置(位置, 屏幕们)
+        if 位 is not None:
+            self.move(*位)
 
     def _还原窗口尺寸(self):
         """按上次保存的尺寸和位置还原；越界或异常就回默认值。"""
@@ -614,6 +631,13 @@ class 界面助手:
         self.状态项目.setTextInteractionFlags(Qt.NoTextInteraction)
         self.状态左 = 省略标签("")
         self.状态左.setObjectName("statusLeft")
+        self.自检徽标 = _自检徽标标签(lambda: self.环境自检窗口())
+        self.自检徽标.setObjectName("环境自检徽标")
+        self.自检徽标.setAccessibleName("环境自检状态")
+        self.自检徽标.setToolTip("双击查看运行环境自检详情")
+        self.自检徽标.setCursor(Qt.PointingHandCursor)
+        self.自检徽标.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.自检徽标.setVisible(False)
         # **面包屑路径放状态栏**（PyCharm New UI 的做法）：
         # 新 UI 把导航栏从顶部移到了状态栏 —— 顶部那一行留给标签，
         # 状态栏放「当前文件在项目里的路径」，信息密度更高。
@@ -641,6 +665,7 @@ class 界面助手:
         # 所以窄的时候隐藏路径，把空间还给提示。
         布局.addWidget(self.状态项目)
         布局.addWidget(self.状态左, 1)
+        布局.addWidget(self.自检徽标)
         布局.addWidget(self.状态路径)
         self.状态右 = QLabel("核语言   空格 4   UTF-8")
         self.状态右.setObjectName("statusRight")
@@ -652,37 +677,15 @@ class 界面助手:
 
 
     def _绑快捷键(self):
-        for 键, 动作 in (
-            ("F5", self.运行),
-            ("Shift+F5", lambda: self.停止()),
-            ("Ctrl+S", self.保存当前),
-            ("Ctrl+Shift+S", self.另存为),
-            ("Ctrl+N", self.新建),
-            ("Ctrl+O", self.打开文件),
-            ("Ctrl+P", self.快速打开),
-            ("Ctrl+W", self.关闭当前),
-            ("Ctrl+F", self.查找),
-            ("Ctrl+G", self.跳到行),
-            ("Ctrl+/", self.切换注释),
-            ("Ctrl+,", self.打开设置),
-            ("F9", self.检查语法),
-            ("Ctrl+=", lambda: self.改字号(1)),
-            ("Ctrl+-", lambda: self.改字号(-1)),
-            ("Ctrl+1", self.切换项目栏),
-            ("Ctrl+2", self.切换对照表),
-            ("Ctrl+3", self.切换运行窗),
-            ("Ctrl+Tab", lambda: self._轮换标签(1)),
-            ("Ctrl+Shift+Tab", lambda: self._轮换标签(-1)),
-            ("F2", self.重命名当前),
-            ("Ctrl+Shift+F", self.在项目中查找),
-            ("Ctrl+Alt+E", self.导出为Python),
-            # 代码折叠：跟 VS Code 的 Ctrl+Shift+[ / ] 一致，好记
-            ("Ctrl+Shift+[", self.折叠当前),
-            ("Ctrl+Shift+]", self.展开当前),
-            ("Ctrl+Shift+9", self.全部折叠),
-            ("Ctrl+Shift+0", self.全部展开),
-        ):
-            QShortcut(QKeySequence(键), self).activated.connect(动作)
+        for 项 in 快捷键表.全部:
+            if not 项.绑定:
+                continue
+            目标 = getattr(self, 项.目标)
+            if 项.参数:
+                动作 = lambda 函数=目标, 参数=项.参数: 函数(*参数)
+            else:
+                动作 = 目标
+            QShortcut(QKeySequence(项.键), self).activated.connect(动作)
 
 
     def _轮换标签(self, 方向):

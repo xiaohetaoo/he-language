@@ -338,11 +338,10 @@ class 版本控制窗口(QDialog):
             "分支 %s　·　%d 个文件有改动　·　%s" % (分支, len(改), "，".join(尾))
         )
 
-        for 码位, 路径 in 改:
-            说明, _色 = 版本控制.说明状态(码位)
-            项 = QTreeWidgetItem([说明, 路径])
-            项.setData(0, Qt.UserRole, 路径)
-            项.setToolTip(1, os.path.join(self.目录, 路径))
+        for 行 in 界面核心.版本行映射(改, 版本控制.说明状态, self.目录):
+            项 = QTreeWidgetItem([行["说明"], 行["路径"]])
+            项.setData(0, Qt.UserRole, 行["路径"])
+            项.setToolTip(1, 行["提示"])
             self.树.addTopLevelItem(项)
 
         if 改:
