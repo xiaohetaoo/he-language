@@ -17,7 +17,16 @@ def 主():
     参数 = sys.argv[1:]
     if 参数 and 参数[0] == '--自检界面':
         目录 = 参数[1] if len(参数) > 1 else '.'
-        return _自检(目录)
+        # 自检必须**正常退出进程**，不能把异常交给 PyInstaller 引导器
+        # （它会弹模态错误框，在无人点击的 CI 上表现为永久卡死）。
+        # 这里是**极少数必须一网打尽的边界**：自检的任何异常（含 MemoryError
+        # 等非可恢复异常）都不能交给 PyInstaller 引导器弹框卡死 CI。
+        # 已登记在 异常边界.宽异常白名单（附理由），由 测试/质量门禁.py 校验。
+        try:
+            return _自检(目录)
+        except Exception as e:  # noqa: BLE001 - 见上方说明与白名单登记
+            _写自检进度(目录, '自检异常退出：%s: %s' % (type(e).__name__, e))
+            return 2
     if 参数 and 参数[0] == '--内核':
         # 作为解释器运行用户程序：exe 自带内核，目标机器无需 Python
         # 必须走 主入口()，它内部会调 准备输出()/准备输入()。
@@ -171,7 +180,15 @@ def _自检收尾(窗, 输出目录, 报告):
     报告路径 = _不覆盖的名字(输出目录, '自检报告.json')
     with open(报告路径, 'w', encoding='utf-8') as f:
         json.dump(报告, f, ensure_ascii=False, indent=2)
-    print(json.dumps(报告, ensure_ascii=False, indent=2))
+    # **打印只是顺手输出，报告早已写进文件**。绝不能因为打印失败抛异常：
+    # windowed 程序的 stdout 编码可能是 cp1252（未设 PYTHONIOENCODING 时），
+    # 中文 json 一 encode 就 UnicodeEncodeError；异常抛到顶层后 PyInstaller
+    # 的无窗口引导器会弹模态「Fatal Error」框等点击 —— 在 CI 上无人点击，
+    # 进程一直挂到超时（2026-12-22 CI 实测：报告已生成、进程卡死 180 秒）。
+    try:
+        print(json.dumps(报告, ensure_ascii=False, indent=2))
+    except 可恢复异常:   # UnicodeError / AttributeError（stdout 为 None）等
+        pass
 
 
 def _写自检进度(输出目录, 步骤):

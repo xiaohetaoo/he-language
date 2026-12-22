@@ -556,13 +556,12 @@ class 界面助手:
             钮.setObjectName("toolBtn")
             钮.setFlat(True)
             钮.setCursor(Qt.PointingHandCursor)
-            # 高度按按钮自己的 sizeHint 算 —— 它已包含 QSS 上下内边距
-            # （6px×2）和**本机**字体度量；再夹在「至少 高_面板头-6、至多
-            # 高_面板头」之间：面板头是固定 32px，不顶破布局，但下限不能
-            # 写死 26 —— CI 上字体度量偏大 sizeHint=28，写死 26 会裁字
-            # （2026-12-22 CI 真实平台回归实测失败）。
-            需要高 = max(钮.sizeHint().height(), 主题.高_面板头 - 6)
-            钮.setFixedHeight(min(需要高, 主题.高_面板头))
+            # **不 setFixedHeight 锁死**：创建按钮时 QSS 还没完全生效，
+            # 那一刻 sizeHint() 只有 26；等窗口显示、QSS 生效后 sizeHint
+            # 变 28，锁死的高度就会裁字（2026-12-22 CI 两轮实测教训）。
+            # 改设最小高度（保底不塌），实际高度交给布局按真实 sizeHint 给，
+            # 面板头固定 32px，sizeHint 28 放进去仍然装得下。
+            钮.setMinimumHeight(max(24, 主题.高_面板头 - 6))
             钮.clicked.connect(命令)
             头布局.addWidget(钮)
         布局.addWidget(头)

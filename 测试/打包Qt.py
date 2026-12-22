@@ -428,6 +428,14 @@ def 校验产物(产物, 根目录):
         if 临时配置:
             shutil.rmtree(临时配置, ignore_errors=True)
 
+    if 结果.returncode != 0:
+        print("自检进程退出码非 0：%s" % 结果.returncode)
+        _打印自检诊断(输出目录, 结果.stdout, 结果.stderr)
+        return 1
+    if 结果.returncode != 0:
+        print("自检进程退出码非 0：%s" % 结果.returncode)
+        _打印自检诊断(输出目录, 结果.stdout, 结果.stderr)
+        return 1
     报告路径 = os.path.join(输出目录, "自检报告.json")
     if not os.path.exists(报告路径):
         print("自检失败：没生成报告")
