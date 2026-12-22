@@ -368,6 +368,27 @@ def 主():
     return 码
 
 
+def _打印自检诊断(输出目录, 标准输出, 标准错误):
+    """自检失败/超时时输出诊断：进度文件（最可靠）+ 报告是否已写 + 输出尾部。"""
+    进度路径 = os.path.join(输出目录, "自检进度.txt")
+    if os.path.exists(进度路径):
+        try:
+            with open(进度路径, encoding="utf-8") as f:
+                print("  自检进度（最后一步）：%s" % f.read().strip())
+        except OSError as e:
+            print("  读进度文件失败：%s" % e)
+    else:
+        print("  自检进度文件不存在（说明 exe 在写第一步前就卡住/没启动起来）")
+    报告路径 = os.path.join(输出目录, "自检报告.json")
+    print("  自检报告是否已生成：%s" % ("是" if os.path.exists(报告路径) else "否"))
+    出 = (标准输出 or b"").decode("utf-8", "replace") if isinstance(标准输出, bytes) else str(标准输出 or "")
+    错 = (标准错误 or b"").decode("utf-8", "replace") if isinstance(标准错误, bytes) else str(标准错误 or "")
+    if 出.strip():
+        print("  stdout 尾部：\n" + 出[-1500:])
+    if 错.strip():
+        print("  stderr 尾部：\n" + 错[-1500:])
+
+
 def 校验产物(产物, 根目录):
     """让 exe 自己跑一次界面自检，确认 Qt 插件与资源都在。
 
@@ -389,8 +410,14 @@ def 校验产物(产物, 根目录):
             cwd=os.path.dirname(产物),
             env=环境,
             capture_output=True,
-            timeout=300,
+            timeout=180,
         )
+    except subprocess.TimeoutExpired as e:
+        # 超时时把「卡在哪一步」打出来（自检进度.txt 是 exe 每步落盘的），
+        # 别只丢一句 timed out —— 否则只能瞎猜。
+        print("自检没能运行：超时（180 秒）")
+        _打印自检诊断(输出目录, e.stdout, e.stderr)
+        return 1
     except Exception as e:  # noqa: BLE001
         print("自检没能运行：%s" % e)
         return 1

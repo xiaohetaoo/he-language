@@ -556,11 +556,13 @@ class 界面助手:
             钮.setObjectName("toolBtn")
             钮.setFlat(True)
             钮.setCursor(Qt.PointingHandCursor)
-            # 面板头很矮，固定高度让两个按钮一样高、不会顶破布局。
-            # 不能用 高_状态栏 - 6（20px）：QSS 里 #toolBtn 有上下各 6px
-            # padding，20px 连 13px 的字形都放不下（sizeHint 25px），
-            # 实测文字被裁。按面板头高度留 6px 后是 26px，刚好装下。
-            钮.setFixedHeight(max(24, 主题.高_面板头 - 6))
+            # 高度按按钮自己的 sizeHint 算 —— 它已包含 QSS 上下内边距
+            # （6px×2）和**本机**字体度量；再夹在「至少 高_面板头-6、至多
+            # 高_面板头」之间：面板头是固定 32px，不顶破布局，但下限不能
+            # 写死 26 —— CI 上字体度量偏大 sizeHint=28，写死 26 会裁字
+            # （2026-12-22 CI 真实平台回归实测失败）。
+            需要高 = max(钮.sizeHint().height(), 主题.高_面板头 - 6)
+            钮.setFixedHeight(min(需要高, 主题.高_面板头))
             钮.clicked.connect(命令)
             头布局.addWidget(钮)
         布局.addWidget(头)

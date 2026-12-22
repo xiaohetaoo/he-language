@@ -174,24 +174,47 @@ def _自检收尾(窗, 输出目录, 报告):
     print(json.dumps(报告, ensure_ascii=False, indent=2))
 
 
+def _写自检进度(输出目录, 步骤):
+    """自检每步都往磁盘写一个进度文件 —— **即使之后卡死也能读到卡在哪步**。
+
+    为什么要落盘而不是 print：打包版是 windowed（runw.exe），没有控制台，
+    stdout 可能是 None 或管道；进程一旦被 modal 对话框或后台线程拖住，
+    管道里什么也读不到。写文件不依赖这些，超时后仍能读出来。
+    """
+    try:
+        with open(os.path.join(输出目录, '自检进度.txt'), 'w',
+                  encoding='utf-8') as _f:
+            _f.write(步骤 + '\n')
+    except OSError:
+        pass
+
+
 def _自检(输出目录):
     import time as _t
+    os.makedirs(输出目录, exist_ok=True)
+    _写自检进度(输出目录, '1/7 导入核工坊Qt')
     import 核工坊Qt
     基 = getattr(sys, '_MEIPASS', 这里)
-    os.makedirs(输出目录, exist_ok=True)
+    _写自检进度(输出目录, '2/7 创建 QApplication')
     应用 = _取应用()
+    _写自检进度(输出目录, '3/7 构造主窗')
     窗 = 核工坊Qt.主窗()
+    _写自检进度(输出目录, '4/7 显示主窗与等待 3 秒')
     窗.show()
     截止 = _t.time() + 3.0
     while _t.time() < 截止:
         应用.processEvents()
         _t.sleep(0.02)
+    _写自检进度(输出目录, '5/7 基础报告与字号检查')
     报告 = _自检基础报告(窗, 基)
     _自检字号(窗, 应用, 报告)
+    _写自检进度(输出目录, '6/7 模块导入/版本控制/折叠检查')
     _自检模块导入(报告)
     _自检版本控制(窗, 报告)
     _自检文档折叠(窗, 应用, 报告)
+    _写自检进度(输出目录, '7/7 写报告并退出')
     _自检收尾(窗, 输出目录, 报告)
+    _写自检进度(输出目录, '已完成，退出中')
     应用.quit()
     return 0
 
