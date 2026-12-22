@@ -24,6 +24,13 @@ import shutil
 import subprocess
 import sys
 
+# 构建信息.py 在项目根目录，而本脚本在 测试/ 下：直接
+# `python 测试/打包Qt.py` 运行时 sys.path[0] 是「测试」目录，
+# 不加根目录会 ModuleNotFoundError（2026-12-21 起 CI 打包冒烟因此失败）。
+_根目录 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _根目录 not in sys.path:
+    sys.path.insert(0, _根目录)
+
 import 文件清单  # noqa: E402
 import 构建信息  # noqa: E402
 

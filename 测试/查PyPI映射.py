@@ -95,6 +95,7 @@ _代码 = (
     "import 核\n"
     "r = 核._pypi英文('核数值库')\n"
     "sys.__stdout__.write('结果=%r\\n' % (r,))\n"
+    "sys.__stdout__.flush()\n"
 )
 _p = subprocess.run([sys.executable, "-c", _代码], capture_output=True,
                     text=True, encoding="utf-8", errors="replace",

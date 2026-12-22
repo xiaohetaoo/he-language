@@ -124,9 +124,18 @@ for 必需job in ("regression", "regression-real-platform", "quality-gate",
 
 print("== 五、版本/文档/界面基线/复杂度基线 ==")
 版本 = 核.版本
-检(re.search(r"^## \d{4}-\d{2}-\d{2}（%s：" % re.escape(版本),
-             _读("更新历史.md"), re.M) is not None,
-   "更新历史.md 最上方记录包含当前版本 %s" % 版本)
+# 更新历史.md 按约定**只放本地、不上传网络**（.gitignore 排除），
+# 所以 CI 与源码包里根本没有它 —— 有就检查，没有就跳过，不能当失败。
+# 2026-12-22 用户拍板（第 1 条选 A）：不为此把它加进仓库。
+_更新路径 = os.path.join(根目录, "更新历史.md")
+if os.path.isfile(_更新路径):
+    with open(_更新路径, encoding="utf-8") as _f:
+        _更新文本 = _f.read()
+    检(re.search(r"^## \d{4}-\d{2}-\d{2}（%s：" % re.escape(版本),
+                 _更新文本, re.M) is not None,
+       "更新历史.md 最上方记录包含当前版本 %s（本地文件）" % 版本)
+else:
+    print("  --   更新历史.md 不存在（仅本地文件，CI/源码包没有）→ 跳过")
 检(("## %s 发布说明" % 版本) in _读("版本记录.md"),
    "版本记录.md 包含当前版本 %s 的发布说明" % 版本)
 检(("当前版本：%s" % 版本) in _读("项目状态.md"),
@@ -137,7 +146,7 @@ print("== 五、版本/文档/界面基线/复杂度基线 ==")
    "README.md 更新历史包含当前版本 %s" % 版本)
 检(("v%s" % 版本) in _读("版本/说明.md"),
    "版本/说明.md 登记当前快照 v%s" % 版本)
-for 文档 in ("说明.md", "README.md", "架构说明.md", "更新历史.md",
+for 文档 in ("说明.md", "README.md", "架构说明.md",
              "版本记录.md", "项目状态.md", "发布检查清单.md",
              "测试/界面基线/说明.md"):
     检(os.path.isfile(os.path.join(根目录, 文档)), "必备文档存在：%s" % 文档)
