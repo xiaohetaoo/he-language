@@ -315,21 +315,34 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 
 ---
 
-## 四·五、本机已做过的验证（2026-12-23，可直接引用）
+## 四·五、本机已做过的验证（2026-12-23，0.6.8 实打）
 
-这个包是我（上一个 AI）实际打并验过的，数据如下，你可以先核对再决定要不要重打：
+**`dist\核工坊-0.6.8-x64.msix` 我已经打好、签好、验好了**，就在工作区里。
+下表是逐项实测结果，你可以先核对，**一致就直接进 B 段上传，不必重打**：
 
 | 项 | 实测结果 |
 | --- | --- |
-| MSIX 文件 | `dist\核工坊-0.6.8-x64.msix`，**113.6 MB** |
+| MSIX 文件 | `dist\核工坊-0.6.8-x64.msix`，**113.7 MB** |
 | 签名 | 已完成，证书指纹 `4202C7FDA46DC428`，包内含 `AppxSignature.p7x` |
 | 包结构 | **2759** 个文件、**41** 个图标 |
-| Manifest | Name `0E3B96CF.-` / Publisher `CN=0E67E93B-…` / Version `0.6.8.0` / zh-CN / Windows.FullTrustApplication |
-| onedir exe 自报 | `核语言 0.6.8（提交 446b363）` |
+| Manifest | Name `0E3B96CF.-` / Publisher `CN=0E67E93B-…` / Version **`0.6.8.0`** / zh-CN / Windows.FullTrustApplication |
+| onedir exe 自报 | `核语言 0.6.8（提交 cc5ac55）` |
 | 包内 exe 自检 | 退出码 **0**，进度「已完成，退出中」，报告界面版本 **0.6.8** |
 | 资源检查 | 图标存在 ✅ / 素材齐全 ✅ / 主题 SVG 2 处 ✅ |
 
-**若这些与当前 `dist/` 一致，A 段核对即可，直接进 B 段。**
+**核对命令**（30 秒就能确认这个包还是不是我验的那个）：
+
+```powershell
+cd D:\dsh\dsh5
+(Get-Item "dist\核工坊-0.6.8-x64.msix").Length / 1MB      # 期望 ≈ 113.7
+Test-Path "dist\核工坊-0.6.8-x64.msix"
+```
+
+> **注意版本关系**：GitHub Release v0.6.8 的 exe 与这个商店包**同源同版本**
+> （都从提交 `cc5ac55` 的代码打出），所以商店版和 GitHub 版内容一致。
+
+**如果 `dist/` 里的 msix 不见了或大小不符**，再走 A 段重打 —— 记住 A.2 的
+「工作区必须干净」和「用 exe 自报版本确认 onedir 是新的」两条。
 
 ## 五、必须停下来报告的 6 种情况
 
