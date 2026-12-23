@@ -445,6 +445,23 @@ class 绘制助手:
         占.show()
 
 
+    def _视觉行高(self, 块):
+        """该块里文字的**视觉行高**，与正文当前行高亮带同高。
+
+        为什么不能直接用 `blockBoundingGeometry(块).height()`：
+        那个高度含块间距（实测 18px），而 Qt 画 ExtraSelection 的
+        FullWidthSelection 带子时用的是文字行高（实测 14px）。
+        两者混用就会出现「行号栏高亮块比正文高一截」（用户截图指出）。
+
+        取行首 cursorRect 的高度最稳：它跟字体、字号、QSS 行距都一致，
+        换字体/调字号自动跟随，不用自己算。
+        """
+        if not 块.isValid():
+            return 0
+        from PySide6.QtGui import QTextCursor as _游标
+        return int(self.cursorRect(_游标(块)).height())
+
+
     def _补当前行边(self):
         """把当前行高亮带补到视口左右两端，让它和行号栏那条接上。
 
@@ -461,7 +478,13 @@ class 绘制助手:
         if not 块.isValid() or not 块.isVisible():
             return
         矩 = self.blockBoundingGeometry(块).translated(self.contentOffset())
-        顶, 高 = int(矩.top()), int(矩.height())
+        顶 = int(矩.top())
+        # **高要用「文字视觉行高」，不能用块的几何高度。**
+        # blockBoundingGeometry 的高度含块间距（实测 18px），而正文里
+        # Qt 按 ExtraSelection 画的高亮带是文字行高（实测 14px）。
+        # 用 18 补两侧边，就会比正文那条带子高 4px，看起来像高亮没对齐、
+        # 下面多出一截（用户 2026-12-23 截图指出）。
+        高 = self._视觉行高(块)
         if 高 <= 0:
             return
         色 = QColor(self.主窗.主题["当前行"])

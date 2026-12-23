@@ -107,4 +107,58 @@ finally:
         应用.processEvents()
     清理目录(配置临时)
 
+# —— 行号栏当前行高亮块 与 正文高亮带 必须重合 ——
+# 2026-12-23 用户截图指出：行号栏高亮块比正文带子高 4px，左下角多出一截。
+# 根因：两处都用 blockBoundingGeometry(块).height()（含块间距，实测 18px），
+# 而正文按 ExtraSelection 画的是文字视觉行高（实测 14px）。修法统一用
+# cursorRect(块).height()，这条断言锁住它。
+print()
+print("--- 行号栏当前行高亮与正文对齐 ---")
+_编对齐 = 窗.当前
+_编对齐.置文本("甲 = 1\n乙 = 2\n丙 = 3")
+_游对齐 = _编对齐.textCursor()
+_游对齐.movePosition(_游对齐.MoveOperation.Start)
+_编对齐.setTextCursor(_游对齐)
+for _ in range(24):
+    应用.processEvents()
+
+_块0 = _编对齐.document().firstBlock()
+_视觉 = _编对齐._视觉行高(_块0)
+检(_视觉 > 0, "视觉行高取得到（%d）" % _视觉)
+检(_视觉 == _编对齐.cursorRect(_游对齐).height(),
+   "视觉行高 == cursorRect 高度（%d）" % _编对齐.cursorRect(_游对齐).height())
+
+_图正 = _编对齐.viewport().grab().toImage()
+_底正 = _图正.pixelColor(_编对齐.viewport().width() - 5,
+                        _图正.height() - 5).name()
+_x = _编对齐.viewport().width() // 2
+_正段 = None
+_起 = None
+for _y in range(_图正.height()):
+    if _图正.pixelColor(_x, _y).name() != _底正:
+        if _起 is None:
+            _起 = _y
+    elif _起 is not None:
+        _正段 = (_起, _y - 1)
+        break
+
+_图号 = _编对齐.行号.grab().toImage()
+_底号 = _图号.pixelColor(_编对齐.行号.width() - 2, _图号.height() - 5).name()
+_号段 = None
+_起 = None
+for _y in range(_图号.height()):
+    if _图号.pixelColor(2, _y).name() != _底号:
+        if _起 is None:
+            _起 = _y
+    elif _起 is not None:
+        _号段 = (_起, _y - 1)
+        break
+
+检(_正段 is not None and _号段 is not None,
+   "正文与行号栏都能采到高亮区段", "正段=%r 号段=%r" % (_正段, _号段))
+if _正段 and _号段:
+    检(_正段 == _号段,
+       "行号栏高亮块与正文高亮带完全重合（正文 %r / 行号 %r）"
+       % (_正段, _号段))
+
 raise SystemExit(验.结束())
