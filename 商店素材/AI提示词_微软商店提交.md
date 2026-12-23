@@ -1,84 +1,102 @@
-# AI 提示词：提交 核工坊 到 Microsoft Store
+# AI 提示词：把 核工坊 0.6.7 提交到 Microsoft Store
 
 > **给谁看**：另一个 AI 执行者。
 > **项目路径**：`D:\dsh\dsh5`
-> **版本**：0.6.0（2026-12-17 发布到 GitHub）
-> **任务**：把 核工坊 打成 MSIX 并提交到 Microsoft Store。
+> **目标版本**：0.6.7（GitHub 已于 2026-12-22 发布）
+> **生成时间**：2026-12-23（按当前真实状态重写，旧版信息已全部作废）
+
+---
+
+## 零、先读这段：现状和你以为的不一样
+
+**核工坊已经在 Microsoft Store 上架了。** 这次不是首次提交，是**更新版本**。
+
+| 事实 | 值 |
+| --- | --- |
+| 应用名 | 核工坊-核语言 |
+| Identity Name | **`0E3B96CF.-`**（点号后就是一个连字符，**这是真实值不是占位符**） |
+| Package Family Name | `0E3B96CF.-_7hd8jtxp6zvpr` |
+| Publisher | **`CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`** |
+| 签名证书 | Subject 与 Publisher 完全一致，存于 `Cert:\CurrentUser\My` |
+| 证书指纹（SHA1） | `4202C7FDA46DC428C5A5FEBB79D1DAD3891580F7` |
+| 证书到期 | 2029-12-09 |
+| 已上架版本 | 0.3.10（首次）→ **0.6.0（2026-12-22 用户确认已通过认证）** |
+| 这次要提交 | **0.6.7.0** |
+
+> ⚠️ **旧提示词里说「IdentityName 是占位值待填」「这是首次提交」，全部作废。**
+> 那个「待填.待填」是更早的模板遗留。真实值就是 `0E3B96CF.-`。
+> 如果有人（包括别的 AI）把它改回 `待填.待填`，**打包会失败或传上去被拒** —— 发现就改回来并报告。
 
 ---
 
 ## 一、先搞清楚你能做什么
 
-微软商店提交分成两段：
-
 | 段 | 内容 | 你能做吗 |
-|---|---|---|
-| **A. 本地准备** | 打 MSIX、签名、验证包完整性 | ✅ **能做，全部做完** |
-| **B. 网页提交** | 登录 Partner Center、上传包、填列表、点提交 | ⚠️ **看你的能力** |
+| --- | --- | --- |
+| **A. 本地准备** | 打 onedir、打 MSIX、验证包、签名 | ✅ **能做，全做完** |
+| **B. 网页提交** | 登录 Partner Center、上传包、填列表、提交认证 | ⚠️ **看你的能力** |
 
-**如果**你有浏览器操作能力（能打开网页、点击、填表）→ 阶段 B 也做。
-**如果**没有 → 阶段 B 只输出一份清单给用户，**不要假装做了**。
+**有浏览器操作能力**（能打开网页、点击、填表）→ 阶段 B 也做。
+**没有** → 阶段 B 只输出清单给用户，**不要假装做了**。
 
 ---
 
 ## 二、铁律（违反即失败）
 
-### 🔴 1. Identity Name 没填真实值 → 立刻停
+### 🔴 1. 不许改 `identity.json` 的 IdentityName
 
-商店的 `Identity Name` 必须是 Partner Center 给的**真实值**
-（形如 `0E3B96CF.609877AA4824A`）。项目里的 `商店素材/identity.json`
-当前是占位值 `待填.待填`。
+它现在是正确值 `0E3B96CF.-`。
 
-**用占位值打的包能装、能跑，但传到商店必然被拒。**
+- **不要**改成 `待填.待填`（旧模板遗留，会让打包被拦）
+- **不要**改成 `0E3B96CF.609877AA4824A`（那是「核核工具箱」，**另一个产品**）
+- **不要**因为「看着不像正常值」就去"修正"它 —— 点号后一个连字符**就是**微软给这个应用的值，
+  0.3.10 和 0.6.0 都是用它上架的
 
-检查方法：
+验证：
 
 ```powershell
 cd D:\dsh\dsh5
-py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='utf-8'));print(d['IdentityName'])"
+py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='utf-8'));print(repr(d['IdentityName']), repr(d['Publisher']))"
 ```
 
-看到 `待填.待填` → **停下来，报告**：
-「Identity Name 还是占位值，需要用户去 Partner Center → 产品标识 复制真实值填进 identity.json 的第 8 行」。
+**期望**：`'0E3B96CF.-' 'CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC'`
 
-**不要**自己编一个、**不要**用「核核工具箱」的
-（`0E3B96CF.609877AA4824A` 是另一个应用的专属 ID，用了会提交失败）。
+不是这个值 → **停下来报告**，不要自己改。
 
 ### 🔴 2. 证书私钥绝对不能上传
 
-以下文件**不许**打包、不许上传、不许提交到 git：
+不许打包、不许上传、不许提交 git：
 
 ```
 *.pfx  *.p12  *.cer  *.pvk
 商店素材/证书/
 ```
 
-它们已被 `.gitignore` 挡住。**如果你发现要传这些，立刻停。**
+已由 `.gitignore` 挡住。**要传这些 → 立刻停。**
 
-> 例外：`.cer`（公钥）可以在本地用于验证，但不进商店包。
+> 本机实测无法导出 `.pfx`（安全策略拦截 `secret.ext.pfx`）。
+> **不需要 pfx** —— 用 `--签名指纹` 从证书存储直接签，更安全。
 
-### 🔴 3. 不要用自签名证书提交商店
+### 🔴 3. 版本号必须 ≥ 上次提交的
 
-项目里有一张本地测试证书（`CN=NuclearWorkshop`，指纹 `2D493C4D…`）。
-**它只能本地装包测试，不能提交商店** —— 微软要求受信任的代码签名证书。
+商店要求新提交的版本号**大于**上一次。已上架 **0.6.0.0**，这次 **0.6.7.0** 没问题。
 
-正式提交必须用**商业代码签名证书**，且证书的 Subject 必须和
-`identity.json` 里的 `Publisher` **完全一致**。
+**4 段格式**：`0.6.7.0`（不是 `0.6.7`）。
 
-### 🔴 4. 版本号不能退
+### 🔴 4. 每一步都要「确认真的做到了」
 
-商店要求新提交的版本号**大于**上一次。核工坊**从未提交过**，
-所以 `0.6.0` 是首次，可以用。但如果你以后重做，
-必须先确认「上一次提交的版本号」。
+- `makeappx pack` 返回 0 ≠ 包能用 → 要解包 + 跑里面的 exe
+- 上传成功 ≠ 商店接受 → 要看 Partner Center 的验证结果
+- 签名命令成功 ≠ 签对了 → 要 `signtool verify`
 
-### 🔴 5. 每一步都要「确认真的做到了」
+### 🔴 5. 失败最多重试 2 次
 
-- `makeappx pack` 返回 0 ≠ 包能用 → 要解包 + 跑 exe
-- 上传成功 ≠ 商店接受 → 要看 Partner Center 的报错
+还失败就**停**，写清楚报错原文。
 
-### 🔴 6. 失败最多重试 2 次
+### 🔴 6. 别动 `更新历史.md`，别把它加进 git
 
-还失败就**停**，写清楚报错。
+那个文件按项目约定**只放本地、不上传**。如果你发现测试或脚本要求它入库，
+那是旧问题（已于 2026-12-22 修掉）—— 不要靠「把它加进仓库」来解决。
 
 ---
 
@@ -89,26 +107,59 @@ py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='u
 ```powershell
 cd D:\dsh\dsh5
 
-# 工作区必须干净
+# ① 工作区必须干净
 git status --porcelain
 
-# 版本号
+# ② 版本号
 Select-String -Path 核.py -Pattern '^版本 = '
 
-# 打包工具在不在
-Test-Path "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
+# ③ 当前提交、tag
+git log --oneline -1
+git tag --list v0.6.7
 
-# 素材齐不齐（会自动生成 identity.json 模板）
+# ④ makeappx / signtool 在不在
+Test-Path "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
+Test-Path "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
+
+# ⑤ 素材自检
 py -3 测试\打包MSIX.py --自检
+
+# ⑥ 证书在不在
+Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -match '0E67E93B' } |
+  Format-List Subject, Thumbprint, NotAfter
 ```
 
 **期望**：
 - 工作区输出为空
-- `版本 = "0.6.0"`
-- makeappx 存在 → `True`
-- 自检 → `素材自检：全部齐全 ✅`
+- `版本 = "0.6.7"`
+- tag `v0.6.7` 存在
+- 两个 `True`
+- `素材自检：全部齐全 ✅`
+- 证书 Subject `CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`，指纹 `4202C7FD…`
 
-### A.2 打 onedir 版（MSIX 用它，不用 onefile）
+**任一项不符 → 先报告，别硬往下走。**
+
+### A.2 打 onedir 版（MSIX 用它，不用单文件）
+
+> ⚠️ **0.6.7 起有构建清单校验：git 工作区必须干净。**
+> 如果你刚改过任何文件（包括只是编辑了文档、或本提示词），打包会直接失败：
+>
+> ```
+> 构建清单校验失败：git 工作区有未提交改动（正式构建请先提交，或显式加 --开发构建）
+> EXIT=1
+> ```
+>
+> 两条路，**优先第一条**：
+> 1. **先提交改动**（推荐，商店包应该是干净的正式构建）：
+>    ```powershell
+>    git status --porcelain      # 看清楚改了什么
+>    git add -A; git commit -m "提交说明"
+>    ```
+> 2. 只是本地试打包、不准备上传时，显式加 `--开发构建`：
+>    ```powershell
+>    py -3 -u 测试\打包Qt.py --目录 --跳过测试 --开发构建
+>    ```
+>    **加了 `--开发构建` 打出来的包不要提交商店** —— 构建清单里会标成「开发构建」。
 
 ```powershell
 py -3 -u 测试\打包Qt.py --目录 --跳过测试 *> "$env:TEMP\onedir.txt"
@@ -117,10 +168,9 @@ Get-Content "$env:TEMP\onedir.txt" -Encoding UTF8 | Select-String "打包完成|
 
 **期望**：`打包完成：...dist\核工坊Qt\核工坊Qt.exe`、`自检通过`、`EXIT=0`
 
-> ⏱ **约 15 分钟**。脚本会先跑一遍回归，别以为卡住了。
+> ⏱ 约 10~15 分钟（`--跳过测试` 时；不加会先跑 81 套回归，更久）。
 >
-> **为什么用 onedir 不用 onefile**：
-> onefile 每次启动要把 112 MB 解压到 `%TEMP%`（实测 3~5 秒）。
+> **为什么用 onedir 不用单文件**：单文件每次启动要把 108 MB 解压到 `%TEMP%`（3~5 秒）。
 > MSIX 本身就是安装包，onedir 启动快得多。
 
 检查产物：
@@ -130,19 +180,18 @@ Test-Path "dist\核工坊Qt\核工坊Qt.exe"
 (Get-ChildItem "dist\核工坊Qt" -Recurse -File).Count    # 期望 2600+
 ```
 
-### A.3 打 MSIX
+### A.3 打 MSIX 并签名
 
 ```powershell
-py -3 测试\打包MSIX.py *> "$env:TEMP\msix.txt"
-Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|失败|EXIT="
+py -3 测试\打包MSIX.py --签名指纹 4202C7FDA46DC428C5A5FEBB79D1DAD3891580F7 *> "$env:TEMP\msix.txt"
+Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|签名|失败|EXIT="
 ```
 
-**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.0-x64.msix（约 113 MB）`
+**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix（约 113 MB）` + 签名成功
 
-> ⏱ 约 3~5 分钟（2660 个文件）。
+> ⏱ 约 3~5 分钟（2700 个文件）。
 >
-> ⚠️ **如果报「identity.json 仍是占位值」** → 走铁律 1，停下来报告。
-> 想先打一个本地测试包可以加 `--占位`，但**那个包不能提交商店**。
+> ⚠️ 若报 IdentityName 格式问题 → 走铁律 1，**不要自己改值**。
 
 ### A.4 验证包（不能只看返回码）
 
@@ -150,10 +199,10 @@ Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|失�
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 $d = "$env:TEMP\msix_verify"
 Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-& $mk unpack /p "dist\核工坊-0.6.0-x64.msix" /d $d /o
+& $mk unpack /p "dist\核工坊-0.6.7-x64.msix" /d $d /o
 ```
 
-**三项必须全过**：
+**四项必须全过**：
 
 ```powershell
 # ① 文件数
@@ -162,97 +211,49 @@ Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 # ② 图标 41 个
 (Get-ChildItem "$d\Assets" -File).Count          # 期望 41
 
-# ③ 解包后的 exe 真的能跑（**这条最重要**）
+# ③ 签名文件存在
+Test-Path "$d\AppxSignature.p7x"                 # 期望 True（约 1600 字节）
+
+# ④ 解包后的 exe 真的能跑（**这条最重要**）
 $env:QT_QPA_PLATFORM = "offscreen"
-$p = Start-Process -FilePath "$d\核工坊Qt.exe" -ArgumentList "--自检界面" -PassThru -NoNewWindow -Wait
+$p = Start-Process -FilePath "$d\核工坊Qt.exe" -ArgumentList "--自检界面","$env:TEMP\msix_selfcheck" -PassThru -NoNewWindow -Wait
 "退出码: $($p.ExitCode)"                          # 期望 0
+Get-Content "$env:TEMP\msix_selfcheck\自检进度.txt" -Encoding UTF8   # 期望「已完成，退出中」
 Remove-Item Env:\QT_QPA_PLATFORM
 ```
 
-> 第 ③ 条是「确认真的做到了」的核心：包里的文件完整、能启动。
-> 只清单文件数量不够 —— 缺一个模块也会静默退出。
+> 第 ④ 条是「确认真的做到了」的核心：包里的文件完整、exe 能启动、自检能跑完。
+> **只数文件不够** —— 缺一个模块也会静默退出。
 
 ### A.5 检查 manifest 关键字段
 
 ```powershell
-Get-Content "$d\AppxManifest.xml" -Encoding UTF8 | Select-String "Identity|Name=|Publisher=|Version=|Executable="
+Get-Content "$d\AppxManifest.xml" -Encoding UTF8 | Select-String "Name=|Publisher=|Version=|Executable=|EntryPoint=|Resource Language"
 ```
 
 **逐项核对**：
 
-| 字段 | 应该是什么 |
-|---|---|
-| `Name` | Partner Center 的真实 Identity Name（**不是** `待填.待填`） |
-| `Publisher` | 商业证书的 Subject（和证书完全一致） |
-| `Version` | `0.6.0.0`（**4 段**，MSIX 要求） |
+| 字段 | 应该是 |
+| --- | --- |
+| `Name` | **`0E3B96CF.-`** |
+| `Publisher` | **`CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`** |
+| `Version` | **`0.6.7.0`**（4 段） |
 | `Executable` | `核工坊Qt.exe` |
 | `EntryPoint` | `Windows.FullTrustApplication` |
-| `Resource Language` | `zh-CN`（界面只有中文，不要加 en-US） |
+| `Resource Language` | `zh-CN`（界面只有中文，**不要加 en-US**） |
 
-### A.6 签名
-
-**这一步需要正式证书。** 两种方式：
-
-```powershell
-# 方式一：用证书指纹（推荐，不用 pfx 文件）
-py -3 测试\打包MSIX.py --签名指纹 <证书SHA1指纹>
-
-# 方式二：用 pfx 文件
-py -3 测试\打包MSIX.py --签名 证书.pfx --密码 <密码>
-```
-
-**期望**：`签名完成`，且包里出现 `AppxSignature.p7x`（约 1600 字节）。
-
-验证签名：
+### A.6 验证签名
 
 ```powershell
 $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-& $signtool verify /pa /v "dist\核工坊-0.6.0-x64.msix"
+& $signtool verify /pa /v "dist\核工坊-0.6.7-x64.msix"
 ```
 
 - `Successfully verified` → 通过
-- `certificate chain terminated in a root` → **自签名证书的预期现象**，
-  说明用的是测试证书，**不能提交商店**
-- 其他报错 → 停下来报告
+- `certificate chain terminated in a root` 之类 → 报告（可能证书链问题）
 
-### A.7 ⚠️ Publisher 必须等于证书的 Subject（最容易卡住的地方）
-
-`identity.json` 的 `Publisher` 当前是：
-
-```
-CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC
-```
-
-**这是 Partner Center 给发布者的 GUID 形式值，是对的。**
-
-但项目里的自签名测试证书是 `CN=NuclearWorkshop` ——
-**两者不一致**。后果：
-
-| 场景 | 结果 |
-|---|---|
-| Manifest 声明 `CN=0E67E93B-…` + 用 `CN=NuclearWorkshop` 签名 | ❌ **装不上**（签名与身份不匹配） |
-| Manifest 声明 `CN=NuclearWorkshop` + 用同名证书签名 | ✅ 能本地装（但**不能提交商店**） |
-| Manifest 声明 `CN=0E67E93B-…` + 用 Subject 相同的**商业证书**签名 | ✅ 能提交商店 |
-
-**所以你只有两条路**：
-
-**路线 1：只验证打包流程，不测安装**
-
-```powershell
-py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
-```
-
-打出来的包能 `makeappx unpack`、能跑里面的 exe、能验证结构，
-但**不能装、不能提交**。这条路用来确认「打包流程没坏」。
-
-**路线 2：正式提交**
-
-需要一张 Subject 为 `CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`
-的商业代码签名证书。如果用户手上的证书 Subject 不是这个值，
-**必须先让用户确认**：要么改证书，要么改 `identity.json` 的 Publisher
-去匹配证书 —— **两者必须完全一致，一个字符都不能差**。
-
-**不要**自己改 `Publisher` 去「凑」证书。这个值决定商店认不认这个包。
+**注意**：这里的证书 Subject **已经**等于 Publisher，不用像旧提示词说的那样"两边不一致要选路线"。
+如果发现 Subject 不是 `CN=0E67E93B-…`，**停下来报告**。
 
 ---
 
@@ -261,60 +262,39 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 ### B.1 你要提交的东西
 
 | 项 | 在哪 |
-|---|---|
-| MSIX 包 | `dist\核工坊-0.6.0-x64.msix` |
-| 商店文案 | `商店素材\商店文案.md`（13 节，逐栏复制） |
+| --- | --- |
+| MSIX 包 | `dist\核工坊-0.6.7-x64.msix` |
+| 商店文案 | `商店素材\商店文案.md`（逐栏复制） |
 | 截图 6 张 | `商店素材\截图\*.png`（1920×1080） |
-| 隐私政策 URL | `https://xiaohetaoo.github.io/he-language/privacy.html`（已实测 200） |
-| 支持邮箱 | 用户提供 |
+| 隐私政策 URL | `https://xiaohetaoo.github.io/he-language/privacy.html`（**已实测 200**） |
 
-### B.2 Partner Center 提交流程
+### B.2 Partner Center 流程（更新版本，不是新建）
 
 ```
 1. 打开 https://partner.microsoft.com/dashboard
 2. 用**组织账号**登录（xxx@xxx.onmicrosoft.com）
-   ⚠️ 个人 MSA（@qq.com 这类）会陷入登录循环 —— 这是已知问题
-3. 应用 → 核工坊 → 开始更新
-4. 程序包 → 上传 dist\核工坊-0.6.0-x64.msix
+   ⚠️ 个人 MSA（@qq.com 这类）会陷入登录循环 —— 已知问题
+3. 应用 → 核工坊-核语言 → 「开始更新」/「更新应用」
+4. 程序包 → 上传 dist\核工坊-0.6.7-x64.msix
 5. 等「程序包验证」通过（几分钟）
-6. 商店列表 → 逐节填（用 商店文案.md 的内容）：
-   · 描述（长/短）
-   · 产品功能（14 条）
-   · 关键词（7 个）
-   · 截图（6 张，按顺序上传）
-   · 系统要求
-   · 年龄分级（IARC 问卷，答案见文案第 6 节）
-   · 定价（免费）
-   · 市场（建议只选「中国」）
-   · 隐私政策 URL
-   · 支持联系方式
-7. 审阅并提交
-8. 预处理（几分钟）→ 认证（1~24 小时）→ 发布
+6. 其余页面（属性 / 商店一览 / 定价和可用性 / 提交选项）
+   通常**沿用上一版**，除非用户要求改
+7. 「提交进行认证」
+8. 预处理（几分钟）→ 认证（数小时~1 天）→ 发布
 ```
 
 ### B.3 如果你做不了网页操作
 
-**输出这份清单给用户**，并说明「我做不了网页操作，以下是你要点的步骤」：
+**输出这份清单给用户**：
 
 ```markdown
-## 需要你在 Partner Center 手动做的事
+## 需要你在 Partner Center 手动做的事（更新到 0.6.7）
 
 1. 登录（组织账号）
-2. 上传 `D:\dsh\dsh5\dist\核工坊-0.6.0-x64.msix`
-3. 商店列表按 `商店素材\商店文案.md` 填：
-   - 描述（第 2 节）
-   - 产品功能 14 条（第 3 节）
-   - 关键词 7 个（第 4 节）
-   - 截图 6 张（`商店素材\截图\`）
-   - 系统要求（第 5 节）
-   - 年龄分级问卷（第 6 节，全答「否」→ 3+）
-   - 定价：免费
-   - 市场：中国
-   - 隐私政策 URL：`https://xiaohetaoo.github.io/he-language/privacy.html`
-     （**已实测 200，直接用** —— 这是 Jekyll 渲染后的地址，
-     不带 `.html` 的 `/privacy` 是 404）
-   - 支持邮箱：（待填）
-4. 审阅并提交
+2. 应用 → 核工坊-核语言 → 开始更新
+3. 程序包 → 上传 `D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix`
+4. 其余页面沿用上一版
+5. 提交进行认证
 ```
 
 ---
@@ -322,34 +302,34 @@ py -3 测试\打包MSIX.py --占位        # 用 ASCII 占位 Identity
 ## 五、必须停下来报告的 6 种情况
 
 | 情况 | 报告什么 |
-|---|---|
-| Identity Name 是 `待填.待填` | 「需要用户去 Partner Center 拿真实值」 |
-| 没有商业代码签名证书 | 「自签名证书不能提交商店」 |
-| 隐私政策 URL 是空的 | 「需要有公开可访问的隐私政策地址」 |
+| --- | --- |
+| `IdentityName` 不是 `0E3B96CF.-` | 当前值 + 别自己改 |
+| `Publisher` 与证书 Subject 不一致 | 两边的实际值 |
+| 证书不存在或已过期 | 证书查询结果 |
 | `makeappx pack` 失败 | 完整报错 + 尝试次数 |
-| 解包后 exe 退出码 ≠ 0 | 完整 stdout/stderr |
-| Partner Center 报错 | 完整错误文本 + 截图（如果可能） |
+| 解包后 exe 退出码 ≠ 0 | 完整 stdout/stderr + `自检进度.txt` 内容 |
+| Partner Center 报错 | 完整错误文本 |
 
-**不要**自己编 Identity、**不要**用自签名证书硬上、
-**不要**跳过验证直接上传。
+**不要**自己编 Identity、**不要**用别的产品的标识、**不要**跳过验证直接传。
 
 ---
 
 ## 六、最终汇报格式
 
 ```markdown
-# 微软商店提交报告
+# 微软商店 0.6.7 提交报告
 
 ## ✅ 本地准备
 
 | 项 | 结果 | 证据 |
-|---|---|---|
+| --- | --- | --- |
+| IdentityName / Publisher | 0E3B96CF.- / CN=0E67E93B-… | identity.json |
 | onedir 打包 | 完成 | dist\核工坊Qt\ 共 <N> 文件 |
-| MSIX 打包 | 完成 | 核工坊-0.6.0-x64.msix（<X> MB） |
-| 包结构 | <N> 文件 / 41 图标 | makeappx unpack |
-| 包内 exe | 退出码 0 | --自检界面 |
-| Manifest | Identity=<值> / Version=0.6.0.0 | 逐项核对 |
-| 签名 | <完成/未完成> | signtool verify |
+| MSIX 打包 + 签名 | 完成 | 核工坊-0.6.7-x64.msix（<X> MB） |
+| 包结构 | <N> 文件 / 41 图标 / 有 p7x | makeappx unpack |
+| 包内 exe 自检 | 退出码 0，进度到「已完成」 | --自检界面 |
+| Manifest | Name 0E3B96CF.- / Version 0.6.7.0 / zh-CN | 逐项核对 |
+| 签名验证 | Successfully verified | signtool verify |
 
 ## ⚠️ 商店提交
 
@@ -369,19 +349,21 @@ cd D:\dsh\dsh5
 
 # 检查
 git status --porcelain
+Select-String -Path 核.py -Pattern '^版本 = '
 py -3 测试\打包MSIX.py --自检
-py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='utf-8'));print(d['IdentityName'])"
+py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='utf-8'));print(repr(d['IdentityName']))"
 
 # 打包
-py -3 -u 测试\打包Qt.py --目录 --跳过测试      # onedir，约 15 分钟
-py -3 测试\打包MSIX.py                          # MSIX，约 3~5 分钟
-py -3 测试\打包MSIX.py --签名指纹 <SHA1>        # 签名
+py -3 -u 测试\打包Qt.py --目录 --跳过测试                  # onedir，10~15 分钟
+py -3 测试\打包MSIX.py --签名指纹 4202C7FDA46DC428C5A5FEBB79D1DAD3891580F7
 
 # 验证
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
-& $mk unpack /p "dist\核工坊-0.6.0-x64.msix" /d "$env:TEMP\v" /o
+$st = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
+& $mk unpack /p "dist\核工坊-0.6.7-x64.msix" /d "$env:TEMP\v" /o
 (Get-ChildItem "$env:TEMP\v" -Recurse -File).Count
 (Get-ChildItem "$env:TEMP\v\Assets" -File).Count
+& $st verify /pa /v "dist\核工坊-0.6.7-x64.msix"
 
 # 商店
 https://partner.microsoft.com/dashboard
@@ -389,9 +371,8 @@ https://partner.microsoft.com/dashboard
 
 ---
 
-## 八、最后一句
+## 八、最后三句
 
-**Identity Name 和证书是硬门槛。** 这两个没有，包做得再好也提交不了。
-
-先做阶段 A（本地准备），把能做的做完；阶段 B 缺什么就报告什么。
-**不要编造值来「让它跑通」。**
+1. **Identity `0E3B96CF.-` 就是真实值**，看着怪但因为那是微软给的 —— 别改。
+2. **证书 Subject 已经匹配 Publisher**，直接 `--签名指纹` 签，不用导出 pfx。
+3. **做完 A 段全流程**，B 段缺什么就报什么，别编。0.6.7 必须大于已上架的 0.6.0.0。
