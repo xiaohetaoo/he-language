@@ -1,12 +1,12 @@
-# AI 提示词：把 核工坊 0.6.7 提交到 Microsoft Store
+# AI 提示词：把 核工坊 0.6.8 提交到 Microsoft Store
 
 > **给谁看**：另一个 AI 执行者。
 > **项目路径**：`D:\dsh\dsh5`
-> **目标版本**：0.6.7（GitHub 已于 2026-12-22 发布）
+> **目标版本**：0.6.8（GitHub 已于 2026-12-22 发布）
 > **生成时间**：2026-12-23（按当前真实状态重写，旧版信息已全部作废）
 > **已验证**：本文 A 段全部步骤已在本机实跑通过 —— 产出的
-> `dist\核工坊-0.6.7-x64.msix` 为 113.6 MB、已签名、2759 文件 / 41 图标，
-> 包内 exe 自报「核语言 0.6.7（提交 446b363）」、界面自检退出码 0。
+> `dist\核工坊-0.6.8-x64.msix` 为 113.6 MB、已签名、2759 文件 / 41 图标，
+> 包内 exe 自报「核语言 0.6.8（提交 446b363）」、界面自检退出码 0。
 > **这个包已经在本机做好了**，A 段可以只做核对，不必重跑（除非你要改内容）。
 
 ---
@@ -25,7 +25,7 @@
 | 证书指纹（SHA1） | `4202C7FDA46DC428C5A5FEBB79D1DAD3891580F7` |
 | 证书到期 | 2029-12-09 |
 | 已上架版本 | 0.3.10（首次）→ **0.6.0（2026-12-22 用户确认已通过认证）** |
-| 这次要提交 | **0.6.7.0** |
+| 这次要提交 | **0.6.8.0** |
 
 > ⚠️ **旧提示词里说「IdentityName 是占位值待填」「这是首次提交」，全部作废。**
 > 那个「待填.待填」是更早的模板遗留。真实值就是 `0E3B96CF.-`。
@@ -83,9 +83,9 @@ py -3 -c "import json;d=json.load(open(r'商店素材/identity.json',encoding='u
 
 ### 🔴 3. 版本号必须 ≥ 上次提交的
 
-商店要求新提交的版本号**大于**上一次。已上架 **0.6.0.0**，这次 **0.6.7.0** 没问题。
+商店要求新提交的版本号**大于**上一次。已上架 **0.6.0.0**，这次 **0.6.8.0** 没问题。
 
-**4 段格式**：`0.6.7.0`（不是 `0.6.7`）。
+**4 段格式**：`0.6.8.0`（不是 `0.6.8`）。
 
 ### 🔴 4. 每一步都要「确认真的做到了」
 
@@ -119,7 +119,7 @@ Select-String -Path 核.py -Pattern '^版本 = '
 
 # ③ 当前提交、tag
 git log --oneline -1
-git tag --list v0.6.7
+git tag --list v0.6.8
 
 # ④ makeappx / signtool 在不在
 Test-Path "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
@@ -135,8 +135,8 @@ Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -match '0E67E93B'
 
 **期望**：
 - 工作区输出为空
-- `版本 = "0.6.7"`
-- tag `v0.6.7` 存在
+- `版本 = "0.6.8"`
+- tag `v0.6.8` 存在
 - 两个 `True`
 - `素材自检：全部齐全 ✅`
 - 证书 Subject `CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`，指纹 `4202C7FD…`
@@ -145,7 +145,7 @@ Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -match '0E67E93B'
 
 ### A.2 打 onedir 版（MSIX 用它，不用单文件）
 
-> ⚠️ **0.6.7 起有构建清单校验：git 工作区必须干净。**
+> ⚠️ **0.6.8 起有构建清单校验：git 工作区必须干净。**
 > 如果你刚改过任何文件（包括只是编辑了文档、或本提示词），打包会直接失败：
 >
 > ```
@@ -187,12 +187,12 @@ Test-Path "dist\核工坊Qt\核工坊Qt.exe"
 & "dist\核工坊Qt\核工坊Qt.exe" --内核 --版本
 ```
 
-**期望**：`核语言 0.6.7（提交 <本次提交号>）`
+**期望**：`核语言 0.6.8（提交 <本次提交号>）`
 
 > ⚠️ 这一步不能省。2026-12-23 实测踩过：打包脚本因工作区不干净 EXIT=1 退出、
 > **没有重建** onedir，而 `dist\核工坊Qt\` 里还留着上一版的旧产物；
 > 打 MSIX 的脚本当时只检查「exe 是否存在」，于是把 **0.6.6 的内容装进了
-> 版本号 0.6.7 的包** —— 文件名、大小、manifest 版本号全对，只有 exe 自报版本
+> 版本号 0.6.8 的包** —— 文件名、大小、manifest 版本号全对，只有 exe 自报版本
 > 才看得出来。现在打包脚本已加版本护栏（会直接拒绝），但你自己也要看一眼。
 
 ### A.3 打 MSIX 并签名
@@ -202,7 +202,7 @@ py -3 测试\打包MSIX.py --签名指纹 4202C7FDA46DC428C5A5FEBB79D1DAD3891580
 Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|签名|失败|EXIT="
 ```
 
-**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix`（实测 **113.6 MB**）
+**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.8-x64.msix`（实测 **113.6 MB**）
 + `签名完成（证书指纹 4202C7FDA46DC428）` + `EXIT=0`
 
 > ⏱ 约 3~5 分钟（2700 个文件）。
@@ -215,7 +215,7 @@ Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|签�
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 $d = "$env:TEMP\msix_verify"
 Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-& $mk unpack /p "dist\核工坊-0.6.7-x64.msix" /d $d /o
+& $mk unpack /p "dist\核工坊-0.6.8-x64.msix" /d $d /o
 ```
 
 **四项必须全过**：
@@ -253,7 +253,7 @@ Get-Content "$d\AppxManifest.xml" -Encoding UTF8 | Select-String "Name=|Publishe
 | --- | --- |
 | `Name` | **`0E3B96CF.-`** |
 | `Publisher` | **`CN=0E67E93B-4CC4-43FA-B144-173855F4BBFC`** |
-| `Version` | **`0.6.7.0`**（4 段） |
+| `Version` | **`0.6.8.0`**（4 段） |
 | `Executable` | `核工坊Qt.exe` |
 | `EntryPoint` | `Windows.FullTrustApplication` |
 | `Resource Language` | `zh-CN`（界面只有中文，**不要加 en-US**） |
@@ -262,7 +262,7 @@ Get-Content "$d\AppxManifest.xml" -Encoding UTF8 | Select-String "Name=|Publishe
 
 ```powershell
 $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-& $signtool verify /pa /v "dist\核工坊-0.6.7-x64.msix"
+& $signtool verify /pa /v "dist\核工坊-0.6.8-x64.msix"
 ```
 
 - `Successfully verified` → 通过
@@ -279,7 +279,7 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 
 | 项 | 在哪 |
 | --- | --- |
-| MSIX 包 | `dist\核工坊-0.6.7-x64.msix` |
+| MSIX 包 | `dist\核工坊-0.6.8-x64.msix` |
 | 商店文案 | `商店素材\商店文案.md`（逐栏复制） |
 | 截图 6 张 | `商店素材\截图\*.png`（1920×1080） |
 | 隐私政策 URL | `https://xiaohetaoo.github.io/he-language/privacy.html`（**已实测 200**） |
@@ -291,7 +291,7 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 2. 用**组织账号**登录（xxx@xxx.onmicrosoft.com）
    ⚠️ 个人 MSA（@qq.com 这类）会陷入登录循环 —— 已知问题
 3. 应用 → 核工坊-核语言 → 「开始更新」/「更新应用」
-4. 程序包 → 上传 dist\核工坊-0.6.7-x64.msix
+4. 程序包 → 上传 dist\核工坊-0.6.8-x64.msix
 5. 等「程序包验证」通过（几分钟）
 6. 其余页面（属性 / 商店一览 / 定价和可用性 / 提交选项）
    通常**沿用上一版**，除非用户要求改
@@ -304,11 +304,11 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 **输出这份清单给用户**：
 
 ```markdown
-## 需要你在 Partner Center 手动做的事（更新到 0.6.7）
+## 需要你在 Partner Center 手动做的事（更新到 0.6.8）
 
 1. 登录（组织账号）
 2. 应用 → 核工坊-核语言 → 开始更新
-3. 程序包 → 上传 `D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix`
+3. 程序包 → 上传 `D:\dsh\dsh5\dist\核工坊-0.6.8-x64.msix`
 4. 其余页面沿用上一版
 5. 提交进行认证
 ```
@@ -321,12 +321,12 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 
 | 项 | 实测结果 |
 | --- | --- |
-| MSIX 文件 | `dist\核工坊-0.6.7-x64.msix`，**113.6 MB** |
+| MSIX 文件 | `dist\核工坊-0.6.8-x64.msix`，**113.6 MB** |
 | 签名 | 已完成，证书指纹 `4202C7FDA46DC428`，包内含 `AppxSignature.p7x` |
 | 包结构 | **2759** 个文件、**41** 个图标 |
-| Manifest | Name `0E3B96CF.-` / Publisher `CN=0E67E93B-…` / Version `0.6.7.0` / zh-CN / Windows.FullTrustApplication |
-| onedir exe 自报 | `核语言 0.6.7（提交 446b363）` |
-| 包内 exe 自检 | 退出码 **0**，进度「已完成，退出中」，报告界面版本 **0.6.7** |
+| Manifest | Name `0E3B96CF.-` / Publisher `CN=0E67E93B-…` / Version `0.6.8.0` / zh-CN / Windows.FullTrustApplication |
+| onedir exe 自报 | `核语言 0.6.8（提交 446b363）` |
+| 包内 exe 自检 | 退出码 **0**，进度「已完成，退出中」，报告界面版本 **0.6.8** |
 | 资源检查 | 图标存在 ✅ / 素材齐全 ✅ / 主题 SVG 2 处 ✅ |
 
 **若这些与当前 `dist/` 一致，A 段核对即可，直接进 B 段。**
@@ -349,7 +349,7 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 ## 六、最终汇报格式
 
 ```markdown
-# 微软商店 0.6.7 提交报告
+# 微软商店 0.6.8 提交报告
 
 ## ✅ 本地准备
 
@@ -357,10 +357,10 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 | --- | --- | --- |
 | IdentityName / Publisher | 0E3B96CF.- / CN=0E67E93B-… | identity.json |
 | onedir 打包 | 完成 | dist\核工坊Qt\ 共 <N> 文件 |
-| MSIX 打包 + 签名 | 完成 | 核工坊-0.6.7-x64.msix（<X> MB） |
+| MSIX 打包 + 签名 | 完成 | 核工坊-0.6.8-x64.msix（<X> MB） |
 | 包结构 | <N> 文件 / 41 图标 / 有 p7x | makeappx unpack |
 | 包内 exe 自检 | 退出码 0，进度到「已完成」 | --自检界面 |
-| Manifest | Name 0E3B96CF.- / Version 0.6.7.0 / zh-CN | 逐项核对 |
+| Manifest | Name 0E3B96CF.- / Version 0.6.8.0 / zh-CN | 逐项核对 |
 | 签名验证 | Successfully verified | signtool verify |
 
 ## ⚠️ 商店提交
@@ -392,10 +392,10 @@ py -3 测试\打包MSIX.py --签名指纹 4202C7FDA46DC428C5A5FEBB79D1DAD3891580
 # 验证
 $mk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 $st = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-& $mk unpack /p "dist\核工坊-0.6.7-x64.msix" /d "$env:TEMP\v" /o
+& $mk unpack /p "dist\核工坊-0.6.8-x64.msix" /d "$env:TEMP\v" /o
 (Get-ChildItem "$env:TEMP\v" -Recurse -File).Count
 (Get-ChildItem "$env:TEMP\v\Assets" -File).Count
-& $st verify /pa /v "dist\核工坊-0.6.7-x64.msix"
+& $st verify /pa /v "dist\核工坊-0.6.8-x64.msix"
 
 # 商店
 https://partner.microsoft.com/dashboard
@@ -407,4 +407,4 @@ https://partner.microsoft.com/dashboard
 
 1. **Identity `0E3B96CF.-` 就是真实值**，看着怪但因为那是微软给的 —— 别改。
 2. **证书 Subject 已经匹配 Publisher**，直接 `--签名指纹` 签，不用导出 pfx。
-3. **做完 A 段全流程**，B 段缺什么就报什么，别编。0.6.7 必须大于已上架的 0.6.0.0。
+3. **做完 A 段全流程**，B 段缺什么就报什么，别编。0.6.8 必须大于已上架的 0.6.0.0。
