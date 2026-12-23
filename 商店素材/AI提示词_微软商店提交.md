@@ -4,6 +4,10 @@
 > **项目路径**：`D:\dsh\dsh5`
 > **目标版本**：0.6.7（GitHub 已于 2026-12-22 发布）
 > **生成时间**：2026-12-23（按当前真实状态重写，旧版信息已全部作废）
+> **已验证**：本文 A 段全部步骤已在本机实跑通过 —— 产出的
+> `dist\核工坊-0.6.7-x64.msix` 为 113.6 MB、已签名、2759 文件 / 41 图标，
+> 包内 exe 自报「核语言 0.6.7（提交 446b363）」、界面自检退出码 0。
+> **这个包已经在本机做好了**，A 段可以只做核对，不必重跑（除非你要改内容）。
 
 ---
 
@@ -177,8 +181,19 @@ Get-Content "$env:TEMP\onedir.txt" -Encoding UTF8 | Select-String "打包完成|
 
 ```powershell
 Test-Path "dist\核工坊Qt\核工坊Qt.exe"
-(Get-ChildItem "dist\核工坊Qt" -Recurse -File).Count    # 期望 2600+
+(Get-ChildItem "dist\核工坊Qt" -Recurse -File).Count    # 期望 2700+（实测 2714）
+
+# **关键**：确认它真的是这一版，而不是上次留下的旧产物
+& "dist\核工坊Qt\核工坊Qt.exe" --内核 --版本
 ```
+
+**期望**：`核语言 0.6.7（提交 <本次提交号>）`
+
+> ⚠️ 这一步不能省。2026-12-23 实测踩过：打包脚本因工作区不干净 EXIT=1 退出、
+> **没有重建** onedir，而 `dist\核工坊Qt\` 里还留着上一版的旧产物；
+> 打 MSIX 的脚本当时只检查「exe 是否存在」，于是把 **0.6.6 的内容装进了
+> 版本号 0.6.7 的包** —— 文件名、大小、manifest 版本号全对，只有 exe 自报版本
+> 才看得出来。现在打包脚本已加版本护栏（会直接拒绝），但你自己也要看一眼。
 
 ### A.3 打 MSIX 并签名
 
@@ -187,7 +202,8 @@ py -3 测试\打包MSIX.py --签名指纹 4202C7FDA46DC428C5A5FEBB79D1DAD3891580
 Get-Content "$env:TEMP\msix.txt" -Encoding UTF8 | Select-String "已生成|签名|失败|EXIT="
 ```
 
-**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix（约 113 MB）` + 签名成功
+**期望**：`已生成：D:\dsh\dsh5\dist\核工坊-0.6.7-x64.msix`（实测 **113.6 MB**）
++ `签名完成（证书指纹 4202C7FDA46DC428）` + `EXIT=0`
 
 > ⏱ 约 3~5 分钟（2700 个文件）。
 >
@@ -206,7 +222,7 @@ Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
 
 ```powershell
 # ① 文件数
-(Get-ChildItem $d -Recurse -File).Count          # 期望 2700+
+(Get-ChildItem $d -Recurse -File).Count          # 期望 2700+（实测 2759）
 
 # ② 图标 41 个
 (Get-ChildItem "$d\Assets" -File).Count          # 期望 41
@@ -298,6 +314,22 @@ $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtoo
 ```
 
 ---
+
+## 四·五、本机已做过的验证（2026-12-23，可直接引用）
+
+这个包是我（上一个 AI）实际打并验过的，数据如下，你可以先核对再决定要不要重打：
+
+| 项 | 实测结果 |
+| --- | --- |
+| MSIX 文件 | `dist\核工坊-0.6.7-x64.msix`，**113.6 MB** |
+| 签名 | 已完成，证书指纹 `4202C7FDA46DC428`，包内含 `AppxSignature.p7x` |
+| 包结构 | **2759** 个文件、**41** 个图标 |
+| Manifest | Name `0E3B96CF.-` / Publisher `CN=0E67E93B-…` / Version `0.6.7.0` / zh-CN / Windows.FullTrustApplication |
+| onedir exe 自报 | `核语言 0.6.7（提交 446b363）` |
+| 包内 exe 自检 | 退出码 **0**，进度「已完成，退出中」，报告界面版本 **0.6.7** |
+| 资源检查 | 图标存在 ✅ / 素材齐全 ✅ / 主题 SVG 2 处 ✅ |
+
+**若这些与当前 `dist/` 一致，A 段核对即可，直接进 B 段。**
 
 ## 五、必须停下来报告的 6 种情况
 
