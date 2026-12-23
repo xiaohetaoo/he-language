@@ -187,6 +187,33 @@ def 写配置模板():
     print("已生成配置模板：%s" % 配置路径)
 
 
+def _读exe版本(exe路径):
+    """跑 `<exe> --内核 --版本` 读出打包产物里内核的版本号；读不到返回 ""。
+
+    为什么用 exe 自己报版本、而不是读文件时间或 dist 里的 json：
+    时间戳不可靠（复制/解压都会变），json 可能压根没被旧版打进去；
+    让 exe 自己说「我是哪一版」是唯一可靠的内容指纹。
+    """
+    try:
+        结果 = subprocess.run(
+            [exe路径, "--内核", "--版本"],
+            capture_output=True, timeout=60,
+            env=dict(os.environ, PYTHONIOENCODING="utf-8",
+                     **({"QT_QPA_PLATFORM": "offscreen"} if False else {})),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    出 = (结果.stdout or b"") + (结果.stderr or b"")
+    文 = 出.decode("utf-8", "replace")
+    # 输出形如「核语言 0.6.7」（也可能带 Python 版本行），按行找第一个版本号
+    for 行 in 文.splitlines():
+        for 段 in 行.split():
+            if 段.count(".") == 2 and all(c.isdigit() for c in 段.split(".")[0]):
+                return 段
+    return ""
+
+
 def 生成清单(配置, 版本四段):
     """生成 AppxManifest.xml 文本。
 
@@ -271,6 +298,7 @@ def 生成清单(配置, 版本四段):
 def 自检素材():
     """检查打包需要的素材齐不齐 —— **在打包之前**就报出来。"""
     问题 = []
+    当前版本, _ = 读版本()   # 用于核对 onedir 里的 exe 是不是这一版
 
     # 1. 应用本体
     应用目录 = os.path.join(dist, "核工坊Qt")
@@ -280,6 +308,20 @@ def 自检素材():
         问题.append("  先跑：python 测试/打包Qt.py --目录 --跳过测试")
     elif not os.path.isfile(exe):
         问题.append("onedir 目录里没有 核工坊Qt.exe")
+    else:
+        # **内容版本必须与本次要打的版本一致**：
+        # 打包Qt.py 可能因为「工作区不干净」直接失败退出（EXIT=1）而没重建
+        # onedir，dist/核工坊Qt/ 里还留着上一版的旧产物；只查 exe 是否存在会
+        # 把旧内容打进新版本号的包（2026-12-23 实测：0.6.6 内容被装进 0.6.7 包）。
+        实际版本 = _读exe版本(exe)
+        if 实际版本 and 实际版本 != 当前版本:
+            问题.append(
+                "onedir 里的 exe 是 %s，与当前版本 %s 不一致 —— 那是旧产物。"
+                % (实际版本, 当前版本))
+            问题.append("  先重建：python 测试/打包Qt.py --目录 --跳过测试")
+        elif not 实际版本:
+            问题.append(
+                "读不到 onedir 里 exe 的版本号（可能已损坏），拒绝打包。")
 
     # 2. 图标：清单要求的每个文件都要在
     必需 = [
