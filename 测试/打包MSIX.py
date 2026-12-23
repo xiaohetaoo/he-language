@@ -206,11 +206,30 @@ def _读exe版本(exe路径):
         return ""
     出 = (结果.stdout or b"") + (结果.stderr or b"")
     文 = 出.decode("utf-8", "replace")
-    # 输出形如「核语言 0.6.7」（也可能带 Python 版本行），按行找第一个版本号
+    # 输出形如「核语言 0.6.7（提交 b197b66）」，也可能带 Python 版本行。
+    # **必须整段都是「数字.数字.数字」**：按空格切出来的 `0.6.7（提交`
+    # 也有 2 个点、第一段也是数字，只校验第一段就会把它当成版本号
+    # （2026-12-23 实测踩到：护栏报"exe 是 0.6.7（提交，与当前版本不一致"）。
+    # **用 search 而不是 split/match**：输出是「核语言 0.6.7（提交 b197b66）」，
+    # 全角括号不算空白字符，split() 切出来是 `0.6.7（提交`，整段正则匹配不上。
+    模式 = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])")
+
+    def _找(行):
+        匹 = 模式.search(行)
+        return 匹.group(1) if 匹 else ""
+
+    # **先只认「核语言」那一行**：输出里还有一行「Python 3.12.10」，
+    # 单纯找第一个 x.y.z 会先命中 Python 版本（2026-12-23 实测）。
     for 行 in 文.splitlines():
-        for 段 in 行.split():
-            if 段.count(".") == 2 and all(c.isdigit() for c in 段.split(".")[0]):
-                return 段
+        if "核语言" in 行:
+            v = _找(行)
+            if v:
+                return v
+    # 兜底：任意行里第一个版本号（老格式输出没有前缀时）
+    for 行 in 文.splitlines():
+        v = _找(行)
+        if v:
+            return v
     return ""
 
 
