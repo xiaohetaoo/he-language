@@ -1,5 +1,7 @@
 # 核语言（He Language）
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 一门用中文写程序的语言，语法与 Python 相似。源文件后缀 **`.xht`**。
 
 ```python
